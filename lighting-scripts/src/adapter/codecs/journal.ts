@@ -13,6 +13,7 @@ import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, SwitchSen
 import { NO_BELIEFS } from '../reconcile.ts';
 import type { BulbAppearance } from '../../domain/effect.ts';
 import type { BulbId, SwitchId } from '../../domain/types/ids.ts';
+import { entriesOf } from '../../domain/types/ids.ts';
 import type { Colour, Power } from '../../domain/types/light.ts';
 import type { Instant } from '../../domain/types/time.ts';
 import type { JsonObject, JsonValue } from '../ha-client.ts';
@@ -45,7 +46,23 @@ export function saveJournal(record: JournalRecord): string {
 export function loadJournal(text: string | undefined): JournalRecord {
   const document = text === undefined ? undefined : jsonOf(text);
   const share = isObject(document) ? readable(() => shareOf(document.share)) ?? NO_ROOMS : NO_ROOMS;
-  return { beliefs: beliefsOf(document), share, firmware: isObject(document) ? firmwareOf(document.firmware) : NO_FIRMWARE };
+  const beliefs = beliefsOf(document);
+  const firmware = !isObject(document) ? NO_FIRMWARE
+    : document.firmware === undefined ? candleFromBeliefs(beliefs) : firmwareOf(document.firmware);
+  return { beliefs, share, firmware };
+}
+
+/**
+ * A journal written before firmware was kept (no `firmware` field): each bulb its beliefs show running the candle is a
+ * candle bulb, since only a bulb the old catalog marked candle was ever sent the candle. Without this, the first start
+ * after the deploy takes those bulbs for stock and stops each running candle until the bulb answers its ask.
+ */
+function candleFromBeliefs(beliefs: Beliefs): KnownFirmware {
+  return Object.fromEntries(entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
+    const shows = belief.kind === 'sent' ? belief.shows : belief.kind === 'retrying' ? belief.shows
+      : belief.kind === 'parked' ? belief.lastSent : undefined;
+    return shows !== undefined && shows.power === 'on' && shows.firmwareEffect === 'candle' ? [[bulb, 'candle' as const]] : [];
+  }));
 }
 
 /** Each bulb's firmware the journal kept, `candle` or `stock`; any other entry is left out. */

@@ -848,13 +848,11 @@ test('review C1: a bulb nothing is held about, firmware not heard, running a lef
   await host.close();
 });
 
-test('review C2: the first start after the deploy, on a journal with no firmware, stops a running candle once and starts it again when the bulb reports', async () => {
-  // Reproduced and accepted as a one-time deploy blip: the journal written before the firmware was kept holds beliefs
-  // but no firmware, so at the first start the candle bulb is taken for stock under its candle target and sent the
-  // stop; once its ask is answered (FIRMWARE_ASK_GAP_MS apart per bulb) it is sent the candle again. Every later start
-  // reads the firmware from the journal. Not fixed: sending nothing until the firmware is known needs a third firmware
-  // state carried into the reconciler, which only sees the appearance the stock reading already made.
-  // Break: the candle is not started again once the bulb reports, so the blip lasts until the next block.
+test('review C2: the first start after the deploy, on a journal with no firmware, leaves a running candle alone', async () => {
+  // Reproduced, then fixed: a journal written before firmware was kept holds beliefs but no firmware, so the first
+  // start took the candle bulb for stock and sent the stop, restarting the candle only once the bulb answered its ask.
+  // Now a journal with no firmware field reads each bulb its beliefs show running the candle as a candle bulb.
+  // Break: the stop goes out at the first start (the candle blinks off for each bulb until it reports).
   const ha = new FakeHa(), now = { time: at('18:00:00') }, before = new MemoryJournal();
   const old = await open(ha, before, now).host;
   old.accept({ kind: 'started' });
@@ -876,7 +874,7 @@ test('review C2: the first start after the deploy, on a journal with no firmware
   now.time = at('18:00:35');
   host.bulbReported(bulbA1, reportedOn(CANDLE_BUILD));
   await host.idle();
-  assert.deepEqual({ beforeReport, afterReport: effectsTo(ha, bulbA1) }, { beforeReport: ['stop_effect'], afterReport: ['stop_effect', 'channel_change'] });
+  assert.deepEqual({ beforeReport, afterReport: effectsTo(ha, bulbA1) }, { beforeReport: [], afterReport: [] });
   const shown = ha.bulbs.shows(bulbA1);
   assert.equal(shown.reach === 'reachable' && shown.light.power === 'on' ? shown.light.effect : undefined, 'candle');
   await host.close();
