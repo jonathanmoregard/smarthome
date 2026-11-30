@@ -13,6 +13,7 @@ import type { Catalog } from './catalog.ts';
 import type { EntityState } from '../ha-client.ts';
 import type { HouseView } from './house.ts';
 import { decodeConfig } from './config.ts';
+import type { KnownFirmware } from './firmware.ts';
 import type { ConfigSource } from './config.ts';
 import { FOLLOWS_ROOM, decodeLampProfile } from './lamp-profiles.ts';
 import { storeKeys } from './overlay-key.ts';
@@ -34,11 +35,12 @@ export type ConfigRead = Pick<Model, 'config' | 'lampProfiles' | 'switchProfiles
 
 /**
  * What the config and the profiles were last read from: each entity their decoders looked up, as Home Assistant
- * showed it (none for one it does not have), and the registry's rooms, the labels and the timezone. This is the one
- * owner of which entities the config is read from: the set is the decoders' own lookups, recorded as they read, so no
- * list of them is kept by hand. A change to any of it is a change of the config.
+ * showed it (none for one it does not have), the registry's rooms, the labels, the timezone and the bulbs' firmware.
+ * This is the one owner of which entities the config is read from: the set is the decoders' own lookups, recorded as
+ * they read, so no list of them is kept by hand. A change to any of it is a change of the config: a bulb heard on
+ * another firmware reads the config again, and the lighting follows.
  */
-export type ConfigFrom = Pick<ConfigSource, 'rooms' | 'labels' | 'timezone'> & { states: Readonly<Record<string, Shown | undefined>> };
+export type ConfigFrom = Pick<ConfigSource, 'rooms' | 'labels' | 'timezone' | 'firmware'> & { states: Readonly<Record<string, Shown | undefined>> };
 
 /**
  * The whole Model, and what its config and profiles were read from (see {@link ConfigFrom}). While the overrides sensor
@@ -59,7 +61,7 @@ export function configMoved(from: ConfigFrom, source: ConfigSource): boolean {
 
 function configFromOf(source: ConfigSource, entities: Iterable<string>): ConfigFrom {
   const shown = (state: EntityState | undefined): Shown | undefined => state === undefined ? undefined : { state: state.state, attributes: state.attributes };
-  return { rooms: source.rooms, labels: source.labels, timezone: source.timezone,
+  return { rooms: source.rooms, labels: source.labels, timezone: source.timezone, firmware: source.firmware,
     states: Object.fromEntries([...entities].map(entity => [entity, shown(source.states[entity])])) };
 }
 
@@ -121,7 +123,7 @@ function switchProfilesOf(source: ConfigSource, plug: SwitchId): Record<Block, S
  * and its switches with a range rule (today's toggle `targets`). A power
  * burst read from the helpers keeps it, as a press keeps what it reported.
  */
-export function reportsOn(source: ConfigSource, config: Config, switchRanges: Model['switchRanges'], room: RoomId): boolean {
+export function reportsOn(source: Pick<ConfigSource, 'states'>, config: Config, switchRanges: Model['switchRanges'], room: RoomId): boolean {
   const on = (entity: LampId | SwitchId) => source.states[entity]?.state === 'on';
   return entriesOf(config.lamps).some(([lamp, placed]) => placed.room === room && on(lamp))
     || entriesOf(switchRanges).some(([plug]) => config.switches[plug]?.room === room && on(plug));
@@ -154,9 +156,9 @@ export function followingSensor(model: Model, overrides: OverridesRead, share: S
 /** What a decoder reads of an entity: its state and attributes; Home Assistant's stamps and context are not the config. */
 type Shown = Pick<EntityState, 'state' | 'attributes'>;
 
-/** The house as the config is read from it: the states, the rooms, the labels and the timezone. */
-export function configSource(house: Pick<HouseView, 'state' | 'rooms' | 'labels' | 'timezone'>): ConfigSource {
-  return { states: house.state, rooms: house.rooms, labels: house.labels === undefined ? {} : house.labels, timezone: house.timezone };
+/** The house as the config is read from it: the states, the rooms, the labels and the timezone; and the bulbs' `firmware`. */
+export function configSource(house: Pick<HouseView, 'state' | 'rooms' | 'labels' | 'timezone'>, firmware: KnownFirmware): ConfigSource {
+  return { states: house.state, rooms: house.rooms, labels: house.labels === undefined ? {} : house.labels, timezone: house.timezone, firmware };
 }
 
 export function decodeModel(source: ConfigSource, catalog: Catalog): Model {

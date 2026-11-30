@@ -12,9 +12,11 @@ import { outputCall } from './adapter/encode.ts';
 import { bounded, Unreachable } from './adapter/ha-client.ts';
 import type { BoundedClient, EntityState, HaClient, JsonObject, JsonValue, ServiceCall } from './adapter/ha-client.ts';
 import { announcedBulb } from './adapter/codecs/bridge-event.ts';
+import { firmwareOfMessage } from './adapter/codecs/firmware.ts';
+import type { BulbId } from './domain/types/ids.ts';
 import { bridgeVerdict } from './adapter/codecs/inputs.ts';
 import type { HaInput } from './adapter/codecs/inputs.ts';
-import { afterOutputs, catalogChanged, handleInput, keptConfig, wantsTurn } from './adapter/loop.ts';
+import { afterOutputs, catalogChanged, firmwareReported, handleInput, keptConfig, wantsTurn } from './adapter/loop.ts';
 import type { Kept } from './adapter/loop.ts';
 import { beatRooms } from './adapter/live-rooms.ts';
 import type { LiveRooms, RoomsGiven } from './adapter/live-rooms.ts';
@@ -84,6 +86,19 @@ export class Host {
     this.enqueue(async () => {
       const bulb = announcedBulb(payload, this.catalog);
       if (bulb !== undefined) await this.turn({ kind: 'bulb announced', bulb });
+    });
+  }
+
+  /**
+   * A message on a bulb's Zigbee2MQTT state topic, read in its turn for the firmware the bulb reports: one that changes
+   * what is kept runs a turn, once the house is running; any other is none.
+   */
+  bulbReported(bulb: BulbId, payload: JsonValue | undefined): void {
+    this.enqueue(async () => {
+      const kept = firmwareReported(this.kept, bulb, firmwareOfMessage(payload));
+      if (kept === undefined) return;
+      this.kept = kept;
+      if (kept.kind === 'running') await this.turn({ kind: 'wake' });
     });
   }
 

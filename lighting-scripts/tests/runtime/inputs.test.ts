@@ -18,6 +18,7 @@ import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import type { HouseView } from '../../src/adapter/codecs/house.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import type { Model, Msg } from '../../src/domain/update.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
  * Home Assistant's inputs read into messages (M3 Task 3, spec 5.1): one test
@@ -39,7 +40,7 @@ function states(change: (states: Record<string, EntityState>) => void = () => {}
 }
 
 function modelOf(house = houseView(states(), NOW_TEXT)): Model {
-  return decodeModel(configSource(house), house.catalog);
+  return decodeModel(configSource(house, SYNTHETIC_FIRMWARE), house.catalog);
 }
 
 /** The messages of a script or automation run, as `haInput` names it and `messages` reads it. */
@@ -173,7 +174,7 @@ test('a dashboard power message whose on is not a boolean is dropped, not read a
 
 test('a helper change re-reads the config', () => {
   const before = states();
-  const first = handleInput({ kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' } }, houseView(before, NOW_TEXT), { kind: 'started' }, { kind: 'house' });
+  const first = handleInput({ kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE }, houseView(before, NOW_TEXT), { kind: 'started' }, { kind: 'house' });
   const after = structuredClone(before);
   after['input_datetime.ls_house_day_start'] = { state: '08:00:00', attributes: {} };
   const changed = handleInput({ kind: 'running', state: first.state }, houseView(after, NOW_TEXT), { kind: 'helper changed' }, { kind: 'house' });

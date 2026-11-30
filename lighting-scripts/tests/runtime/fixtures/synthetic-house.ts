@@ -25,6 +25,7 @@ import {
   toRemoteId, toRemoteSource, toRoomId, toStep, toStepCount, toSwitchId, toTimeOfDay, toTimezone,
 } from '../../../src/adapter/codecs/ids.ts';
 import type { ConfigSource } from '../../../src/adapter/codecs/config.ts';
+import type { KnownFirmware } from '../../../src/adapter/codecs/firmware.ts';
 import { parseCatalog } from '../../../src/adapter/codecs/catalog.ts';
 import type { Catalog } from '../../../src/adapter/codecs/catalog.ts';
 import { NO_PLANT_OVERRIDES } from '../../../src/domain/plant-lights.ts';
@@ -180,11 +181,13 @@ export function syntheticHouse(): Model {
 const iso = (minutesAfter: number) => new Date(at(minutesAfter) * 1000).toISOString();
 const helper = (state: string, attributes: JsonObject = {}): EntityState => ({ state, attributes });
 
-/** The catalog: the three lamps and their bulbs, the candle bulb flagged, the two remotes and the mode. */
+/** `bulb-a1` has reported our candle build; the other bulbs reported nothing, so they are stock. */
+export const SYNTHETIC_FIRMWARE: KnownFirmware = { [toBulbId('bulb-a1')]: 'candle' };
+
+/** The catalog: the three lamps and their bulbs, the two remotes and the mode. */
 export function syntheticCatalog(): Catalog {
   return parseCatalog({
     members: { [lampA1]: ['bulb-a1', 'bulb-a2'], [lampA2]: ['bulb-a3'], [lampB1]: ['bulb-b1'] },
-    bulbs: { 'bulb-a1': { candle: true } },
     remotes: { [roomA]: { device_id: remoteA, source: sourceA }, unplaced: { device_id: remoteB, source: sourceB } },
     mode: 'sara',
   });
@@ -287,5 +290,6 @@ export function syntheticSource(): ConfigSource {
     rooms: parseRooms({ [lampA1]: roomA, [lampA2]: roomA, [lampB1]: roomB, [plugA]: roomA, [remoteA]: roomA }),
     labels: { on_off: [plugA], private_room: [roomB] },
     timezone: 'UTC',
+    firmware: SYNTHETIC_FIRMWARE,
   };
 }

@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
+import { bulbStateTopics, DEVICES_TOPIC, firmwareOfMessage, parseDevices } from '../../src/adapter/codecs/firmware.ts';
+import type { JsonValue } from '../../src/adapter/ha-client.ts';
+import type { BulbId } from '../../src/domain/types/ids.ts';
+import { bulbsHeard } from '../../src/main.ts';
+
+/**
+ * Whether a bulb can run the candle comes from the OTA file version Zigbee2MQTT reports for it in the state messages
+ * on the bulb's own topic (`update.installed_version`): our candle builds are the `0x1940CAxx` family, anything else is
+ * stock, and a message that carries no version reports nothing, so what was last heard stands. A bulb's state topic is
+ * its Zigbee2MQTT friendly name, which the catalog's command topic may not carry (it may address the bulb by its IEEE
+ * address), so it is looked up in Zigbee2MQTT's device list.
+ */
+
+/** A bulb's state message as Zigbee2MQTT publishes it, its update block carrying `installed`. */
+const stateWith = (installed: JsonValue): string =>
+  JSON.stringify({ state: 'ON', brightness: 254, update: { installed_version: installed, latest_version: installed, state: 'idle' } });
+/** Zigbee2MQTT's device list as it publishes it on `bridge/devices`: each device's IEEE address and friendly name. */
+const deviceList = (devices: readonly [string, string][]): string =>
+  JSON.stringify(devices.map(([ieee_address, friendly_name]) => ({ ieee_address, friendly_name, type: 'Router', definition: null })));
+
+test('each of our candle builds, 0x1940CA4D, 0x1940CA4E and 0x1940CA4F, reports the candle firmware', () => {
+  // Break: the family is matched on the whole version, or on the wrong bits, so a rebuild with a new low byte is stock.
+  for (const version of [0x1940CA4D, 0x1940CA4E, 0x1940CA4F, 0x1940CA00, 0x1940CAFF]) {
+    assert.deepEqual(firmwareOfMessage(stateWith(version)), { kind: 'reported', firmware: 'candle' }, version.toString(16));
+  }
+});
+
+test("Innr's own builds, and any version outside the candle family, report stock", () => {
+  // Break: any version at all is taken as the candle, or a neighbour of the family (one high byte off) is.
+  for (const version of [0x10013000, 421672581, 422983301, 423900805, 0x1940CB4F, 0x1941CA4F, 0x0040CA4F, 0, 0xFFFFFFFF]) {
+    assert.deepEqual(firmwareOfMessage(stateWith(version)), { kind: 'reported', firmware: 'stock' }, version.toString(16));
+  }
+});
+
+test('a version given as decimal text is read as the number it names', () => {
+  assert.deepEqual(firmwareOfMessage(stateWith('423676495')), { kind: 'reported', firmware: 'candle' });
+  assert.deepEqual(firmwareOfMessage(stateWith('423900805')), { kind: 'reported', firmware: 'stock' });
+});
+
+test('no version, or no file version, reports nothing: never a stock that would end a known candle', () => {
+  // Break: a message with no version, or Zigbee2MQTT's -1 for a device it never checked, reads as stock, so a candle
+  // bulb's every plain report takes its candle away.
+  const nothing = { kind: 'not reported' };
+  for (const version of [-1, 0x100000000, 423676495.5, '', '0x1940CA4F', '-1', ' 423676495', 'candle', true, null, [], {}]) {
+    assert.deepEqual(firmwareOfMessage(stateWith(version)), nothing, JSON.stringify(version));
+  }
+  assert.deepEqual(firmwareOfMessage(JSON.stringify({ state: 'ON', brightness: 254 })), nothing, 'no update block');
+  assert.deepEqual(firmwareOfMessage(JSON.stringify({ state: 'ON', update: { state: 'idle' } })), nothing, 'no installed version');
+  assert.deepEqual(firmwareOfMessage(JSON.stringify({ state: 'ON', update: 'idle' })), nothing, 'an update that is no object');
+  assert.deepEqual(firmwareOfMessage('{"update": {"installed_version": 423676495'), nothing, 'not JSON');
+  assert.deepEqual(firmwareOfMessage('offline'), nothing, 'text that is no JSON object');
+  assert.deepEqual(firmwareOfMessage(JSON.stringify([1])), nothing, 'a list');
+  assert.deepEqual(firmwareOfMessage(undefined), nothing, 'no payload');
+  assert.deepEqual(firmwareOfMessage({ update: { installed_version: 423676495 } }), nothing, 'an object, not its text');
+});
+
+test("a bulb is heard on its Zigbee2MQTT friendly name's topic, whether the catalog addresses it by that name or by its IEEE address", () => {
+  // Break: the state topic is the catalog's command topic less `/set`, so a bulb the catalog reaches by its IEEE address
+  // but Zigbee2MQTT names otherwise (live: four of the candle bulbs) is never heard.
+  const catalog = parseCatalog({
+    members: { 'light.desk': ['light.desk_1'], 'light.hall': ['light.hall_1', 'light.hall_2'], 'light.loft': ['light.loft_1'] },
+    topics: { 'light.desk_1': 'zigbee2mqtt/0x00000000000000d1/set', 'light.hall_1': 'zigbee2mqtt/Hall lamp 1/set',
+      'light.hall_2': 'zigbee2mqtt/0x00000000000000d2', 'light.loft_1': 'zigbee2mqtt/0x00000000000000d3/set', 'light.group': 'zigbee2mqtt/fx/set' },
+  });
+  const devices = parseDevices(deviceList([['0x00000000000000d1', 'Desk lamp'], ['0x00000000000000d4', 'Hall lamp 1'],
+    ['0x00000000000000d2', '0x00000000000000d2'], ['0x00000000000000d3', 'upstairs/landing/lamp']]));
+  assert.ok(devices !== undefined);
+  assert.deepEqual(bulbStateTopics(catalog, devices), {
+    'zigbee2mqtt/Desk lamp': 'light.desk_1', 'zigbee2mqtt/Hall lamp 1': 'light.hall_1',
+    'zigbee2mqtt/0x00000000000000d2': 'light.hall_2', 'zigbee2mqtt/upstairs/landing/lamp': 'light.loft_1',
+  });
+  const unlisted = parseDevices(deviceList([['0x00000000000000d1', 'Desk lamp']]));
+  assert.ok(unlisted !== undefined);
+  assert.deepEqual(bulbStateTopics(catalog, unlisted), { 'zigbee2mqtt/Desk lamp': 'light.desk_1' },
+    'a bulb Zigbee2MQTT does not list is not heard');
+});
+
+test("Zigbee2MQTT's device list is read leniently: a malformed device is skipped, a payload that is no list is none", () => {
+  assert.deepEqual(parseDevices(JSON.stringify([{ ieee_address: '0x1', friendly_name: 'one' }, { ieee_address: 2, friendly_name: 'two' },
+    { friendly_name: 'three' }, 'four', null])), [{ address: '0x1', name: 'one' }]);
+  for (const payload of [undefined, 'not json', '{}', JSON.stringify({ devices: [] }), JSON.parse('[]') as JsonValue]) {
+    assert.equal(parseDevices(payload), undefined, JSON.stringify(payload));
+  }
+  assert.deepEqual(parseDevices('[]'), []);
+  assert.equal(DEVICES_TOPIC, 'zigbee2mqtt/bridge/devices');
+});
+
+test("the live process hears each bulb's state topic once, follows the device list and the catalog, and names the bulb heard", async () => {
+  // Break: a reload subscribes every topic again, so each message is heard twice; a bulb the catalog or the device list
+  // adds is never heard; or a message is handed on under the bulb its topic named when it was first subscribed.
+  const subscribed: string[] = [], heard: [BulbId, JsonValue | undefined][] = [];
+  const handlers = new Map<string, (payload: JsonValue | undefined) => void>();
+  const hearing = bulbsHeard(async (topic, handler) => { subscribed.push(topic); handlers.set(topic, handler); },
+    (bulb, payload) => heard.push([bulb, payload]));
+  const one = parseCatalog({ members: { 'light.a': ['bulb-1'] }, topics: { 'bulb-1': 'zigbee2mqtt/0x1/set' } });
+  const two = parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] }, topics: { 'bulb-1': 'zigbee2mqtt/0x1/set', 'bulb-2': 'zigbee2mqtt/0x2/set' } });
+  await hearing.catalog(one);
+  assert.deepEqual(subscribed, [], 'no device list yet: no topic is known');
+  await hearing.devices(deviceList([['0x1', 'Desk'], ['0x2', 'Hall']]));
+  await hearing.catalog(two);
+  await hearing.devices('not a list');
+  await hearing.devices(deviceList([['0x1', 'Desk'], ['0x2', 'Hall']]));
+  assert.deepEqual(subscribed, ['zigbee2mqtt/Desk', 'zigbee2mqtt/Hall']);
+  handlers.get('zigbee2mqtt/Hall')?.(stateWith(0x1940CA4F));
+  assert.deepEqual(heard, [['bulb-2', stateWith(0x1940CA4F)]]);
+  await hearing.devices(deviceList([['0x1', 'Desk'], ['0x2', 'Hall renamed']]));
+  handlers.get('zigbee2mqtt/Hall')?.(stateWith(0x1940CA4F));
+  assert.equal(heard.length, 1, 'a topic no bulb is on any more hands nothing on');
+  assert.deepEqual(subscribed, ['zigbee2mqtt/Desk', 'zigbee2mqtt/Hall', 'zigbee2mqtt/Hall renamed']);
+});

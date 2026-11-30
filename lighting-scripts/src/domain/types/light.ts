@@ -66,7 +66,10 @@ export type LampLight = OffLight | OnLight;
 /** What an effect is, and what a bulb shows under one: the types, with no rule; the effects are in `../effect.ts`. */
 export type EffectName = 'Candle' | 'Normal';
 
-/** What a bulb's firmware can do. Read from the catalog's per-bulb `candle` flag for now. */
+/**
+ * What a bulb's firmware can do: run the candle (our candle build) or not (stock). The adapter reads it from the OTA file
+ * version the bulb reports; a bulb not yet heard from is stock.
+ */
 export type Firmware = 'candle' | 'stock';
 export type BulbInfo = { readonly bulb: BulbId; readonly firmware: Firmware };
 

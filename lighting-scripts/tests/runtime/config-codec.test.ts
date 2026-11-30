@@ -26,7 +26,6 @@ import type { LampProfileChange } from '../../src/domain/profiles.ts';
 const catalogDocument = {
   members: { 'light.lamp_a': ['light.bulb_a1', 'light.bulb_a2'], 'light.lamp_b': ['light.bulb_b1'] },
   topics: { 'light.bulb_a1': 'zigbee2mqtt/a1', 'light.bulb_a2': 'zigbee2mqtt/a2', 'light.bulb_b1': 'zigbee2mqtt/b1' },
-  bulbs: { 'light.bulb_a1': { candle: true } },
   remotes: { 'room-a': { device_id: 'device-remote-a', source: 'source-a' }, 'room-b': { device_id: 'device-remote-b', source: 'source-b' } },
 };
 
@@ -51,6 +50,7 @@ function source(changes: Record<string, EntityState | undefined> = {}, extra: Pa
     rooms: parseRooms({ 'light.lamp_a': 'room-a', 'light.lamp_b': 'room-b', 'switch.plug_a': 'room-a', 'device-remote-a': 'room-a' }),
     labels: { on_off: ['switch.plug_a'] },
     timezone: 'Europe/Berlin',
+    firmware: { [toBulbId('light.bulb_a1')]: 'candle' },
     ...extra,
   };
 }

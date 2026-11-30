@@ -31,7 +31,7 @@ export function announcedBulb(payload: JsonValue | undefined, catalog: Catalog):
 }
 
 /** JSON text read; none for text that is no JSON. */
-function jsonOf(text: string): JsonValue | undefined {
+export function jsonOf(text: string): JsonValue | undefined {
   try {
     return JSON.parse(text) as JsonValue;
   } catch (error) {
@@ -41,7 +41,7 @@ function jsonOf(text: string): JsonValue | undefined {
 }
 
 /** The friendly name a bulb's topic reaches it by: the topic under the base, its command suffix dropped; none outside the base. */
-function friendlyName(topic: MqttTopic): string | undefined {
+export function friendlyName(topic: MqttTopic): string | undefined {
   const base = `${ZIGBEE2MQTT_BASE}/`, command = '/set';
   if (!topic.startsWith(base)) return undefined;
   const name = topic.slice(base.length);

@@ -26,6 +26,7 @@ import type { FakeBulbs } from './fake-bulbs.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import { servicesTook } from './support/fake-ha-services.ts';
 import { bridged } from './support/inputs.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
  * Close-out round 3 reproducers (`.superpowers/sdd/2026-11-22-m2-m6-build/closeout-r3-{A,B}.md`; verdicts in
@@ -92,7 +93,7 @@ test('closeout r3 A1/B1, B4: a guarded call Home Assistant stopped at its guard 
 /** Turns over `states` in the whole house, each settled with every output taken. */
 function loop(states: Record<string, EntityState>) {
   writeBack(world(), states);
-  let kept: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' } };
+  let kept: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
   return (time: string, input: HaInput): Turn & Settled => {
     const turn = handleInput(kept, houseView(states, `2026-09-21T${time}Z`), input, HOUSE);
     const settled = afterOutputs(turn, turn.outputs.map(() => false));
@@ -423,7 +424,7 @@ test("closeout r3 B2 (ruling): the port takes a person's call into its live room
   });
   writeBack(world(), states);
   const given: RoomsGiven = { kind: 'listed', rooms: new Set([roomA]) };
-  let kept: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'rooms', rooms: new Set() } };
+  let kept: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'rooms', rooms: new Set() }, firmware: SYNTHETIC_FIRMWARE };
   const turn = (time: string, input: HaInput): Turn => {
     const result = handleInput(kept, houseView(states, `2026-09-21T${time}Z`), input, given);
     kept = { kind: 'running', state: afterOutputs(result, result.outputs.map(() => false)).state };

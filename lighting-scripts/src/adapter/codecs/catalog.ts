@@ -20,7 +20,9 @@
  * `Catalog` is a **projection**: it carries the fields the lighting logic
  * reads, with concrete types. It is deliberately not a mirror of the file --
  * unknown and unread fields (`budget`, anything added later) are absent from
- * it. The unparsed document survives alongside it and is what the name-keyed
+ * it. So is `bulbs`, the hand-set per-bulb `candle` flag older catalogs carry:
+ * whether a bulb can run the candle comes from the firmware version it reports
+ * (`firmware.ts`), and the flag, if present, is no longer read. The unparsed document survives alongside it and is what the name-keyed
  * `effects_catalog` shim serves, so the HA and parity edges keep seeing the
  * document byte-for-byte and the oracle stays valid.
  *
@@ -40,7 +42,7 @@
  * at load time. A catalog whose `topics` hold a number is an authoring error,
  * and failing on the file beats publishing to the topic `7`.
  */
-import { ParseError, describe, isObject, object, requireArray, requireBoolean, requireObject, requireString } from './parse.ts';
+import { ParseError, describe, isObject, object, requireArray, requireObject, requireString } from './parse.ts';
 import type { JsonObject, JsonValue } from '../ha-client.ts';
 import type { BulbId, Id, LampId, RemoteId } from '../../domain/types/ids.ts';
 import type { CatalogEffectName, ModeName, RemoteSource } from './ids.ts';
@@ -90,21 +92,6 @@ function parseProcessor(processor: JsonObject, context: string): CatalogProcesso
       ? undefined
       : requireString(processor, 'remote_adjustment', context),
   };
-}
-
-/**
- * What the catalog declares about one physical bulb.
- *
- * `candle`: the bulb runs the candle firmware (Innr custom firmware; Candle
- * flickers on the bulb itself). It is declared, never derived: the model
- * number says nothing about what was flashed. Absent is not flashed.
- */
-export interface CatalogBulb {
-  candle: boolean;
-}
-
-function parseBulb(bulb: JsonObject, context: string): CatalogBulb {
-  return { candle: bulb.candle === undefined ? false : requireBoolean(bulb.candle, `${context}.candle`) };
 }
 
 export interface CatalogRemote {
@@ -158,8 +145,6 @@ export interface Catalog {
   baseline_groups: Record<string, string[]>;
   /** Member entity to its MQTT topic. */
   topics: Record<BulbId, string>;
-  /** Member entity to what is declared about the bulb; absent from the document is `{}`. */
-  bulbs: Record<BulbId, CatalogBulb>;
   processors: Record<string, CatalogProcessor>;
   /** Room to the remote that controls it; spread into the gesture arguments. */
   remotes: Record<string, CatalogRemote>;
@@ -194,7 +179,7 @@ export interface Catalog {
  */
 export function emptyCatalog(): Catalog {
   return {
-    effects: {}, members: {}, groups: {}, baseline_groups: {}, topics: {}, bulbs: {},
+    effects: {}, members: {}, groups: {}, baseline_groups: {}, topics: {},
     processors: {}, remotes: {}, ui_choices: undefined,
     multicast: [], ui_rows: undefined, ui_discovery: undefined, mode: undefined,
   };
@@ -236,7 +221,6 @@ export function parseCatalog(document: JsonValue | undefined): Catalog {
     groups: stringListMap(document, 'groups', at),
     baseline_groups: stringListMap(document, 'baseline_groups', at),
     topics: stringMap(document, 'topics', at),
-    bulbs: recordMap(document, 'bulbs', at, parseBulb),
     processors: recordMap(document, 'processors', at, parseProcessor),
     remotes: recordMap(document, 'remotes', at, parseRemote),
     ui_choices: document.ui_choices === undefined

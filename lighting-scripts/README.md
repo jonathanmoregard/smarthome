@@ -122,15 +122,22 @@ reference, not silently invoked by TypeScript.
 
 Cutover checklist:
 
-1. Mark every bulb flashed with the candle firmware in `.runtime/catalog.json`.
-   Candle capability is decided to come from the bulb's reported firmware version
-   (our build carries its own file version), but the code does not read the
-   version yet: today it still reads a declared flag under `bulbs`, keyed by the
-   bulb's member entity, e.g. `"bulbs": { "light.<bulb>": { "candle": true } }`.
-   Until a bulb is marked, its lamp does not run Candle. A lamp runs Candle only
-   when it has at least one bulb and every one of its bulbs is marked; a
-   malformed flag rejects the file and the previous config is kept. Replace this
-   step when the firmware-version check lands.
+1. Nothing to mark for Candle. Whether a bulb can run it comes from the
+   firmware it reports: Zigbee2MQTT publishes each bulb's installed OTA file
+   version (`update.installed_version`) in the bulb's state messages, which the
+   port hears through Home Assistant's `mqtt/subscribe` on each catalog bulb's
+   state topic, `zigbee2mqtt/<friendly name>` (the name looked up in
+   Zigbee2MQTT's retained `bridge/devices` list, since a catalog command topic
+   may address the bulb by its IEEE address). Our candle builds are the `0x1940CAxx` family (`0x1940CA4F` today);
+   any other version is stock. A bulb not yet heard from is taken for stock, so
+   it shows its light without the flicker until it reports; the firmware heard
+   is kept in the journal across restarts, and a message that names no version
+   (a bulb out of reach) keeps what was heard last. A lamp runs Candle on the
+   bulbs that can; its other bulbs show its light. The old hand-set
+   `"bulbs": { "light.<bulb>": { "candle": true } }` flags in
+   `.runtime/catalog.json` are no longer read and may stay. Home Assistant's
+   `update.*` entities are not used: Zigbee2MQTT gives the RB 282 C no OTA
+   support, so no candle bulb has one.
 2. Name the house mode in `.runtime/catalog.json`: `"mode": "<name>"`, the
    name the mode's Home Assistant helpers carry (lower-case letters, digits
    and `_`). Its overlay key and record target (`mode:<name>`), its dashboard

@@ -17,6 +17,7 @@ import type { FakeBulbs, FakeLight } from './fake-bulbs.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import { bridged } from './support/inputs.ts';
 import { nextChange } from '../../src/domain/update.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
  * The adapter's loop (M3 Task 3) on the synthetic house: each turn's outputs
@@ -26,7 +27,7 @@ import { nextChange } from '../../src/domain/update.ts';
  */
 
 /** A fresh process with an empty journal. */
-const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' } };
+const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
 /** The whole house, as the harness runs it. */
 const HOUSE: RoomsGiven = { kind: 'house' };
 
@@ -107,7 +108,7 @@ const lightOrThrow = (house: House, bulb: BulbId): FakeLight => {
 test('a start with no state decodes it and lights the house', () => {
   const house = new House();
   const turn = house.turn('12:00:00', { kind: 'started' });
-  const read = decodeModel(configSource(houseView(house.states, '2026-09-21T12:00:00Z')), houseView(house.states, '2026-09-21T12:00:00Z').catalog);
+  const read = decodeModel(configSource(houseView(house.states, '2026-09-21T12:00:00Z'), SYNTHETIC_FIRMWARE), houseView(house.states, '2026-09-21T12:00:00Z').catalog);
   assert.deepEqual(turn.state.model.config, read.config);
   assert.ok(publishesOf(turn).length > 0);
   for (const bulb of ['bulb-a2', 'bulb-a3', 'bulb-b1'] as BulbId[]) {
@@ -474,7 +475,7 @@ test('a start unparks a bulb the journal held parked, so a park does not outlive
   // nothing until its target moves.
   const house = parkedA3();
   poweredUp(house);
-  const journal: Kept = { kind: 'starting', beliefs: house.state!.beliefs, share: { kind: 'house' } };
+  const journal: Kept = { kind: 'starting', beliefs: house.state!.beliefs, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
   const turn = handleInput(journal, houseView(house.states, '2026-09-21T12:08:00Z'), { kind: 'started' }, HOUSE);
   assert.deepEqual(publishedTo(turn, bulbA3).map(publish => publish.payload), [{ brightness: 220, color_temp: 250, transition: 0.2 }]);
 });

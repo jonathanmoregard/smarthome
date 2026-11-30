@@ -19,6 +19,8 @@ import type { FakeBulbs } from './fake-bulbs.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import { bridged } from './support/inputs.ts';
 import { id } from './support/ids.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
+import { NO_FIRMWARE } from '../../src/adapter/codecs/firmware.ts';
 
 /**
  * The rooms the live port drives (spec 5.4, plan M6 Task 1). A room is the port's when it is on the port's
@@ -31,7 +33,7 @@ const catalog = parseCatalog({ members: { 'light.studio': ['light.studio_bulb'],
   'light.loose': ['light.loose_bulb'] } });
 const rooms = parseRooms({ 'light.studio': 'studio', 'light.den': 'den', 'remote-s': 'studio', 'remote-x': 'porch' });
 /** The made-up house's config: with no house_schedule label, its lamps are the catalog's. */
-const config = decodeConfig({ states: {}, rooms, labels: {}, timezone: undefined }, catalog);
+const config = decodeConfig({ states: {}, rooms, labels: {}, timezone: undefined, firmware: NO_FIRMWARE }, catalog);
 
 test('the live rooms are refused when the setting is missing, so a missing list never means every room', () => {
   assert.throws(() => parseLiveRooms(undefined), /--live-rooms/);
@@ -73,7 +75,7 @@ test('a live room with no port switch helper in Home Assistant is refused at sta
 test("the house's lamps are the config's: a house_schedule label decides which rooms hold one", () => {
   // Closeout r2 B10. Break: the live rooms read the catalog's lamps, a second idea of the house beside the config's.
   const labelled = decodeConfig({ states: {}, rooms: parseRooms({ 'light.studio': 'studio', 'light.porch': 'porch' }),
-    labels: { house_schedule: ['light.studio', 'light.porch'] }, timezone: undefined }, catalog);
+    labels: { house_schedule: ['light.studio', 'light.porch'] }, timezone: undefined, firmware: NO_FIRMWARE }, catalog);
   assert.deepEqual([...lampRooms(labelled)].sort(), ['porch', 'studio']);
   assert.doesNotThrow(() => refuseUnknownRooms(parseLiveRooms('porch'), labelled));
 });
@@ -117,7 +119,7 @@ class Shared {
   readonly states: Record<string, EntityState>;
   readonly given: RoomsGiven;
   /** What the journal held at the start: no beliefs, saved by a process that drove no room. */
-  journal: JournalRecord = { beliefs: NO_BELIEFS, share: { kind: 'rooms', rooms: new Set() } };
+  journal: JournalRecord = { beliefs: NO_BELIEFS, share: { kind: 'rooms', rooms: new Set() }, firmware: SYNTHETIC_FIRMWARE };
   constructor(states: Record<string, EntityState>, given: RoomsGiven) {
     this.states = states; this.given = given;
     writeBack(this.bulbs, this.states);
@@ -285,7 +287,7 @@ test("at a start, a room the journal's process did not drive is taken as found: 
   first.turn('12:00:05', candleOnA1);
   const restart = (share: JournalRecord['share']) => {
     const again = new Shared(structuredClone(first.states), listed(roomA));
-    again.journal = { beliefs: first.state!.beliefs, share };
+    again.journal = { beliefs: first.state!.beliefs, share, firmware: first.state!.firmware };
     return bulbsSent(again.turn('12:01:00', { kind: 'started' }));
   };
   assert.ok(!restart({ kind: 'rooms', rooms: new Set([roomA]) }).includes('zigbee2mqtt/bulb-a1'), 'the journal\'s room: its candle is believed');
@@ -413,7 +415,7 @@ test('the whole house is the port\'s only by `--live-rooms all`, never by listin
 test('with every lamp room listed, a lamp in no room and a plug in a room with no lamp stay the old scripts\'', () => {
   // Review finding 4. Break: the share turns to the house, and things in no listed room get both drivers.
   const house = houseView(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), '2026-09-21T12:00:00Z');
-  const every = lampRooms(decodeConfig({ states: house.state, rooms: house.rooms, labels: {}, timezone: undefined }, house.catalog));
+  const every = lampRooms(decodeConfig({ states: house.state, rooms: house.rooms, labels: {}, timezone: undefined, firmware: SYNTHETIC_FIRMWARE }, house.catalog));
   assert.deepEqual([...every].sort(), [roomA, roomB]);
   const share = shareOf({ kind: 'listed', rooms: every }, every);
   assert.equal(share.kind, 'rooms');

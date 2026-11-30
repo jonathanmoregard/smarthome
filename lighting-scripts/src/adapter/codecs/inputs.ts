@@ -36,7 +36,7 @@ import type { HouseView } from './house.ts';
 import { blockLightOf, roomOfEntity } from './config.ts';
 import type { BlockLight } from './config.ts';
 import { ParseError, describe, isObject, jinjaString, object, requireBoolean, requireString } from './parse.ts';
-import { configSource, reportsOn } from './model.ts';
+import { reportsOn } from './model.ts';
 import { callColour, callReach, callTargets, parseCallColour } from './native-call.ts';
 import type { CallColour, CallTargets } from './native-call.ts';
 import type { Unexplained } from '../reconcile.ts';
@@ -308,7 +308,7 @@ const ROOM_GESTURE = /^(ls_remote_gesture|ls_remote_power_quiet)_(.+)$/;
 
 function roomReportsOn(model: Model, remote: RemoteId, house: HouseView): boolean {
   const room = model.config.remotes[remote]?.room;
-  return room !== undefined && reportsOn(configSource(house), model.config, model.switchRanges, room);
+  return room !== undefined && reportsOn({ states: house.state }, model.config, model.switchRanges, room);
 }
 
 /** The `ls_override` event's operations the Model holds: clear all, a room's power, records set or cleared, a switch's range, the range defaults. */

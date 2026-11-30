@@ -9,6 +9,7 @@ import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import type { EntityState, JsonObject } from '../../src/adapter/ha-client.ts';
 import type { HouseView } from '../../src/adapter/codecs/house.ts';
 import { ParseError } from '../../src/adapter/codecs/parse.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import type { Msg } from '../../src/domain/update.ts';
 
@@ -37,7 +38,7 @@ function read(serviceData: JsonObject, view: HouseView = house()): Msg[] {
   const input = haInput(DETECTOR, { trigger: { event: { data: { domain: 'light', service: 'turn_on', service_data: serviceData },
     context: { id: 'ctx-1', user_id: 'person-1' } } } }, undefined);
   assert.ok(input !== undefined);
-  return messages(input, decodeModel(configSource(view), view.catalog), NOW, view);
+  return messages(input, decodeModel(configSource(view, SYNTHETIC_FIRMWARE), view.catalog), NOW, view);
 }
 
 /** The colour a call on `light.lamp_a1` asks for. */

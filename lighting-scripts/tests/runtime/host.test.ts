@@ -98,12 +98,30 @@ class FakeTimers {
   live() { return this.set.filter(timer => !timer.cancelled && !timer.fired); }
 }
 
-function open(ha: FakeHa, journal: MemoryJournal, now: { time: Instant }, timers = new FakeTimers()) {
+/** Zigbee2MQTT's state message of a bulb on the OTA file `version`, as Home Assistant's `mqtt/subscribe` forwards it. */
+const reportedOn = (version: number): string => JSON.stringify({ state: 'ON', update: { installed_version: version, state: 'idle' } });
+/** Our candle build, and an Innr stock build. */
+const CANDLE_BUILD = 0x1940CA4F, STOCK_BUILD = 423900805;
+
+/** The host over `ha`; unless `heard` is false, `bulb-a1` has reported our candle build before the start, as it does live. */
+function open(ha: FakeHa, journal: MemoryJournal, now: { time: Instant }, timers = new FakeTimers(), { heard = true } = {}) {
   const logged: string[] = [];
   const io: HostIo = { ha, journal, clock: () => now.time,
     log: { info: m => logged.push(m), warn: m => logged.push(`warn: ${m}`), error: m => logged.push(m) },
     timer: (delayMs, wake) => timers.start(delayMs, wake), rooms: { kind: 'house' } };
-  return { host: Host.open(io, ha.mirror(), catalog), logged, timers };
+  const host = Host.open(io, ha.mirror(), catalog).then(opened => {
+    if (heard) opened.bulbReported(bulbA1, reportedOn(CANDLE_BUILD));
+    return opened;
+  });
+  return { host, logged, timers };
+}
+
+/** The effects sent to `bulb`, in order (`channel_change` starts the candle, `stop_effect` ends it). */
+function effectsTo(ha: FakeHa, bulb: BulbId): string[] {
+  return ha.publishesTo(bulb).flatMap(call => {
+    const payload = JSON.parse(String(call.data.payload)) as JsonObject;
+    return typeof payload.effect === 'string' ? [payload.effect] : [];
+  });
 }
 
 test('inputs run one at a time', async () => {
@@ -189,7 +207,8 @@ test('a restart loads the journal and sends nothing the bulbs already show', asy
 
   ha.calls.length = 0;
   now.time = at('12:00:30');
-  const restarted = await open(ha, journal, now).host;
+  // Not heard again since the restart: the journal keeps the firmware heard before it.
+  const restarted = await open(ha, journal, now, undefined, { heard: false }).host;
   restarted.accept({ kind: 'started' });
   await restarted.idle();
   assert.deepEqual(['bulb-a1', 'bulb-a2', 'bulb-a3', 'bulb-b1'].flatMap(bulb => ha.publishesTo(bulb as BulbId)), []);
@@ -706,7 +725,10 @@ test('closeout r1 B4: a turn that hands a room back saves the journal, so a rest
     ({ entity_id: portSwitch, state: power, attributes: {}, last_changed: `2026-09-21T${time}Z`, last_updated: `2026-09-21T${time}Z` });
   ha.states[portSwitch] = live('on', '11:00:00');
   const openListed = () => Host.open({ ha, journal, clock: () => now.time, log: { info: () => {}, warn: () => {}, error: () => {} },
-    timer: () => () => {}, rooms: { kind: 'listed', rooms: new Set([toRoomId('room-a')]) } }, ha.mirror(), catalog);
+    timer: () => () => {}, rooms: { kind: 'listed', rooms: new Set([toRoomId('room-a')]) } }, ha.mirror(), catalog).then(opened => {
+    opened.bulbReported(bulbA1, reportedOn(CANDLE_BUILD));
+    return opened;
+  });
   const first = await openListed();
   first.accept({ kind: 'started' });
   await first.idle();
@@ -739,4 +761,57 @@ test("what the port's writes leave in Home Assistant is read from the typed writ
     const source = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
     assert.deepEqual(source.split('\n').filter(line => /\.service\s*(===|!==|\))|\.test\([^)]*\.service/.test(line)), [], file);
   }
+});
+
+test("a bulb's candle build heard after the start re-derives the lighting: its lamp's candle starts", async () => {
+  // Break: the firmware is read once at the start, or a bulb's report runs no turn, so a candle bulb heard late stays stock.
+  const ha = new FakeHa(), now = { time: at('18:00:00') }, timers = new FakeTimers();
+  const host = await open(ha, new MemoryJournal(), now, timers, { heard: false }).host;
+  host.accept({ kind: 'started' });
+  await host.idle();
+  assert.ok(ha.publishesTo(bulbA1).length > 0, 'the cosy light was sent');
+  assert.deepEqual(effectsTo(ha, bulbA1), [], 'not heard from: stock, so no candle');
+  now.time = at('18:00:05');
+  host.bulbReported(bulbA1, reportedOn(CANDLE_BUILD));
+  await host.idle();
+  assert.deepEqual(effectsTo(ha, bulbA1), ['channel_change']);
+  await host.close();
+});
+
+test('a bulb heard on a stock build while its candle runs is sent the stop: no candle is left running', async () => {
+  // Break: a stock report is not taken, or the reconciler sends the stock bulb only its light, so the candle the
+  // firmware ran before stays on.
+  const ha = new FakeHa(), now = { time: at('18:00:00') }, journal = new MemoryJournal();
+  const host = await open(ha, journal, now).host;
+  host.accept({ kind: 'started' });
+  await host.idle();
+  assert.deepEqual(effectsTo(ha, bulbA1), ['channel_change']);
+  now.time = at('18:00:05');
+  host.bulbReported(bulbA1, reportedOn(STOCK_BUILD));
+  await host.idle();
+  assert.deepEqual(effectsTo(ha, bulbA1), ['channel_change', 'stop_effect']);
+  assert.equal(loadJournal(journal.saved.at(-1)).firmware['bulb-a1' as BulbId], 'stock');
+  await host.close();
+});
+
+test('a message that names no version, as from a bulb out of reach, keeps the firmware last heard', async () => {
+  // Break: a message with no version, or -1, reads as stock, so a candle bulb that drops off and back loses its candle.
+  const ha = new FakeHa(), now = { time: at('18:00:00') }, journal = new MemoryJournal();
+  const host = await open(ha, journal, now).host;
+  host.accept({ kind: 'started' });
+  await host.idle();
+  assert.deepEqual(effectsTo(ha, bulbA1), ['channel_change']);
+  const calls = ha.calls.length;
+  now.time = at('18:00:05');
+  host.bulbReported(bulbA1, JSON.stringify({ state: null, linkquality: null }));
+  host.bulbReported(bulbA1, JSON.stringify({ state: 'ON', update: { installed_version: -1, state: null } }));
+  host.bulbReported(bulbA1, 'not json');
+  await host.idle();
+  assert.equal(ha.calls.length, calls, 'nothing changed, so no turn');
+  now.time = at('18:01:00');
+  host.accept({ kind: 'tick' });
+  await host.idle();
+  assert.deepEqual(effectsTo(ha, bulbA1), ['channel_change'], 'no stop: still the candle');
+  assert.equal(loadJournal(journal.saved.at(-1)).firmware['bulb-a1' as BulbId], 'candle');
+  await host.close();
 });

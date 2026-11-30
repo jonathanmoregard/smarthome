@@ -18,28 +18,41 @@ import type { Instant } from '../../domain/types/time.ts';
 import type { JsonObject, JsonValue } from '../ha-client.ts';
 import { toBulbId, toColourChannel, toInstant, toKelvin, toLevel, toRoomId, toSwitchId } from './ids.ts';
 import type { Share } from './rooms.ts';
+import type { KnownFirmware } from './firmware.ts';
+import { NO_FIRMWARE } from './firmware.ts';
 import { isObject, ParseError } from './parse.ts';
 
 /** The journal's format; a journal of another version is no beliefs. */
 const VERSION = 1;
 
-/** What the journal keeps: the beliefs, and the share of the house the process drove when it saved them. */
-export type JournalRecord = { beliefs: Beliefs; share: Share };
+/**
+ * What the journal keeps: the beliefs, the share of the house the process drove when it saved them, and the firmware
+ * each bulb last reported, so a restart keeps a candle bulb's candle without waiting for the bulb to report again.
+ */
+export type JournalRecord = { beliefs: Beliefs; share: Share; firmware: KnownFirmware };
 
 /** The record as journal text. */
 export function saveJournal(record: JournalRecord): string {
   const share = record.share.kind === 'house' ? record.share : { kind: 'rooms', rooms: [...record.share.rooms].sort() };
-  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share });
+  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share, firmware: record.firmware });
 }
 
 /**
  * Journal text read back. No text, text that is not a journal, or a journal of another version is no beliefs; a share
- * that is missing or does not read is no room, so every room is taken as found.
+ * that is missing or does not read is no room, so every room is taken as found. A bulb whose firmware is missing or
+ * does not read is not known, as one not yet heard from.
  */
 export function loadJournal(text: string | undefined): JournalRecord {
   const document = text === undefined ? undefined : jsonOf(text);
   const share = isObject(document) ? readable(() => shareOf(document.share)) ?? NO_ROOMS : NO_ROOMS;
-  return { beliefs: beliefsOf(document), share };
+  return { beliefs: beliefsOf(document), share, firmware: isObject(document) ? firmwareOf(document.firmware) : NO_FIRMWARE };
+}
+
+/** Each bulb's firmware the journal kept, `candle` or `stock`; any other entry is left out. */
+function firmwareOf(value: JsonValue | undefined): KnownFirmware {
+  if (!isObject(value)) return NO_FIRMWARE;
+  return Object.fromEntries(Object.entries(value).flatMap(([bulb, firmware]) =>
+    firmware === 'candle' || firmware === 'stock' ? [[toBulbId(bulb), firmware]] : []));
 }
 
 const NO_ROOMS: Share = { kind: 'rooms', rooms: new Set() };
