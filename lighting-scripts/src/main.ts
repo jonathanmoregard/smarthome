@@ -241,20 +241,36 @@ export const HEARTBEAT_MS = 10_000;
 /**
  * Subscribing to the state topic of every catalog bulb Zigbee2MQTT lists, each topic once, a bulb a reloaded catalog or
  * a new device list adds from then on; each message is handed to `heard` with the bulb its topic names now. A device
- * list that does not read leaves the last one. Each bulb whose firmware is not known is asked for its state once this
- * start, as soon as its topic is known, and once more each time it announces itself while still not known
- * (`unreportedAsks`, `announcedAsk`); the asks go out one at a time, `FIRMWARE_ASK_GAP_MS` apart, and one whose bulb
- * reported meanwhile is not sent.
+ * list that does not read leaves the last one. A topic whose subscription fails is reported and tried again at the next
+ * catalog or device list. Each bulb whose firmware is not known is asked for its state once this start, as soon as its
+ * topic's subscription is confirmed (asked sooner, its reply would be lost), and once more each time it announces
+ * itself while still not known (`unreportedAsks`, `announcedAsk`); the asks go out one at a time,
+ * `FIRMWARE_ASK_GAP_MS` apart, and one whose bulb reported meanwhile is not sent.
  */
 export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
   let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
-  const subscribed = new Set<string>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
+  const subscribed = new Set<string>(), subscribing = new Map<string, Promise<void>>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
+  /** The routes whose topics Home Assistant confirmed it forwards: a bulb is asked only on one, or its reply is lost. */
+  const heardRoutes = () => Object.fromEntries(Object.entries(routes).filter(([topic]) => subscribed.has(topic)));
+  /** A topic subscribed to once at a time; one that fails is reported and left to the next pass to try again. */
+  const subscribe = (topic: string): Promise<void> => {
+    const inFlight = subscribing.get(topic);
+    if (inFlight !== undefined) return inFlight;
+    const subscription = io.subscribe(topic, payload => {
+      const bulb = routes[topic];
+      if (bulb !== undefined) io.heard(bulb, payload);
+    }).then(() => { subscribed.add(topic); }, (error: unknown) =>
+      io.report(`lighting: subscribing to ${topic} failed: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => subscribing.delete(topic));
+    subscribing.set(topic, subscription);
+    return subscription;
+  };
   let asking = false;
   const send = async () => {
     if (asking) return;
     asking = true;
     for (let bulb = waiting.shift(); bulb !== undefined; bulb = waiting.shift()) {
-      const ask = unreportedAsks(routes, io.known()).find(unreported => unreported.bulb === bulb);
+      const ask = unreportedAsks(heardRoutes(), io.known()).find(unreported => unreported.bulb === bulb);
       if (ask === undefined) continue;
       await io.ask(askCall(ask)).catch((error: unknown) =>
         io.report(`lighting: asking ${ask.topic} for its firmware failed: ${error instanceof Error ? error.message : String(error)}`));
@@ -265,15 +281,8 @@ export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
   const queue = (bulbs: readonly BulbId[]) => { waiting.push(...bulbs); void send(); };
   const route = async () => {
     routes = catalog === undefined ? {} : bulbStateTopics(catalog, devices);
-    for (const topic of Object.keys(routes)) {
-      if (subscribed.has(topic)) continue;
-      subscribed.add(topic);
-      await io.subscribe(topic, payload => {
-        const bulb = routes[topic];
-        if (bulb !== undefined) io.heard(bulb, payload);
-      });
-    }
-    const fresh = unreportedAsks(routes, io.known()).map(ask => ask.bulb).filter(bulb => !asked.has(bulb));
+    for (const topic of Object.keys(routes)) if (!subscribed.has(topic)) await subscribe(topic);
+    const fresh = unreportedAsks(heardRoutes(), io.known()).map(ask => ask.bulb).filter(bulb => !asked.has(bulb));
     for (const bulb of fresh) asked.add(bulb);
     queue(fresh);
   };
@@ -286,7 +295,7 @@ export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
       await route();
     },
     announced(payload) {
-      const ask = announcedAsk(payload, routes, io.known());
+      const ask = announcedAsk(payload, heardRoutes(), io.known());
       if (ask !== undefined) queue([ask.bulb]);
     },
   };

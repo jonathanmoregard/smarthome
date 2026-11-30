@@ -195,6 +195,81 @@ test('a bulb that reports while its ask waits its turn is not asked', async () =
   assert.deepEqual(asks, ['zigbee2mqtt/Desk/get']);
 });
 
+/** Two bulbs, Desk and Shelf, neither of known firmware: the catalog and the device list that name them. */
+const twoBulbs = parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] },
+  topics: { 'bulb-1': 'zigbee2mqtt/0x01/set', 'bulb-2': 'zigbee2mqtt/0x02/set' } });
+const twoDevices = deviceList([['0x01', 'Desk'], ['0x02', 'Shelf']]);
+
+test('a state topic whose subscription fails is reported and subscribed again on the next device list; the other bulbs are still heard and asked', async () => {
+  // Break: the topic is marked subscribed before its subscription is confirmed, so one that fails is never tried again
+  // and that bulb's firmware is never heard (it stays stock); or the failure ends the pass, so the bulbs after it are
+  // neither subscribed nor asked.
+  const tried: string[] = [], asks: string[] = [], reports: string[] = [], heard: BulbId[] = [];
+  const handlers = new Map<string, (payload: JsonValue | undefined) => void>();
+  const hearing = bulbsHeard({ ...quietIo(), report: message => reports.push(message), heard: bulb => heard.push(bulb),
+    subscribe: async (topic, handler) => {
+      tried.push(topic);
+      if (topic === 'zigbee2mqtt/Desk' && tried.filter(one => one === topic).length === 1) throw new Error('not connected');
+      handlers.set(topic, handler);
+    },
+    ask: async call => { asks.push(String(call.data?.topic)); } });
+  await hearing.catalog(twoBulbs);
+  await hearing.devices(twoDevices).catch(() => undefined);
+  await settled();
+  const afterFailure = { tried: [...tried], asks: [...asks] };
+  await hearing.devices(twoDevices).catch(() => undefined);
+  await settled();
+  handlers.get('zigbee2mqtt/Desk')?.(stateWith(0x1940CA4F));
+  assert.deepEqual({ afterFailure, tried, asks, heard }, {
+    afterFailure: { tried: ['zigbee2mqtt/Desk', 'zigbee2mqtt/Shelf'], asks: ['zigbee2mqtt/Shelf/get'] },
+    tried: ['zigbee2mqtt/Desk', 'zigbee2mqtt/Shelf', 'zigbee2mqtt/Desk'],
+    asks: ['zigbee2mqtt/Shelf/get', 'zigbee2mqtt/Desk/get'],
+    heard: ['bulb-1'],
+  });
+  assert.equal(reports.length, 1);
+  assert.match(reports[0]!, /zigbee2mqtt\/Desk.*not connected/);
+});
+
+/** A hearing of one bulb, Desk, whose state topic's subscription is confirmed only when `confirm` is called; each subscription confirmed and each ask, in order. */
+async function confirmedLater() {
+  const events: string[] = [];
+  let confirm = () => {};
+  const confirmed = new Promise<void>(done => { confirm = done; });
+  const hearing = bulbsHeard({ ...quietIo(),
+    subscribe: async topic => { await confirmed; events.push(`subscribed ${topic}`); },
+    ask: async call => { events.push(`ask ${String(call.data?.topic)}`); } });
+  await hearing.catalog(parseCatalog({ members: { 'light.a': ['bulb-1'] }, topics: { 'bulb-1': 'zigbee2mqtt/0x01/set' } }));
+  return { events, confirm, hearing };
+}
+
+test("a bulb is asked only once its state topic's subscription is confirmed, also when a second device list comes while it is in flight", async () => {
+  // Break: a second pass skips a topic whose subscription is still in flight and asks its bulb at once, so the reply
+  // comes before Home Assistant forwards the topic and is lost, and the bulb is never asked again this start.
+  const { events, confirm, hearing } = await confirmedLater();
+  const first = hearing.devices(deviceList([['0x01', 'Desk']]));
+  const second = hearing.devices(deviceList([['0x01', 'Desk']]));
+  await settled();
+  const inFlight = [...events];
+  confirm();
+  await Promise.all([first, second]);
+  await settled();
+  assert.deepEqual({ inFlight, events }, { inFlight: [], events: ['subscribed zigbee2mqtt/Desk', 'ask zigbee2mqtt/Desk/get'] });
+});
+
+test("a bulb that announces itself while its state topic's subscription is in flight is not asked before it is confirmed", async () => {
+  // Break: the announce asks on the device list's routes whether or not their topics are heard yet, so the reply is lost.
+  const { events, confirm, hearing } = await confirmedLater();
+  const listed = hearing.devices(deviceList([['0x01', 'Desk']]));
+  await settled();
+  hearing.announced(JSON.stringify({ type: 'device_announce', data: { friendly_name: 'Desk', ieee_address: '0x01' } }));
+  await settled();
+  const inFlight = [...events];
+  confirm();
+  await listed;
+  await settled();
+  assert.deepEqual({ inFlight, events }, { inFlight: [], events: ['subscribed zigbee2mqtt/Desk', 'ask zigbee2mqtt/Desk/get'] });
+});
+
 test('an ask that fails is reported, and the asks after it still go out', async () => {
   const reports: string[] = [], asks: string[] = [];
   const hearing = bulbsHeard({ ...quietIo(), report: message => reports.push(message), ask: async call => {
