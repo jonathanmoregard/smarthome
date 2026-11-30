@@ -270,11 +270,13 @@ export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
     if (asking) return;
     asking = true;
     for (let bulb = waiting.shift(); bulb !== undefined; bulb = waiting.shift()) {
+      // The gap comes before each ask, the first included: Home Assistant confirms a subscription before its broker
+      // subscription is made (FIRMWARE_ASK_GAP_MS), so an ask sent at once could be answered before anyone listens.
+      await io.wait(FIRMWARE_ASK_GAP_MS);
       const ask = unreportedAsks(heardRoutes(), io.known()).find(unreported => unreported.bulb === bulb);
       if (ask === undefined) continue;
       await io.ask(askCall(ask)).catch((error: unknown) =>
         io.report(`lighting: asking ${ask.topic} for its firmware failed: ${error instanceof Error ? error.message : String(error)}`));
-      await io.wait(FIRMWARE_ASK_GAP_MS);
     }
     asking = false;
   };

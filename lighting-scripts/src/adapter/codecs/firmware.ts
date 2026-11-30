@@ -89,7 +89,13 @@ export function bulbStateTopics(catalog: Catalog, devices: readonly ZigbeeDevice
   }));
 }
 
-/** The gap between two asks for a bulb's state, so a start's asks reach the Zigbee network one at a time, not in a burst. */
+/**
+ * The wait before each ask for a bulb's state, the first included. Between asks it keeps a start's asks from reaching
+ * the Zigbee network in a burst. Before the first it outlasts Home Assistant's subscribe debounce: HA acknowledges an
+ * `mqtt/subscribe` at once but sends the broker SUBSCRIBE only after a cooldown (0.1 s, 0.5 s at its own start; HA
+ * 2026.7 `mqtt/client.py` SUBSCRIBE_COOLDOWN / INITIAL_SUBSCRIBE_COOLDOWN), so an ask sent on the ack could be
+ * answered before the broker forwards the bulb's topic, and the reply would be lost.
+ */
 export const FIRMWARE_ASK_GAP_MS = 1_000;
 
 /** A bulb to ask for its state, and where the ask goes: its state topic's `/get`. */

@@ -153,6 +153,24 @@ test('asks go out one at a time, the named gap between them', async () => {
   assert.ok(FIRMWARE_ASK_GAP_MS >= 100);
 });
 
+test("the first ask waits the gap too, longer than Home Assistant's subscribe debounce, before it goes out", async () => {
+  // Break: the first ask goes out on Home Assistant's subscribe ack. HA sends the broker SUBSCRIBE only after a cooldown
+  // (0.5 s at its own start), so a quick reply arrives before the topic is forwarded and is lost: the bulb stays stock.
+  const events: string[] = [];
+  let release: () => void = () => {};
+  const hearing = bulbsHeard({ ...quietIo(),
+    wait: ms => { events.push(`wait ${ms}`); return new Promise<void>(done => { release = done; }); },
+    ask: async call => { events.push(`ask ${String(call.data?.topic)}`); } });
+  await hearing.catalog(parseCatalog({ members: { 'light.a': ['bulb-1'] }, topics: { 'bulb-1': 'zigbee2mqtt/Desk/set' } }));
+  await hearing.devices(deviceList([['0x01', 'Desk']]));
+  await settled();
+  assert.deepEqual(events, [`wait ${FIRMWARE_ASK_GAP_MS}`]);
+  release();
+  await settled();
+  assert.deepEqual(events, [`wait ${FIRMWARE_ASK_GAP_MS}`, 'ask zigbee2mqtt/Desk/get']);
+  assert.ok(FIRMWARE_ASK_GAP_MS > 500);
+});
+
 test('a bulb is asked once a start: a new device list or a reloaded catalog asks no bulb again', async () => {
   // Break: each retained device list or catalog reload asks every unknown bulb again, so a bulb that never reports a
   // version (never updated over the air) is asked on and on.
