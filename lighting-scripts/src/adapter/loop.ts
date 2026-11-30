@@ -127,7 +127,8 @@ export function firmwareReported(kept: Kept, bulb: BulbId, report: FirmwareRepor
   return kept.kind === 'running' ? { kind: 'running', state: { ...kept.state, firmware } } : { ...kept, firmware };
 }
 
-function keptFirmware(kept: Kept): KnownFirmware {
+/** The firmware the kept state holds: each bulb's as last reported. */
+export function keptFirmware(kept: Kept): KnownFirmware {
   return kept.kind === 'running' ? kept.state.firmware : kept.firmware;
 }
 

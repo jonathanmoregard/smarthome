@@ -130,7 +130,10 @@ Cutover checklist:
    Zigbee2MQTT's retained `bridge/devices` list, since a catalog command topic
    may address the bulb by its IEEE address). Our candle builds are the `0x1940CAxx` family (`0x1940CA4F` today);
    any other version is stock. A bulb not yet heard from is taken for stock, so
-   it shows its light without the flicker until it reports; the firmware heard
+   it shows its light without the flicker until it reports. Zigbee2MQTT keeps
+   no state retained, so at each start the port asks every such bulb once
+   (`zigbee2mqtt/<friendly name>/get`, one ask a second), and again when it
+   announces itself while still unknown; the firmware heard
    is kept in the journal across restarts, and a message that names no version
    (a bulb out of reach) keeps what was heard last. A lamp runs Candle on the
    bulbs that can; its other bulbs show its light. The old hand-set

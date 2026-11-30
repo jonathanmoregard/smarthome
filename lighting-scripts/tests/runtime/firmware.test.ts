@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
-import { bulbStateTopics, DEVICES_TOPIC, firmwareOfMessage, parseDevices } from '../../src/adapter/codecs/firmware.ts';
+import { bulbStateTopics, DEVICES_TOPIC, FIRMWARE_ASK_GAP_MS, firmwareOfMessage, NO_FIRMWARE, parseDevices } from '../../src/adapter/codecs/firmware.ts';
+import type { KnownFirmware } from '../../src/adapter/codecs/firmware.ts';
 import type { JsonValue } from '../../src/adapter/ha-client.ts';
 import type { BulbId } from '../../src/domain/types/ids.ts';
+import { toBulbId } from '../../src/adapter/codecs/ids.ts';
 import { bulbsHeard } from '../../src/main.ts';
+import type { BulbsHeardIo } from '../../src/main.ts';
 
 /**
  * Whether a bulb can run the candle comes from the OTA file version Zigbee2MQTT reports for it in the state messages
@@ -93,8 +96,8 @@ test("the live process hears each bulb's state topic once, follows the device li
   // adds is never heard; or a message is handed on under the bulb its topic named when it was first subscribed.
   const subscribed: string[] = [], heard: [BulbId, JsonValue | undefined][] = [];
   const handlers = new Map<string, (payload: JsonValue | undefined) => void>();
-  const hearing = bulbsHeard(async (topic, handler) => { subscribed.push(topic); handlers.set(topic, handler); },
-    (bulb, payload) => heard.push([bulb, payload]));
+  const hearing = bulbsHeard({ ...quietIo(), subscribe: async (topic, handler) => { subscribed.push(topic); handlers.set(topic, handler); },
+    heard: (bulb, payload) => heard.push([bulb, payload]) });
   const one = parseCatalog({ members: { 'light.a': ['bulb-1'] }, topics: { 'bulb-1': 'zigbee2mqtt/0x1/set' } });
   const two = parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] }, topics: { 'bulb-1': 'zigbee2mqtt/0x1/set', 'bulb-2': 'zigbee2mqtt/0x2/set' } });
   await hearing.catalog(one);
@@ -110,4 +113,99 @@ test("the live process hears each bulb's state topic once, follows the device li
   handlers.get('zigbee2mqtt/Hall')?.(stateWith(0x1940CA4F));
   assert.equal(heard.length, 1, 'a topic no bulb is on any more hands nothing on');
   assert.deepEqual(subscribed, ['zigbee2mqtt/Desk', 'zigbee2mqtt/Hall', 'zigbee2mqtt/Hall renamed']);
+});
+
+/** A hearing's io that hears, asks and waits for nothing: each test sets the part it watches. */
+function quietIo(): BulbsHeardIo {
+  return { subscribe: async () => {}, heard: () => {}, known: () => NO_FIRMWARE, ask: async () => undefined, wait: async () => {}, report: () => {} };
+}
+
+/** A hearing over one catalog and device list, recording each ask's topic and payload and each wait between them. */
+async function asking(known: () => KnownFirmware = () => NO_FIRMWARE) {
+  const asks: [string, JsonValue | undefined][] = [], waits: number[] = [];
+  const hearing = bulbsHeard({ ...quietIo(), known, wait: async ms => { waits.push(ms); },
+    ask: async call => { asks.push([String(call.data?.topic), call.data?.payload]); } });
+  const catalog = parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'], 'light.b': ['bulb-3'] },
+    topics: { 'bulb-1': 'zigbee2mqtt/0x01/set', 'bulb-2': 'zigbee2mqtt/0x02/set', 'bulb-3': 'zigbee2mqtt/Hall/set' } });
+  const devices = deviceList([['0x01', 'Desk'], ['0x02', 'Shelf'], ['0x03', 'Hall']]);
+  await hearing.catalog(catalog);
+  await hearing.devices(devices);
+  await settled();
+  return { asks, waits, hearing, catalog, devices };
+}
+/** Every queued ask sent: they run on promises alone once waiting is instant. */
+const settled = () => new Promise<void>(done => setImmediate(done));
+const announce = (name: string) => JSON.stringify({ type: 'device_announce', data: { friendly_name: name, ieee_address: '0x02' } });
+
+test("a bulb whose firmware is not known is asked once for its state, on its Zigbee2MQTT name's topic, a bulb known is not", async () => {
+  // Break: no bulb is asked, so after a deploy every candle bulb is stock until it happens to report (hours); the ask
+  // goes to the catalog's command topic (an IEEE address or a group, which Zigbee2MQTT answers under another name);
+  // or a bulb already known is asked too.
+  const { asks } = await asking(() => ({ [toBulbId('bulb-1')]: 'candle' }));
+  assert.deepEqual(asks, [['zigbee2mqtt/Shelf/get', '{"state":""}'], ['zigbee2mqtt/Hall/get', '{"state":""}']]);
+});
+
+test('asks go out one at a time, the named gap between them', async () => {
+  // Break: every unknown bulb is asked in the same instant, a burst on the Zigbee network at each start.
+  const { asks, waits } = await asking();
+  assert.equal(asks.length, 3);
+  assert.deepEqual(waits, [FIRMWARE_ASK_GAP_MS, FIRMWARE_ASK_GAP_MS, FIRMWARE_ASK_GAP_MS]);
+  assert.ok(FIRMWARE_ASK_GAP_MS >= 100);
+});
+
+test('a bulb is asked once a start: a new device list or a reloaded catalog asks no bulb again', async () => {
+  // Break: each retained device list or catalog reload asks every unknown bulb again, so a bulb that never reports a
+  // version (never updated over the air) is asked on and on.
+  const { asks, hearing, catalog, devices } = await asking();
+  await hearing.devices(devices);
+  await hearing.catalog(catalog);
+  await hearing.devices(deviceList([['0x01', 'Desk'], ['0x02', 'Shelf renamed'], ['0x03', 'Hall']]));
+  await settled();
+  assert.equal(asks.length, 3);
+});
+
+test('a bulb that announces itself while its firmware is not known is asked once more; one known is not', async () => {
+  // Break: a bulb that was off at the wall at the start's ask, and so answered nothing, is never asked again; or an
+  // announce asks a bulb already known, or asks more than once.
+  let known: KnownFirmware = NO_FIRMWARE;
+  const { asks, hearing } = await asking(() => known);
+  hearing.announced(announce('Shelf'));
+  await settled();
+  assert.deepEqual(asks.slice(3), [['zigbee2mqtt/Shelf/get', '{"state":""}']]);
+  known = { [toBulbId('bulb-2')]: 'stock' };
+  hearing.announced(announce('Shelf'));
+  hearing.announced(announce('Nobody'));
+  hearing.announced(JSON.stringify({ type: 'device_joined', data: { friendly_name: 'Hall' } }));
+  await settled();
+  assert.equal(asks.length, 4);
+});
+
+test('a bulb that reports while its ask waits its turn is not asked', async () => {
+  // Break: the queue sends every ask it planned, so a bulb heard meanwhile is asked anyway.
+  let known: KnownFirmware = NO_FIRMWARE;
+  const asks: string[] = [];
+  const hearing = bulbsHeard({ ...quietIo(), known: () => known, ask: async call => {
+    asks.push(String(call.data?.topic));
+    known = { [toBulbId('bulb-1')]: 'candle', [toBulbId('bulb-2')]: 'candle' };
+  } });
+  await hearing.catalog(parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] },
+    topics: { 'bulb-1': 'zigbee2mqtt/0x01/set', 'bulb-2': 'zigbee2mqtt/0x02/set' } }));
+  await hearing.devices(deviceList([['0x01', 'Desk'], ['0x02', 'Shelf']]));
+  await settled();
+  assert.deepEqual(asks, ['zigbee2mqtt/Desk/get']);
+});
+
+test('an ask that fails is reported, and the asks after it still go out', async () => {
+  const reports: string[] = [], asks: string[] = [];
+  const hearing = bulbsHeard({ ...quietIo(), report: message => reports.push(message), ask: async call => {
+    asks.push(String(call.data?.topic));
+    if (asks.length === 1) throw new Error('not connected');
+  } });
+  await hearing.catalog(parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] },
+    topics: { 'bulb-1': 'zigbee2mqtt/0x01/set', 'bulb-2': 'zigbee2mqtt/0x02/set' } }));
+  await hearing.devices(deviceList([['0x01', 'Desk'], ['0x02', 'Shelf']]));
+  await settled();
+  assert.deepEqual(asks, ['zigbee2mqtt/Desk/get', 'zigbee2mqtt/Shelf/get']);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0]!, /not connected/);
 });

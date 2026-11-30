@@ -17,8 +17,8 @@ import { parseRooms } from './adapter/codecs/rooms.ts';
 import type { HouseMirror } from './adapter/codecs/house.ts';
 import { bridgeRunOf } from './adapter/codecs/inputs.ts';
 import { BRIDGE_EVENT_TOPIC } from './adapter/codecs/bridge-event.ts';
-import { bulbStateTopics, DEVICES_TOPIC, NO_FIRMWARE, parseDevices } from './adapter/codecs/firmware.ts';
-import type { ZigbeeDevice } from './adapter/codecs/firmware.ts';
+import { announcedAsk, askCall, bulbStateTopics, DEVICES_TOPIC, FIRMWARE_ASK_GAP_MS, NO_FIRMWARE, parseDevices, unreportedAsks } from './adapter/codecs/firmware.ts';
+import type { KnownFirmware, ZigbeeDevice } from './adapter/codecs/firmware.ts';
 import type { BulbId } from './domain/types/ids.ts';
 import { toInstant } from './adapter/codecs/ids.ts';
 import { bounded, HomeAssistantClient } from './adapter/ha-client.ts';
@@ -31,39 +31,22 @@ import { Host } from './host.ts';
 import type { Journal, Timer } from './host.ts';
 import type { Instant } from './domain/types/time.ts';
 
-/** Hearing the bulbs: told each catalog and each Zigbee2MQTT device list, as they come. */
-export type BulbsHeard = { catalog(catalog: Catalog): Promise<void>; devices(payload: JsonValue | undefined): Promise<void> };
+/** What hearing the bulbs needs: the subscriptions, where a message goes, the firmware known, and asking a bulb. */
+export type BulbsHeardIo = {
+  subscribe(topic: string, heard: (payload: JsonValue | undefined) => void): Promise<void>;
+  heard(bulb: BulbId, payload: JsonValue | undefined): void;
+  known(): KnownFirmware;
+  ask(call: ServiceCall): Promise<unknown>;
+  wait(ms: number): Promise<void>;
+  report(message: string): void;
+};
 
-/**
- * Subscribing to the state topic of every catalog bulb Zigbee2MQTT lists, each topic once, a bulb a reloaded catalog or
- * a new device list adds from then on; each message is handed to `heard` with the bulb its topic names now. A device
- * list that does not read leaves the last one.
- */
-export function bulbsHeard(subscribe: (topic: string, heard: (payload: JsonValue | undefined) => void) => Promise<void>,
-  heard: (bulb: BulbId, payload: JsonValue | undefined) => void): BulbsHeard {
-  let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
-  const subscribed = new Set<string>();
-  const route = async () => {
-    routes = catalog === undefined ? {} : bulbStateTopics(catalog, devices);
-    for (const topic of Object.keys(routes)) {
-      if (subscribed.has(topic)) continue;
-      subscribed.add(topic);
-      await subscribe(topic, payload => {
-        const bulb = routes[topic];
-        if (bulb !== undefined) heard(bulb, payload);
-      });
-    }
-  };
-  return {
-    async catalog(next) { catalog = next; await route(); },
-    async devices(payload) {
-      const read = parseDevices(payload);
-      if (read === undefined) return;
-      devices = read;
-      await route();
-    },
-  };
-}
+/** Hearing the bulbs: told each catalog, each Zigbee2MQTT device list and each bridge event, as they come. */
+export type BulbsHeard = {
+  catalog(catalog: Catalog): Promise<void>;
+  devices(payload: JsonValue | undefined): Promise<void>;
+  announced(payload: JsonValue | undefined): void;
+};
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   // First: a port started without its rooms must not touch anything.
@@ -132,10 +115,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     // Home Assistant keeps the triggers only; every decision runs in this process.
     await ha.subscribe(HA_EVENTS.bridgeRun, event => { const run = bridgeRunOf(event.data); host.script(run.script, run.args); });
     // A bulb's own power-up, which its report hides when its wall power came back before Home Assistant saw it gone.
-    await ha.subscribeMqtt(BRIDGE_EVENT_TOPIC, payload => host.bridgeEvent(payload));
+    await ha.subscribeMqtt(BRIDGE_EVENT_TOPIC, payload => { host.bridgeEvent(payload); hearing?.announced(payload); });
     // Each bulb's own state messages, for the firmware it reports, on the topics Zigbee2MQTT's device list names; before
-    // the start, so a report on its way is read.
-    const heard = bulbsHeard((topic, handler) => ha.subscribeMqtt(topic, handler), (bulb, payload) => host.bulbReported(bulb, payload));
+    // the start, so a report on its way is read. A bulb whose firmware is not known is asked; the asks go through the
+    // same bound as the beat.
+    const heard = bulbsHeard({ subscribe: (topic, handler) => ha.subscribeMqtt(topic, handler), heard: (bulb, payload) => host.bulbReported(bulb, payload),
+      known: () => host.firmware(), ask: call => beats.call(call), wait: ms => new Promise(done => setTimeout(done, ms)),
+      report: message => console.error(message) });
     hearing = heard;
     await heard.catalog(catalog);
     await ha.subscribeMqtt(DEVICES_TOPIC, payload => void heard.devices(payload).catch(notSubscribed));
@@ -191,24 +177,18 @@ export async function readRuntimeCatalog(path: string, house: HouseMirror = NO_H
   return catalog;
 }
 
-/** The house before it is read: no states and no registry. */
-const NO_HOUSE: HouseMirror = { state: {}, areas: {} };
-
 /** A bulb's state topic that could not be subscribed to: logged; the bulb is taken for what was last heard of it. */
 function notSubscribed(error: unknown): void {
   console.error(`lighting: a bulb's state topic was not subscribed to: ${error instanceof Error ? error.message : String(error)}`);
 }
 
+/** The house before it is read: no states and no registry. */
+const NO_HOUSE: HouseMirror = { state: {}, areas: {} };
+
 /** The catalog's file watched: `changed` at each change of it from now on. */
 export function watchRuntimeCatalog(path: string, changed: () => void): FSWatcher {
   return watch(dirname(resolve(path)), (_event, filename) => { if (filename === basename(path)) changed(); });
 }
-
-/** Node's timer as the host's. */
-const timer: Timer = (delayMs, wake) => { const handle = setTimeout(wake, delayMs); return () => clearTimeout(handle); };
-
-/** The longest wait between two reads of the house that failed. */
-const READ_RETRY_CAP_SECONDS = 60;
 
 /** The journal in a file: none before the first save; each save written whole and renamed into place. */
 function fileJournal(path: string): Journal {
@@ -230,8 +210,12 @@ function fileJournal(path: string): Journal {
   };
 }
 
-/** How often the port beats; Home Assistant's watchdog treats 30 s without a beat as the port gone. */
-export const HEARTBEAT_MS = 10_000;
+/** Node's timer as the host's. */
+const timer: Timer = (delayMs, wake) => { const handle = setTimeout(wake, delayMs); return () => clearTimeout(handle); };
+
+/** The longest wait between two reads of the house that failed. */
+const READ_RETRY_CAP_SECONDS = 60;
+
 /**
  * A whole read of the house, handed to `land` with the instant it started. A read that fails (or a house that cannot
  * be mirrored) is reported and tried again on a backoff, 1 s doubling up to a minute, until one lands, so a host paused
@@ -250,6 +234,62 @@ export function rereading(read: () => Promise<HouseMirror>, land: (house: HouseM
     });
   };
   return () => { cancel(); round++; attempt(round, 0); };
+}
+
+/** How often the port beats; Home Assistant's watchdog treats 30 s without a beat as the port gone. */
+export const HEARTBEAT_MS = 10_000;
+/**
+ * Subscribing to the state topic of every catalog bulb Zigbee2MQTT lists, each topic once, a bulb a reloaded catalog or
+ * a new device list adds from then on; each message is handed to `heard` with the bulb its topic names now. A device
+ * list that does not read leaves the last one. Each bulb whose firmware is not known is asked for its state once this
+ * start, as soon as its topic is known, and once more each time it announces itself while still not known
+ * (`unreportedAsks`, `announcedAsk`); the asks go out one at a time, `FIRMWARE_ASK_GAP_MS` apart, and one whose bulb
+ * reported meanwhile is not sent.
+ */
+export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
+  let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
+  const subscribed = new Set<string>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
+  let asking = false;
+  const send = async () => {
+    if (asking) return;
+    asking = true;
+    for (let bulb = waiting.shift(); bulb !== undefined; bulb = waiting.shift()) {
+      const ask = unreportedAsks(routes, io.known()).find(unreported => unreported.bulb === bulb);
+      if (ask === undefined) continue;
+      await io.ask(askCall(ask)).catch((error: unknown) =>
+        io.report(`lighting: asking ${ask.topic} for its firmware failed: ${error instanceof Error ? error.message : String(error)}`));
+      await io.wait(FIRMWARE_ASK_GAP_MS);
+    }
+    asking = false;
+  };
+  const queue = (bulbs: readonly BulbId[]) => { waiting.push(...bulbs); void send(); };
+  const route = async () => {
+    routes = catalog === undefined ? {} : bulbStateTopics(catalog, devices);
+    for (const topic of Object.keys(routes)) {
+      if (subscribed.has(topic)) continue;
+      subscribed.add(topic);
+      await io.subscribe(topic, payload => {
+        const bulb = routes[topic];
+        if (bulb !== undefined) io.heard(bulb, payload);
+      });
+    }
+    const fresh = unreportedAsks(routes, io.known()).map(ask => ask.bulb).filter(bulb => !asked.has(bulb));
+    for (const bulb of fresh) asked.add(bulb);
+    queue(fresh);
+  };
+  return {
+    async catalog(next) { catalog = next; await route(); },
+    async devices(payload) {
+      const read = parseDevices(payload);
+      if (read === undefined) return;
+      devices = read;
+      await route();
+    },
+    announced(payload) {
+      const ask = announcedAsk(payload, routes, io.known());
+      if (ask !== undefined) queue([ask.bulb]);
+    },
+  };
 }
 
 /**

@@ -16,8 +16,9 @@ import { firmwareOfMessage } from './adapter/codecs/firmware.ts';
 import type { BulbId } from './domain/types/ids.ts';
 import { bridgeVerdict } from './adapter/codecs/inputs.ts';
 import type { HaInput } from './adapter/codecs/inputs.ts';
-import { afterOutputs, catalogChanged, firmwareReported, handleInput, keptConfig, wantsTurn } from './adapter/loop.ts';
+import { afterOutputs, catalogChanged, firmwareReported, handleInput, keptConfig, keptFirmware, wantsTurn } from './adapter/loop.ts';
 import type { Kept } from './adapter/loop.ts';
+import type { KnownFirmware } from './adapter/codecs/firmware.ts';
 import { beatRooms } from './adapter/live-rooms.ts';
 import type { LiveRooms, RoomsGiven } from './adapter/live-rooms.ts';
 import type { Instant } from './domain/types/time.ts';
@@ -210,6 +211,9 @@ export class Host {
 
   /** The house as the host holds it now. */
   house(): HouseMirror { return this.mirror; }
+
+  /** The firmware each bulb last reported, as kept. */
+  firmware(): KnownFirmware { return keptFirmware(this.kept); }
 
   /** A new catalog; the next turn reads it, and the config decoded from it. */
   catalogChanged(catalog: Catalog): void { this.enqueue(async () => { this.catalog = catalog; this.kept = catalogChanged(this.kept); }); }

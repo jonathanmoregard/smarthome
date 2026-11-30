@@ -18,9 +18,10 @@
 import type { BulbId } from '../../domain/types/ids.ts';
 import { entriesOf } from '../../domain/types/ids.ts';
 import type { Firmware } from '../../domain/types/light.ts';
-import type { JsonValue } from '../ha-client.ts';
+import type { JsonValue, ServiceCall } from '../ha-client.ts';
+import { mqttPublishCall } from '../encode.ts';
 import type { Catalog } from './catalog.ts';
-import { friendlyName, jsonOf } from './bridge-event.ts';
+import { announcedName, friendlyName, jsonOf } from './bridge-event.ts';
 import { ZIGBEE2MQTT_BASE, toMqttTopic } from './ids.ts';
 import { isObject } from './parse.ts';
 
@@ -86,4 +87,32 @@ export function bulbStateTopics(catalog: Catalog, devices: readonly ZigbeeDevice
     const device = addressed === undefined ? undefined : devices.find(known => known.name === addressed || known.address === addressed);
     return device === undefined ? [] : [[`${ZIGBEE2MQTT_BASE}/${device.name}`, bulb]];
   }));
+}
+
+/** The gap between two asks for a bulb's state, so a start's asks reach the Zigbee network one at a time, not in a burst. */
+export const FIRMWARE_ASK_GAP_MS = 1_000;
+
+/** A bulb to ask for its state, and where the ask goes: its state topic's `/get`. */
+export type FirmwareAsk = { bulb: BulbId; topic: string };
+
+/** The ask as Home Assistant's `mqtt.publish` call: `{"state":""}`, which Zigbee2MQTT answers with the bulb's state. */
+export function askCall(ask: FirmwareAsk): ServiceCall {
+  return mqttPublishCall(ask.topic, JSON.stringify({ state: '' }), false);
+}
+
+/** The ask for the bulb a bridge event announces (it just powered up), if its firmware is still not known; none otherwise. */
+export function announcedAsk(payload: JsonValue | undefined, routes: Readonly<Record<string, BulbId>>, known: KnownFirmware): FirmwareAsk | undefined {
+  const name = announcedName(payload);
+  return name === undefined ? undefined : unreportedAsks(routes, known).find(ask => ask.topic === `${ZIGBEE2MQTT_BASE}/${name}/get`);
+}
+
+/**
+ * The bulbs heard on `routes` (state topic to bulb, `bulbStateTopics`) whose firmware is not known, each with its ask.
+ * Zigbee2MQTT keeps no state message retained, so a bulb not yet heard from would stay stock until it next reports on
+ * its own, which may be hours; asked, Zigbee2MQTT reads the bulb and publishes its state, file version included. A bulb
+ * off at the wall answers nothing. A bulb never updated over the air reports no version (or `-1`), stays unknown and
+ * is asked again each start: harmless.
+ */
+export function unreportedAsks(routes: Readonly<Record<string, BulbId>>, known: KnownFirmware): FirmwareAsk[] {
+  return Object.entries(routes).flatMap(([topic, bulb]) => Object.hasOwn(known, bulb) ? [] : [{ bulb, topic: `${topic}/get` }]);
 }

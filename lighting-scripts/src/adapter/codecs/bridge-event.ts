@@ -22,12 +22,18 @@ export const BRIDGE_EVENT_TOPIC = `${ZIGBEE2MQTT_BASE}/bridge/event`;
  * for a device the catalog gives no bulb topic.
  */
 export function announcedBulb(payload: JsonValue | undefined, catalog: Catalog): BulbId | undefined {
+  const name = announcedName(payload);
+  if (name === undefined) return undefined;
+  const found = entriesOf(bulbTopics(catalog)).find(([, topic]) => friendlyName(topic) === name);
+  return found === undefined ? undefined : found[0];
+}
+
+/** The friendly name of the device a bridge event announces; none for a payload that is no text, no JSON or another event. */
+export function announcedName(payload: JsonValue | undefined): string | undefined {
   const event = typeof payload === 'string' ? jsonOf(payload) : undefined;
   if (!isObject(event) || event.type !== 'device_announce' || !isObject(event.data)) return undefined;
   const name = event.data.friendly_name;
-  if (typeof name !== 'string' || name === '') return undefined;
-  const found = entriesOf(bulbTopics(catalog)).find(([, topic]) => friendlyName(topic) === name);
-  return found === undefined ? undefined : found[0];
+  return typeof name === 'string' && name !== '' ? name : undefined;
 }
 
 /** JSON text read; none for text that is no JSON. */
