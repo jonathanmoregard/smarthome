@@ -271,6 +271,28 @@ test('a state topic whose subscription fails is tried again after the retry paus
   assert.ok(waits.includes(SUBSCRIBE_RETRY_MS));
 });
 
+test('topics that keep failing are retried once each per retry pause, not once per failure', async () => {
+  // Break: every failed subscription arms its own retry, and each retry pass tries every failing topic, so with two
+  // failing topics the attempts double every pause.
+  const tried: string[] = [];
+  const pauses: (() => void)[] = [];
+  const hearing = bulbsHeard({ ...quietIo(),
+    wait: ms => ms === SUBSCRIBE_RETRY_MS ? new Promise<void>(done => { pauses.push(done); }) : Promise.resolve(),
+    subscribe: async topic => { tried.push(topic); throw new Error('not connected'); } });
+  await hearing.catalog(twoBulbs);
+  await hearing.devices(twoDevices);
+  await settled();
+  const rounds = [tried.length];
+  for (let round = 0; round < 3; round++) {
+    assert.equal(pauses.length, round + 1, 'one retry pending at a time');
+    pauses[round]!();
+    await settled();
+    await settled();
+    rounds.push(tried.length);
+  }
+  assert.deepEqual(rounds, [2, 4, 6, 8]);
+});
+
 /** A hearing of one bulb, Desk, whose state topic's subscription is confirmed only when `confirm` is called; each subscription confirmed and each ask, in order. */
 async function confirmedLater() {
   const events: string[] = [];

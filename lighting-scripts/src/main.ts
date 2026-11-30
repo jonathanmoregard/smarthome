@@ -255,6 +255,7 @@ export const SUBSCRIBE_RETRY_MS = 30_000;
 export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
   let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
   const subscribed = new Set<string>(), subscribing = new Map<string, Promise<void>>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
+  let retrying = false;
   /** The routes whose topics Home Assistant confirmed it forwards: a bulb is asked only on one, or its reply is lost. */
   const heardRoutes = () => Object.fromEntries(Object.entries(routes).filter(([topic]) => subscribed.has(topic)));
   /** A topic subscribed to once at a time; one that fails is reported and left to the next pass to try again. */
@@ -266,8 +267,12 @@ export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
       if (bulb !== undefined) io.heard(bulb, payload);
     }).then(() => { subscribed.add(topic); }, (error: unknown) => {
       io.report(`lighting: subscribing to ${topic} failed: ${error instanceof Error ? error.message : String(error)}`);
-      // Tried again after a pause, not only at the next catalog or device list, which may not come for days.
-      void io.wait(SUBSCRIBE_RETRY_MS).then(route);
+      // Tried again after a pause, not only at the next catalog or device list, which may not come for days. One retry
+      // at a time: the pass it runs tries every failed topic, so a timer per failure would multiply the attempts.
+      if (!retrying) {
+        retrying = true;
+        void io.wait(SUBSCRIBE_RETRY_MS).then(() => { retrying = false; return route(); });
+      }
     }).finally(() => subscribing.delete(topic));
     subscribing.set(topic, subscription);
     return subscription;
