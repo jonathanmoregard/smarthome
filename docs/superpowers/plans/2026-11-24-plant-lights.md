@@ -801,7 +801,7 @@ Done by the operator through the Home Assistant MCP tools, after Task 8 is pushe
   2. `input_boolean.ls_plants_all_off`.
   3. Per plug: `input_boolean.ls_plant_<object>_own_hours` (off) and `input_number.ls_plant_<object>_hours` (min 0, max 24, step 0.5, initial 12, unit `h`).
   4. Per plug, its own start: `input_boolean.ls_plant_<object>_own_start` (off) and `input_datetime.ls_plant_<object>_start` (time only, no date). With the switch on and a readable time the plug starts at that time every day of the week, in place of the shared plant start; otherwise at the shared plant start.
-  5. The shared plant start: `input_datetime.ls_plant_start` (time only, no date). A plug with no own start starts at it every day of the week; it never follows a day start. Unreadable, such a plug has no start and is off.
+  5. The shared plant start: `input_datetime.ls_plant_start` (time only, no date), **set to the owner's chosen time right after creating it**: a new time-only helper reads 00:00, which the port takes as a real midnight start. A plug with no own start starts at it every day of the week; it never follows a day start. Unreadable, such a plug has no start and is off. Likewise set each plug's own start time before switching its own-start switch on.
 
 - [ ] **Step 5: Create the label `plant_light`** and put it on each plug. Do this last, so the helpers exist when the port first reads the plug as a plant light.
 
@@ -816,7 +816,7 @@ Done by the operator through the Home Assistant MCP tools, after Task 8 is pushe
   3. Switch one plug by hand in HA: it stays, and `plant_hand_switches` holds it.
   4. Switch a room off from its remote and press a mode toggle: the plugs do not move.
   5. Restart the port: no plug changes.
-  6. Next morning: each plug went on at the day start, a hand switch from the day before was released at that plug's start (its own, else the day start), and the plug goes off after its hours. Report the times to the owner.
+  6. Next morning: each plug went on at its start (its own, else the shared plant start), a hand switch from the day before was released at that start, and the plug goes off after its hours. Report the times to the owner.
 
 ---
 
