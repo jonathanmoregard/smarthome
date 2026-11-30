@@ -91,7 +91,7 @@ test('a send journalled before the report at the send was kept is no belief', ()
   assert.deepEqual(loaded.bulbs[toBulbId('light.a2')], EVERY_KIND.bulbs[toBulbId('light.a2')]);
 });
 
-test("each bulb's firmware heard comes back; one that does not read, or a journal saved before it was kept, is not known", () => {
+test("each bulb's firmware heard comes back; one that does not read is not known; a journal saved before it was kept reads its running candles' bulbs as candle", () => {
   // Break: the firmware is not kept, so every restart takes each candle bulb for stock and ends its candle until the
   // bulb reports again; or a garbled entry is read as stock or the candle.
   const firmware = { [toBulbId('light.a1')]: 'candle', [toBulbId('light.b1')]: 'stock' } as const;
@@ -99,8 +99,12 @@ test("each bulb's firmware heard comes back; one that does not read, or a journa
   const text = JSON.parse(saveJournal({ beliefs: EVERY_KIND, share: { kind: 'house' }, firmware })) as Record<string, unknown>;
   assert.deepEqual(loadJournal(JSON.stringify({ ...text, firmware: { 'light.a1': 'candle', 'light.b1': 'Candle', 'light.c1': 1, 'light.d1': null } })).firmware,
     { [toBulbId('light.a1')]: 'candle' });
-  for (const kept of [undefined, 'candle', ['light.a1'], null]) {
+  for (const kept of ['candle', ['light.a1'], null]) {
     assert.deepEqual(loadJournal(JSON.stringify({ ...text, firmware: kept })).firmware, NO_FIRMWARE, JSON.stringify(kept));
   }
+  // No firmware field (a journal from before it was kept): each bulb a belief shows running the candle, sent or retrying,
+  // is a candle bulb; one off, normal, back on or parked off is not known.
+  const { firmware: _dropped, ...before } = text;
+  assert.deepEqual(loadJournal(JSON.stringify(before)).firmware, { [toBulbId('light.a1')]: 'candle', [toBulbId('light.b3')]: 'candle' });
   assert.deepEqual(loadJournal(undefined).firmware, NO_FIRMWARE);
 });
