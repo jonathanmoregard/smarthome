@@ -6,7 +6,7 @@ import type { KnownFirmware } from '../../src/adapter/codecs/firmware.ts';
 import type { JsonValue } from '../../src/adapter/ha-client.ts';
 import type { BulbId } from '../../src/domain/types/ids.ts';
 import { toBulbId } from '../../src/adapter/codecs/ids.ts';
-import { bulbsHeard } from '../../src/main.ts';
+import { bulbsHeard, SUBSCRIBE_RETRY_MS } from '../../src/main.ts';
 import type { BulbsHeardIo } from '../../src/main.ts';
 
 /**
@@ -246,6 +246,29 @@ test('a state topic whose subscription fails is reported and subscribed again on
   });
   assert.equal(reports.length, 1);
   assert.match(reports[0]!, /zigbee2mqtt\/Desk.*not connected/);
+});
+
+test('a state topic whose subscription fails is tried again after the retry pause, with no new device list, and its bulb is then asked', async () => {
+  // Break: a failed subscription is retried only by a new catalog or device list, which may not come for days, so the
+  // bulb is never asked and stays stock.
+  const tried: string[] = [], asks: string[] = [], waits: number[] = [];
+  const pauses: (() => void)[] = [];
+  const hearing = bulbsHeard({ ...quietIo(),
+    wait: ms => { waits.push(ms); return ms === SUBSCRIBE_RETRY_MS ? new Promise<void>(done => { pauses.push(done); }) : Promise.resolve(); },
+    subscribe: async topic => {
+      tried.push(topic);
+      if (tried.length === 1) throw new Error('not connected');
+    },
+    ask: async call => { asks.push(String(call.data?.topic)); } });
+  await hearing.catalog(parseCatalog({ members: { 'light.a': ['bulb-1'] }, topics: { 'bulb-1': 'zigbee2mqtt/Desk/set' } }));
+  await hearing.devices(deviceList([['0x01', 'Desk']]));
+  await settled();
+  assert.deepEqual({ tried, asks, pausing: pauses.length }, { tried: ['zigbee2mqtt/Desk'], asks: [], pausing: 1 });
+  pauses[0]!();
+  await settled();
+  await settled();
+  assert.deepEqual({ tried, asks }, { tried: ['zigbee2mqtt/Desk', 'zigbee2mqtt/Desk'], asks: ['zigbee2mqtt/Desk/get'] });
+  assert.ok(waits.includes(SUBSCRIBE_RETRY_MS));
 });
 
 /** A hearing of one bulb, Desk, whose state topic's subscription is confirmed only when `confirm` is called; each subscription confirmed and each ask, in order. */

@@ -120,7 +120,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     // the start, so a report on its way is read. A bulb whose firmware is not known is asked; the asks go through the
     // same bound as the beat.
     const heard = bulbsHeard({ subscribe: (topic, handler) => ha.subscribeMqtt(topic, handler), heard: (bulb, payload) => host.bulbReported(bulb, payload),
-      known: () => host.firmware(), ask: call => beats.call(call), wait: ms => new Promise(done => setTimeout(done, ms)),
+      // An empty --live-rooms sends nothing (README), so it asks no bulb either.
+      known: () => host.firmware(), ask: call => given.kind === 'listed' && given.rooms.size === 0 ? Promise.resolve(undefined) : beats.call(call),
+      wait: ms => new Promise(done => setTimeout(done, ms)),
       report: message => console.error(message) });
     hearing = heard;
     await heard.catalog(catalog);
@@ -241,12 +243,15 @@ export const HEARTBEAT_MS = 10_000;
 /**
  * Subscribing to the state topic of every catalog bulb Zigbee2MQTT lists, each topic once, a bulb a reloaded catalog or
  * a new device list adds from then on; each message is handed to `heard` with the bulb its topic names now. A device
- * list that does not read leaves the last one. A topic whose subscription fails is reported and tried again at the next
- * catalog or device list. Each bulb whose firmware is not known is asked for its state once this start, as soon as its
+ * list that does not read leaves the last one. A topic whose subscription fails is reported and tried again after
+ * `SUBSCRIBE_RETRY_MS`, or sooner at the next catalog or device list. Each bulb whose firmware is not known is asked for its state once this start, as soon as its
  * topic's subscription is confirmed (asked sooner, its reply would be lost), and once more each time it announces
  * itself while still not known (`unreportedAsks`, `announcedAsk`); the asks go out one at a time,
  * `FIRMWARE_ASK_GAP_MS` apart, and one whose bulb reported meanwhile is not sent.
  */
+/** The pause before a failed state-topic subscription is tried again. */
+export const SUBSCRIBE_RETRY_MS = 30_000;
+
 export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
   let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
   const subscribed = new Set<string>(), subscribing = new Map<string, Promise<void>>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
@@ -259,9 +264,11 @@ export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
     const subscription = io.subscribe(topic, payload => {
       const bulb = routes[topic];
       if (bulb !== undefined) io.heard(bulb, payload);
-    }).then(() => { subscribed.add(topic); }, (error: unknown) =>
-      io.report(`lighting: subscribing to ${topic} failed: ${error instanceof Error ? error.message : String(error)}`))
-      .finally(() => subscribing.delete(topic));
+    }).then(() => { subscribed.add(topic); }, (error: unknown) => {
+      io.report(`lighting: subscribing to ${topic} failed: ${error instanceof Error ? error.message : String(error)}`);
+      // Tried again after a pause, not only at the next catalog or device list, which may not come for days.
+      void io.wait(SUBSCRIBE_RETRY_MS).then(route);
+    }).finally(() => subscribing.delete(topic));
     subscribing.set(topic, subscription);
     return subscription;
   };
