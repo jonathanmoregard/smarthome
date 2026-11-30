@@ -580,22 +580,22 @@ test('the plant lights\' switch-off times are written to the overrides sensor, w
   const house = plantHouse(states => { states['sensor.ls_overrides'] = { state: 'x', attributes: { power: { 'room-a': true } } }; });
   house.turn('12:00:00', { kind: 'started' });
   const attributes = house.states['sensor.ls_overrides']!.attributes;
-  assert.deepEqual(attributes['plant_switch_off'], { [PLANT_A]: '2026-09-21T19:00:00.000Z' });
+  assert.deepEqual(attributes['plant_switch_off'], { [PLANT_A]: '2026-09-21T20:00:00.000Z' });
   assert.deepEqual(attributes['power'], { 'room-a': true });
 });
 
-test('at the next day start the plant lights go on and the control is switched off', () => {
+test('at the next start the plant lights go on and the control is switched off', () => {
   // Break: the control is not mirrored back, so it shows on after the hold is gone; or the control's on, read against
-  // the clocked Model, sets all off again at the day start.
+  // the clocked Model, sets all off again at the start.
   const house = allOffAt1205();
-  const turn = house.turn('2026-09-22T07:00:00', { kind: 'tick' });
+  const turn = house.turn('2026-09-22T08:00:00', { kind: 'tick' });
   assert.equal(plantOut(turn)?.power, 'on');
   assert.deepEqual(allOffOut(turn), { kind: 'dashboard', write: { kind: 'plants all-off', entity: PLANTS_ALL_OFF, on: false } });
-  assert.equal(house.turn('2026-09-22T07:01:00', { kind: 'tick' }).state.model.plantOverrides.allOff, undefined);
+  assert.equal(house.turn('2026-09-22T08:01:00', { kind: 'tick' }).state.model.plantOverrides.allOff, undefined);
 });
 
 test('switching all off off by hand ends the hold at once', () => {
-  // Break: the control's off is not read, so the plant lights stay off until the next day start.
+  // Break: the control's off is not read, so the plant lights stay off until the next start.
   const house = allOffAt1205();
   house.states[PLANTS_ALL_OFF] = { state: 'off', attributes: {} };
   assert.equal(plantOut(house.turn('13:00:00', { kind: 'wake' }))?.power, 'on');
@@ -606,32 +606,32 @@ test('Review Focus 3: while the control\'s off write has not landed, its on does
   // it, so the refused off leaves it on and the next turn sets all off again.
   const house = allOffAt1205();
   const failing = (output: Output) => output.kind === 'dashboard' && output.write.kind === 'plants all-off';
-  house.turn('2026-09-22T07:00:00', { kind: 'tick' }, failing);
-  const next = house.turn('2026-09-22T07:01:00', { kind: 'tick' }, failing);
+  house.turn('2026-09-22T08:00:00', { kind: 'tick' }, failing);
+  const next = house.turn('2026-09-22T08:01:00', { kind: 'tick' }, failing);
   assert.equal(next.state.model.plantOverrides.allOff, undefined);
   assert.equal(house.states['switch.plant_a']!.state, 'on');
   // Past the refusal limit: the write is parked and no longer laid over the house, so the control shows its old on.
   const warnings: string[] = [];
   for (const minute of ['02', '03', '04', '05', '06', '07', '08']) {
-    const turn = house.turn(`2026-09-22T07:${minute}:00`, { kind: 'tick' }, failing);
+    const turn = house.turn(`2026-09-22T08:${minute}:00`, { kind: 'tick' }, failing);
     warnings.push(...turn.warnings);
-    assert.equal(turn.state.model.plantOverrides.allOff, undefined, `07:${minute}`);
-    assert.equal(house.states['switch.plant_a']!.state, 'on', `07:${minute}`);
+    assert.equal(turn.state.model.plantOverrides.allOff, undefined, `08:${minute}`);
+    assert.equal(house.states['switch.plant_a']!.state, 'on', `08:${minute}`);
   }
   assert.ok(warnings.some(warning => warning.includes(PLANTS_ALL_OFF) && warning.includes('parked')), 'the control\'s write was parked');
   // Home Assistant back: the parked off is laid over again, and the plant lights stay on.
-  const back = house.turn('2026-09-22T07:09:00', { kind: 'reconnected' });
+  const back = house.turn('2026-09-22T08:09:00', { kind: 'reconnected' });
   assert.equal(back.state.model.plantOverrides.allOff, undefined);
   assert.equal(house.states['switch.plant_a']!.state, 'on');
   assert.equal(house.states[PLANTS_ALL_OFF]!.state, 'off', 'the control is switched off once Home Assistant takes it');
 });
 
-test('Review Focus 3: a control Home Assistant shows with no stamp is not read as a new on at the day start that releases it', () => {
-  // Break: the control is read against the clocked Model, so at the releasing day start an on that carries no
+test('Review Focus 3: a control Home Assistant shows with no stamp is not read as a new on at the start that releases it', () => {
+  // Break: the control is read against the clocked Model, so at the releasing start an on that carries no
   // `last_changed` (taken as switched on now) sets all off again before the port's off is even queued.
   const house = allOffAt1205();
   house.states[PLANTS_ALL_OFF] = { state: 'on', attributes: {} };
-  const turn = house.turn('2026-09-22T07:00:00', { kind: 'tick' });
+  const turn = house.turn('2026-09-22T08:00:00', { kind: 'tick' });
   assert.equal(turn.state.model.plantOverrides.allOff, undefined);
   assert.equal(plantOut(turn)?.power, 'on');
 });
@@ -641,9 +641,9 @@ test('Review Focus 3: a restart before the control\'s off lands does not set all
   // that no longer holds the hold, and all off is set again for a day no person chose.
   const house = allOffAt1205();
   const failing = (output: Output) => output.kind === 'dashboard' && output.write.kind === 'plants all-off';
-  house.turn('2026-09-22T07:00:00', { kind: 'tick' }, failing);
+  house.turn('2026-09-22T08:00:00', { kind: 'tick' }, failing);
   house.state = undefined;                         // the process starts again; its outbox is lost
-  const turn = house.turn('2026-09-22T07:02:00', { kind: 'started' });
+  const turn = house.turn('2026-09-22T08:02:00', { kind: 'started' });
   assert.equal(turn.state.model.plantOverrides.allOff, undefined);
   assert.equal(house.states['switch.plant_a']!.state, 'on');
   assert.equal(house.states[PLANTS_ALL_OFF]!.state, 'off', 'the control is switched off');
@@ -666,13 +666,13 @@ test('the control switching is a reason for a turn', () => {
   assert.equal(wantsTurn({ kind: 'running', state: house.state! }, PLANTS_ALL_OFF, { state: 'on', attributes: {} }), true);
 });
 
-test('the all-off control is switched off at the day start while some room is still the old scripts\'', () => {
+test('the all-off control is switched off at the start while some room is still the old scripts\'', () => {
   // Break: the control's write is made only with the whole house, as the dashboard's other writes are, so during the
   // rollout it shows on after the hold is gone; the old scripts do not know the control.
   const house = allOffAt1205();
   house.states['input_boolean.ls_room-a_on_port'] = { state: 'on', attributes: {} };
   const rooms: RoomsGiven = { kind: 'listed', rooms: new Set([roomA]) };
-  const turn = handleInput({ kind: 'running', state: house.state! }, houseView(house.states, '2026-09-22T07:00:00Z', house.plants), { kind: 'tick' }, rooms);
+  const turn = handleInput({ kind: 'running', state: house.state! }, houseView(house.states, '2026-09-22T08:00:00Z', house.plants), { kind: 'tick' }, rooms);
   assert.deepEqual(allOffOut(turn), { kind: 'dashboard', write: { kind: 'plants all-off', entity: PLANTS_ALL_OFF, on: false } });
 });
 
@@ -701,15 +701,26 @@ test('a start sends a plant light what the clock says, at any instant', () => {
   const off = plantHouse(states => { states['switch.plant_a'] = { state: 'on', attributes: {} }; });
   assert.equal(plantOut(off.turn('20:00:00', { kind: 'started' }))?.power, 'off');
 });
-test('a plant light switched by hand holds until the next day start', () => {
-  // Regression. Break: the press is taken back, or held past the next day start.
+test('a plant light switched by hand holds until the next start', () => {
+  // Regression. Break: the press is taken back, or held past the next start.
   const house = plantHouseAtNoon();
   house.states['switch.plant_a'] = { state: 'off', attributes: {} };
   const pressed = house.turn('12:05:00', { kind: 'wake' });
   assert.equal(plantOut(pressed), undefined);
   assert.equal(pressed.state.model.plantOverrides.handSwitches[plantA]?.power, 'off');
   assert.equal(plantOut(house.turn('18:00:00', { kind: 'tick' })), undefined);
-  assert.equal(plantOut(house.turn('2026-09-22T07:00:00', { kind: 'tick' }))?.power, 'on');
+  assert.equal(plantOut(house.turn('2026-09-22T08:00:00', { kind: 'tick' }))?.power, 'on');
+});
+test('the shared start moved past now from the dashboard switches a plant light off at once, and on at the new start', () => {
+  // Break: the shared start's helper is not read as config, so its change runs no turn, or the turn keeps the old start.
+  const house = plantHouseAtNoon();
+  const moved = { state: '15:00:00', attributes: {} };
+  assert.equal(wantsTurn({ kind: 'running', state: house.state! }, 'input_datetime.ls_plant_start', moved), true);
+  house.states['input_datetime.ls_plant_start'] = moved;
+  const turn = house.turn('12:10:00', { kind: 'wake' });
+  assert.equal(plantOut(turn)?.power, 'off');
+  assert.equal(turn.nextChange, toInstant(Date.parse('2026-09-21T15:00:00Z') / 1000));
+  assert.equal(plantOut(house.turn('15:00:00', { kind: 'tick' }))?.power, 'on');
 });
 test('a hand switch survives a restart', () => {
   // Regression. Break: the hand switch is not stored, so the start puts the plug back on.
@@ -726,14 +737,14 @@ test('a plant light found changed when Home Assistant is back is put right, not 
   assert.equal(plantOut(turn)?.power, 'on');
   assert.equal(turn.state.model.plantOverrides.handSwitches[plantA], undefined);
 });
-test('Review Focus 1: a plug out of reach at its day start is sent its power when it is back, with no hold', () => {
+test('Review Focus 1: a plug out of reach at its start is sent its power when it is back, with no hold', () => {
   // Regression (Amendment 8.1). Break: its return from out of reach is read as its own button, held off for the day.
   const house = plantHouse();
-  assert.equal(plantOut(house.turn('06:00:00', { kind: 'started' })), undefined, 'control: off before the day start, nothing sent');
+  assert.equal(plantOut(house.turn('07:00:00', { kind: 'started' })), undefined, 'control: off before the start, nothing sent');
   house.states['switch.plant_a'] = { state: 'unavailable', attributes: {} };
-  assert.equal(plantOut(house.turn('07:00:00', { kind: 'tick' })), undefined);
+  assert.equal(plantOut(house.turn('08:00:00', { kind: 'tick' })), undefined);
   house.states['switch.plant_a'] = { state: 'off', attributes: {} };
-  const back = house.turn('07:10:00', { kind: 'wake' });
+  const back = house.turn('08:10:00', { kind: 'wake' });
   assert.equal(plantOut(back)?.power, 'on');
   assert.equal(back.state.model.plantOverrides.handSwitches[plantA], undefined);
 });

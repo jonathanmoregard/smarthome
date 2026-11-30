@@ -1,21 +1,22 @@
 /**
  * Plant lights: a plant light is on from its start for its hours (its own,
  * else the house's default), whatever the rest of the lights do. Its start is
- * its own time, the same every day of the week, or else its room's day start.
+ * its own time, the same every day of the week, or else the plant dashboard's
+ * shared start; it never follows a room's day start.
  * A hand switch or the all-off hold keeps it as set until its next start.
- * It shares only the day start and the clock with the schedule: no block, fade,
- * room power, remote, overlay or mode reaches it.
+ * It shares only the clock with the schedule: no block, fade, room power,
+ * remote, overlay or mode reaches it.
  *
- * Changing an own start mid-day takes effect at once, since the start in force is
+ * Changing a start (own or shared) mid-day takes effect at once, since the start in force is
  * the last one before now: moved later than now, `last` becomes yesterday's, so
  * the timer may switch the plug off now until the new start; moved earlier, a
  * hand switch made before the new `last` is released at once.
  */
 import type { Config, PlantLight } from './config.ts';
 import type { DayStarts } from './schedule.ts';
-import { dayStarts, fixedDayStarts } from './schedule.ts';
+import { fixedDayStarts } from './schedule.ts';
 import type { SwitchButtonPressed } from './switches.ts';
-import type { RoomId, SwitchId } from './types/ids.ts';
+import type { SwitchId } from './types/ids.ts';
 import { entriesOf } from './types/ids.ts';
 import type { Power } from './types/light.ts';
 import type { PlantHours } from './types/range.ts';
@@ -141,16 +142,10 @@ function plantLightsOf(config: Config): [SwitchId, PlantLight][] {
   return lights;
 }
 
-/** The starts of a plant light either side of `now`: its own time every day where it has one, else its room's day start. */
+/** The starts of a plant light either side of `now`: its own time every day where it has one, else the plant dashboard's shared start; neither, none. */
 function startsOf(config: Config, placed: PlantLight, now: Instant): DayStarts {
-  return placed.start.follows === 'own'
-    ? fixedDayStarts(config.timezone, placed.start.own, now)
-    : dayStarts(config, roomOf(config, placed), now);
-}
-
-/** A plant light's room is its config room where the config holds that room, else the house, as a switch's is. */
-function roomOf(config: Config, placed: PlantLight): RoomId | undefined {
-  return placed.room !== undefined && config.rooms[placed.room] !== undefined ? placed.room : undefined;
+  const start = placed.start.follows === 'own' ? placed.start.own : config.plantStart;
+  return start === undefined ? { last: undefined, next: undefined } : fixedDayStarts(config.timezone, start, now);
 }
 
 /** When the timer switches off: its hours after the last start. Undefined with no start, or at 24 hours, which never switches off. */

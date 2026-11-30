@@ -16,8 +16,9 @@ import { syntheticHouse } from './fixtures/synthetic-house.ts';
  * lighting switch beside it is as before.
  *
  * The synthetic house without its overlays, in UTC on Monday 2026-09-21: the
- * day starts at 07:00, so `plantA` in `room-a` follows the timer on from then
- * until 19:00. `switch.plug_a` is the lighting switch beside it.
+ * plant lights' shared start is 08:00 (the day starts at 07:00, which they do
+ * not follow), so `plantA` in `room-a` follows the timer on from then until
+ * 20:00. `switch.plug_a` is the lighting switch beside it.
  */
 
 const at = (time: string, day = 21): Instant => toInstant(Date.parse(`2026-09-${day}T${time}Z`) / 1000);
@@ -72,7 +73,7 @@ test('the lighting\'s overlay resets leave a hand switch', () => {
   let model = update(house(), { kind: 'switchButtonPressed', switch: plantA, power: 'off', at: at('10:00:00') });
   for (const time of ['13:30:00', '17:00:00', '18:00:00']) model = update(model, { kind: 'clock', now: at(time) });
   assert.equal(power(model, at('18:00:00')), 'off');
-  assert.equal(power(update(model, { kind: 'clock', now: at('07:00:00', 22) }), at('07:00:00', 22)), 'on');
+  assert.equal(power(update(model, { kind: 'clock', now: at('08:00:00', 22) }), at('08:00:00', 22)), 'on');
 });
 
 test('a range rule and a lighting switch overlay stored for a plant light are ignored', () => {
@@ -89,18 +90,18 @@ test('a press on a plant light is its hand switch, not a lighting overlay', () =
   assert.equal(model.overlays.switches[plantA], undefined);
 });
 
-test('all off set from the dashboard holds, shows on, and is dropped by the clock at the day start', () => {
+test('all off set from the dashboard holds, shows on, and is dropped by the clock at the start', () => {
   const set = update(house(), { kind: 'plantsAllOffSet', on: true, at: noon });
   assert.equal(power(set, at('13:00:00')), 'off');
   assert.equal(dashboardView(set, lightingState(set, noon), noon).plantsAllOff, true);
-  const next = update(set, { kind: 'clock', now: at('07:00:00', 22) });
+  const next = update(set, { kind: 'clock', now: at('08:00:00', 22) });
   assert.equal(next.plantOverrides.allOff, undefined);
-  assert.equal(dashboardView(next, lightingState(next, at('07:00:00', 22)), at('07:00:00', 22)).plantsAllOff, false);
+  assert.equal(dashboardView(next, lightingState(next, at('08:00:00', 22)), at('08:00:00', 22)).plantsAllOff, false);
 });
 
 test('the plant light\'s switch-off is a next change', () => {
-  // Break: nextChange leaves out plantChanges, so the clock sleeps past 19:00.
-  assert.equal(nextChange(house(), at('18:30:00')), at('19:00:00'));
+  // Break: nextChange leaves out plantChanges, so the clock sleeps past 20:00.
+  assert.equal(nextChange(house(), at('19:30:00')), at('20:00:00'));
 });
 
 test('the lighting switch beside it is as before', () => {
@@ -111,7 +112,7 @@ test('the lighting switch beside it is as before', () => {
 test('the dashboard view carries each plant light\'s timer switch-off, whatever holds it', () => {
   // Break: the view leaves the times out, or an override moves them.
   const view = (model: Model) => dashboardView(model, lightingState(model, noon), noon).plantSwitchOff;
-  assert.deepEqual(view(house()), { [plantA]: at('19:00:00') });
+  assert.deepEqual(view(house()), { [plantA]: at('20:00:00') });
   const held = update(update(house(), { kind: 'switchButtonPressed', switch: plantA, power: 'off', at: noon }), { kind: 'plantsAllOffSet', on: true, at: noon });
-  assert.deepEqual(view(held), { [plantA]: at('19:00:00') });
+  assert.deepEqual(view(held), { [plantA]: at('20:00:00') });
 });

@@ -82,6 +82,7 @@ export function decodeConfig(source: ConfigSource, catalog: Catalog): Config {
     controls: decodeControls(catalog, lamps, rooms),
     warmEnd: decodeWarmEnd(source),
     plantHours: plantHoursHelper(source, 'input_number.ls_plant_hours') ?? DEFAULT_PLANT_HOURS,
+    plantStart: timeOf(source, 'input_datetime.ls_plant_start'),
   };
 }
 
@@ -147,7 +148,7 @@ function decodePlantHours(source: ConfigSource, entity: string): OwnOrHouse<Plan
   return flag && own !== undefined ? { follows: 'own', own } : { follows: 'house' };
 }
 
-/** A plant light's start: its own when its own-start switch is on and its time is readable, else the house's (its room's day start). */
+/** A plant light's start: its own when its own-start switch is on and its time is readable, else the house's (the plant dashboard's shared start). */
 function decodePlantStart(source: ConfigSource, entity: string): OwnOrHouse<TimeOfDay> {
   const object = entity.slice(entity.indexOf('.') + 1);
   const flag = isOn(source, `input_boolean.ls_plant_${object}_own_start`);

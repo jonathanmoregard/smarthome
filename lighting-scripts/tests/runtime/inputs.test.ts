@@ -364,13 +364,13 @@ test('Review Focus 2: a control that holds no power says nothing', () => {
   }
 });
 
-test('Review Focus 3: an on switched before the day start that released it is no new switch-on', () => {
+test('Review Focus 3: an on switched before the start that released it is no new switch-on', () => {
   // Break: the control's on is read as a level, so the port's own off that never landed (refused until parked, or lost
   // in a restart) leaves an on from yesterday that sets all off again for a day no person chose.
   assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-20T12:05:00Z'), false, plants, now), [], 'switched on yesterday');
-  assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T06:59:00Z'), false, plants, now), [], 'just before today\'s day start');
-  assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T07:00:00Z'), false, plants, now), [{ kind: 'plantsAllOffSet', on: true, at: now }],
-    'at the day start');
+  assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T07:59:00Z'), false, plants, now), [], 'just before today\'s start');
+  assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T08:00:00Z'), false, plants, now), [{ kind: 'plantsAllOffSet', on: true, at: now }],
+    'at the start');
   assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T11:59:00Z'), false, plants, now), [{ kind: 'plantsAllOffSet', on: true, at: now }],
     'switched on today');
 });

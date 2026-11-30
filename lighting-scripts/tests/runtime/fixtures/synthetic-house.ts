@@ -95,6 +95,7 @@ const config: Config = {
   controls: {},
   warmEnd: { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) },
   plantHours: toPlantHours(12),
+  plantStart: toTimeOfDay(8, 0),
 };
 
 /** Three brighter presses from the full range: both bounds moved up by three, the upper one held at the top. */
@@ -272,6 +273,7 @@ export function syntheticSource(): ConfigSource {
     'input_boolean.ls_ovr_at_on': helper('off'),
     'input_boolean.ls_ovr_after_on': helper('on'),
     'input_number.ls_ovr_after_min': helper('180'),
+    'input_datetime.ls_plant_start': helper('08:00:00'),
     'sensor.ls_overrides': helper('2026-09-21T14:13:20+00:00', {
       overrides: storedOverrides,
       power: { [roomB]: false },

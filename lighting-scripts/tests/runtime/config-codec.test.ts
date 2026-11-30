@@ -440,10 +440,21 @@ test('an own start needs the own-start switch on and a readable time', () => {
   assert.deepEqual(start('on', '25:00:00'), { follows: 'house' });
 });
 
+test('the shared start comes from input_datetime.ls_plant_start; unreadable, there is none', () => {
+  // Break: the shared start is not read, is read from a day start, or an unreadable one raises or reads as midnight or
+  // as some made-up default.
+  const shared = (changes: Record<string, EntityState | undefined>) => decodeConfig(plantSource(changes), catalog()).plantStart;
+  assert.deepEqual(shared({ 'input_datetime.ls_plant_start': state('08:15:00') }), toTimeOfDay(8, 15));
+  for (const text of ['unknown', 'unavailable', '', '25:00:00', '08:75:00']) {
+    assert.equal(shared({ 'input_datetime.ls_plant_start': state(text) }), undefined, text);
+  }
+  assert.equal(shared({ 'input_datetime.ls_plant_start': undefined }), undefined, 'absent');
+});
+
 test('a change to a start helper is a change of the config', () => {
   // Break: a helper is read around `source.states`, so a change to it is not noticed.
   const { from } = readConfig(plantSource(), catalog());
-  for (const entity of ['input_boolean.ls_plant_plant_a_own_start', 'input_datetime.ls_plant_plant_a_start']) {
+  for (const entity of ['input_boolean.ls_plant_plant_a_own_start', 'input_datetime.ls_plant_plant_a_start', 'input_datetime.ls_plant_start']) {
     assert.equal(readsConfig(from, entity), true, entity);
   }
 });
