@@ -19,7 +19,7 @@ import type {
 import type { BulbInfo } from '../../domain/effect.ts';
 import type { BulbId, DashboardControlId, LampId, LampOrRoom, RemoteId, RoomId, SwitchId } from '../../domain/types/ids.ts';
 import { entriesOf } from '../../domain/types/ids.ts';
-import type { Colour, RGB, SceneLight } from '../../domain/types/light.ts';
+import type { Colour, Firmware, RGB, SceneLight } from '../../domain/types/light.ts';
 import type { Minutes, PlantHours } from '../../domain/types/range.ts';
 import type { Block, RoomOrHouse } from '../../domain/types/schedule.ts';
 import type { TimeOfDay, Timezone } from '../../domain/types/time.ts';
@@ -28,6 +28,7 @@ import {
 } from './ids.ts';
 import type { MqttTopic } from './ids.ts';
 import type { Catalog } from './catalog.ts';
+import type { KnownFirmware } from './firmware.ts';
 import type { EntityState, JsonValue } from '../ha-client.ts';
 import { ParseError, isObject, parseFinite } from './parse.ts';
 import { decodeLampProfile } from './lamp-profiles.ts';
@@ -37,12 +38,16 @@ import type { UiRow } from './catalog.ts';
 import { BLOCKS } from '../../domain/types/schedule.ts';
 import type { LampProfileChange } from '../../domain/profiles.ts';
 
-/** The HA state the config is read from: each helper's state and attributes, the registry's rooms, the labels. */
+/**
+ * What the config is read from: each helper's state and attributes, the registry's rooms, the labels, and the firmware
+ * each bulb last reported (`firmware.ts`), which says whether it can run the candle.
+ */
 export type ConfigSource = {
   states: Readonly<Record<string, EntityState>>;
   rooms: Rooms;
   labels: Readonly<Record<string, readonly string[]>>;
   timezone: string | undefined;
+  firmware: KnownFirmware;
 };
 
 /** A block's fade when its helper is unreadable: today's fallback. */
@@ -55,6 +60,11 @@ export const DEFAULT_WAKE_FADE: Minutes = toMinutes(37.5);
 const DEFAULT_TIMEZONE: Timezone = toTimezone('Europe/Stockholm');
 /** How long a plant light is on when nothing sets its hours: twelve. */
 export const DEFAULT_PLANT_HOURS: PlantHours = toPlantHours(12);
+/**
+ * The firmware of a bulb not heard from: stock, until it reports. Safe: a stock bulb is never sent an effect it
+ * cannot run, and a candle bulb taken for stock shows its light without the flicker until its first report.
+ */
+const UNREPORTED_FIRMWARE: Firmware = 'stock';
 /** The candle's colour when the helper holds no readable one: today's warm end. */
 const DEFAULT_WARM_END: RGB = { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) };
 
@@ -72,6 +82,7 @@ export function decodeConfig(source: ConfigSource, catalog: Catalog): Config {
     controls: decodeControls(catalog, lamps, rooms),
     warmEnd: decodeWarmEnd(source),
     plantHours: plantHoursHelper(source, 'input_number.ls_plant_hours') ?? DEFAULT_PLANT_HOURS,
+    plantStart: timeOf(source, 'input_datetime.ls_plant_start'),
   };
 }
 
@@ -106,7 +117,7 @@ function decodeLamps(source: ConfigSource, catalog: Catalog): Record<LampId, Lam
   const lamps = labelled === undefined ? Object.keys(catalog.members) : labelled.filter(entity => entity.startsWith('light.'));
   return Object.fromEntries(lamps.map(lamp => [toLampId(lamp), {
     room: roomOfEntity(source.rooms, lamp),
-    bulbs: (catalog.members[toLampId(lamp)] ?? []).map(bulb => bulbInfo(catalog, bulb)),
+    bulbs: (catalog.members[toLampId(lamp)] ?? []).map(bulb => bulbInfo(source.firmware, bulb)),
   } satisfies Lamp]));
 }
 
@@ -137,7 +148,7 @@ function decodePlantHours(source: ConfigSource, entity: string): OwnOrHouse<Plan
   return flag && own !== undefined ? { follows: 'own', own } : { follows: 'house' };
 }
 
-/** A plant light's start: its own when its own-start switch is on and its time is readable, else the house's (its room's day start). */
+/** A plant light's start: its own when its own-start switch is on and its time is readable, else the house's (the plant dashboard's shared start). */
 function decodePlantStart(source: ConfigSource, entity: string): OwnOrHouse<TimeOfDay> {
   const object = entity.slice(entity.indexOf('.') + 1);
   const flag = isOn(source, `input_boolean.ls_plant_${object}_own_start`);
@@ -294,8 +305,10 @@ function roomOf(area: RoomId | undefined): RoomId | undefined {
   return area === undefined || area === '' ? undefined : toRoomId(area);
 }
 
-function bulbInfo(catalog: Catalog, bulb: BulbId): BulbInfo {
-  return { bulb: toBulbId(bulb), firmware: catalog.bulbs[bulb]?.candle === true ? 'candle' : 'stock' };
+/** A bulb and the firmware it last reported; one not heard from is taken for stock until it reports. */
+function bulbInfo(firmware: KnownFirmware, bulb: BulbId): BulbInfo {
+  const reported = firmware[bulb];
+  return { bulb: toBulbId(bulb), firmware: reported === undefined ? UNREPORTED_FIRMWARE : reported };
 }
 
 function perBlock<T>(make: (block: Block) => T): Record<Block, T> {

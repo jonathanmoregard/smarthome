@@ -6,7 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Catalog } from '../../src/adapter/codecs/catalog.ts';
 import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import { answer } from '../../src/rpc.ts';
-import type { Request } from '../../src/rpc.ts';
+import type { Heard, Request } from '../../src/rpc.ts';
 
 type PathPart = string | number;
 interface Nonfinite { path: PathPart[]; value: 'NaN' | 'Infinity' | '-Infinity' }
@@ -72,16 +72,23 @@ const FIXTURE_CANDLE_LAMPS: ReadonlySet<string> = new Set(['light.living_room_ye
 /** The mode the preserved fixtures name (the port's former hard-coded mode). */
 const FIXTURE_MODE = parseCatalog({ mode: 'sara' }).mode;
 /**
- * The preserved fixtures predate the catalog's per-bulb `candle` flag and its `mode`: in them, one lamp ran Candle by
- * name, and the mode's name was built in. That lamp's bulbs are marked, and the mode named, in each run's parsed
+ * The preserved fixtures predate the catalog's `mode`: the mode's name was built in. It is named in each run's parsed
  * catalog, never in the document, since `effects_catalog` output is compared byte for byte. Production reads the
- * catalog's flag and mode instead.
+ * catalog's mode instead.
  */
 function withFixtureNames(catalog: Catalog): void {
-  for (const [lamp, bulbs] of Object.entries(catalog.members)) {
-    if (FIXTURE_CANDLE_LAMPS.has(lamp)) for (const bulb of bulbs) catalog.bulbs[bulb] = { candle: true };
-  }
   catalog.mode = FIXTURE_MODE;
+}
+/** Our candle build's OTA file version, as Zigbee2MQTT reports it for a flashed bulb (`0x1940CA4F`). */
+const CANDLE_BUILD = 0x1940CA4F;
+/**
+ * The preserved fixtures predate reading each bulb's firmware: in them, one lamp ran Candle by name. Before each run,
+ * that lamp's bulbs report our candle build on their state topics, as Zigbee2MQTT publishes it live; the rest report
+ * nothing, so they are stock.
+ */
+function fixtureFirmware(catalog: Catalog): Heard[] {
+  const payload = JSON.stringify({ state: 'ON', update: { installed_version: CANDLE_BUILD, state: 'idle' } });
+  return Object.entries(catalog.members).flatMap(([lamp, bulbs]) => FIXTURE_CANDLE_LAMPS.has(lamp) ? bulbs.map(bulb => ({ bulb, payload })) : []);
 }
 const nativeLog = Math.log;
 
@@ -96,7 +103,7 @@ async function perform(value: unknown): Promise<void> {
     for (const name of Object.keys(request.parityDependencies ?? {})) {
       if (name !== 'ls_plan') throw new Error(`Unsupported parity literal dependency: ${name}`);
     }
-    send({ ...await answer(request, withFixtureNames), mathLogCalls, dependencyCalls: [] });
+    send({ ...await answer(request, withFixtureNames, fixtureFirmware), mathLogCalls, dependencyCalls: [] });
   } catch (error) {
     send({ error: error instanceof Error ? error.message : String(error) });
   } finally {

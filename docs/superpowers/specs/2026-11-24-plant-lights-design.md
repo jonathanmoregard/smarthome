@@ -10,7 +10,7 @@ scope: lighting-scripts/
 ## 1. Intent
 
 Sara has bought grow lamps for the house plants. They hang on smart plugs.
-The plants want a fixed daily photoperiod: on when the day starts, then on
+The plants want a fixed daily photoperiod: on from a set start, then on
 for a set number of hours, 12 by default. The owner wants this inside the
 lighting port as a proper concept, not a special case bolted onto the
 lighting switches ("so we don't just monkey patch it").
@@ -29,19 +29,27 @@ Owner, verbatim (2026-11-24):
   lamp, and also an override for turning them all off"
 - On the all-off override: "hand control back for next morning".
 
+Amended 2026-11-30, owner verbatim: "I have also said that I want the plant
+lights to not start by the day, but to have their own start, and there is no
+default start time." then "I said that I wanted a shared default that is
+configured in the same dashboard." A plant light no longer follows any day
+start: it starts at its own start, else at the shared plant start
+(`input_datetime.ls_plant_start`, on the Plants view). The sections below are
+updated to that rule.
+
 ## 2. Goals, non-goals, anti-goals
 
 Goals:
 
-1. A plant light is on from its day start for its hours, and off the rest of
-   the day.
+1. A plant light is on from its start for its hours, and off the rest of
+   the day. Its start is its own start when set, else the shared plant start.
 2. Hours: one house default (12 to start), and an optional own value per plant
    light.
 3. A person switching a plant light by hand (its own button, or in HA) holds
    that power until the plug's next start (its own start when set, else the
-   room's day start).
+   shared plant start).
 4. One "all plant lights off" control holds every plant light off until each
-   plug's next start (its own start when set, else the room's day start).
+   plug's next start (its own start when set, else the shared plant start).
 5. A "Plants" view in HA to set the default hours, each plant light's hours,
    and the all-off control, and to see each plant light's state.
 
@@ -49,14 +57,15 @@ Non-goals:
 
 1. Light intensity, dimming, sunrise ramps or DLI. Plant lights are plain
    on/off plugs.
-2. (Superseded 2026-11-26: a plant light can have its own start, one time every day, in place of the day start; see the plan's Task 9 helpers.) Per-plant start times that differ by weekday.
+2. Start times that differ by weekday. (A plant light can have its own start, one time every day, in place of the shared plant start; see the plan's Task 9 helpers.)
 3. Seasons, grow phases, or schedules that change by date.
 
 Anti-goals (failures even if it technically works):
 
-1. A plant light that follows anything of the lighting except the day start:
-   room power, remotes, the mode overlay (Sara mode), block holds, range
-   rules, the block on/off setting, the next-block reset or a clear-all.
+1. A plant light that follows anything of the lighting: the day start (a
+   room's or the house's, weekday or weekend), room power, remotes, the mode
+   overlay (Sara mode), block holds, range rules, the block on/off setting,
+   the next-block reset or a clear-all.
 2. Timer state that a restart (port, HA, server, power cut) loses or skews.
    After any restart a plant light must show what the clock says it should.
 3. A fourth branch in today's `switchPower` chain that silently decides a
@@ -93,26 +102,26 @@ The rule is computed from the clock, never stored or counted down:
 
 1. Its start is its own start where it has one (one time every day of the week,
    `ls_plant_<object>_own_start` on and `ls_plant_<object>_start` readable);
-   else its day start, which is the day start of the plug's room: the room's own day
-   timing where the room has one, else the house's, with the weekday and
-   weekend times exactly as the lamps use them (`blockPosition` /
-   `timingOf` in `schedule.ts`). A plug in no room uses the house's.
+   else the shared plant start (`input_datetime.ls_plant_start`, one time every
+   day of the week). It never follows a day start, of its room or the house.
+   With no own start and a shared start that does not read, it has no start
+   and is off (there is no made-up default time).
 2. Its hours are its own hours where it has them, else the house default.
-3. It is on from the most recent day start for its hours, and off from then
-   until the next day start. 24 hours or more is on all the time. 0 hours is
+3. It is on from the most recent start for its hours, and off from then
+   until the next start. 24 hours or more is on all the time. 0 hours is
    off all the time.
 4. A plant light is never touched by a scheduled fade: it switches at the
-   instant the day block starts (the block start, not the fade start).
+   instant of its start.
 
 ### 3.3 Overrides, both reset at the plug's next start
 
 1. **Hand switch.** A plant light's power changed by a person (its own
    button, or switched in HA; the reconciler already reports such a change as
    `switchButtonPressed`) holds that power until that plug's next start (its
-   own start when set, else the room's day start). Then the timer rule applies again.
+   own start when set, else the shared plant start). Then the timer rule applies again.
 2. **All off.** The all-off control, switched on, holds every plant light off
    until each plug's next start. At that start control goes back to the timer
-   (each plug's own start when set, else its room's day start, if they differ)
+   (each plug's own start when set, else the shared plant start, if they differ)
    and the control shows off again.
 3. If both apply, the newer one wins: switching one plug on by hand after
    "all off" turns that one plug on.
@@ -128,7 +137,7 @@ A new domain module, `src/domain/plant-lights.ts`, per the owner's rule "one
 module per concept; a type's coupled functions sit next to it". It holds the
 plant light types, the hours setting, the overrides, their messages and
 update, and the function that gives each plant light's power at an instant.
-It shares only the day-start lookup with `schedule.ts`.
+It shares only the fixed daily start lookup (`fixedDayStarts`) with `schedule.ts`.
 
 The Model gains the plant overrides. The Msg union gains the messages for
 the all-off control and the hours saved, with the same shape as today's
@@ -146,13 +155,14 @@ today's room timing uses it):
 2. Per plant light: an "own hours" on/off and an hours number, both named
    after the plug. Off means the plug follows the default.
 3. `input_boolean.ls_plants_all_off`: the all-off control. The person turns it
-   on; the port turns it off again at the day start that releases it.
+   on; the port turns it off again at the start that releases it.
+4. `input_datetime.ls_plant_start` (time only): the shared plant start.
 
 ### 3.6 The Plants view
 
 A view called "Plants" on the existing dashboard:
 
-1. The default hours.
+1. The default hours and the shared plant start.
 2. One row per plant light: its power now, its own-hours switch and hours,
    and when it switches off today.
 3. The all-off control.
@@ -166,8 +176,8 @@ A plug appears there once it has the `plant_light` label.
    its two hours helpers and its row in the Plants view. The port only reads
    helpers: a plant light with no hours helpers, or with its own-hours switch
    off, follows the default.
-2. **All off, rooms with different day starts.** Each plant light is held off
-   until its own next start (its own start when set, else its room's day start). The control shows on while any plant light is
+2. **All off, plugs with different starts.** Each plant light is held off
+   until its own next start (its own start when set, else the shared plant start). The control shows on while any plant light is
    still held by it, and the port turns it off when the last one is released.
 3. **Turning all off off by hand** ends the hold at once: every plant light
    goes back to its timer (a hand switch newer than the all-off still holds).
@@ -180,9 +190,8 @@ A plug appears there once it has the `plant_light` label.
    comes back, is sent its computed power. Only a change the reconciler sees
    happen while it runs, and cannot explain by its own send (today's
    `switchButtonPressed` path), is a hand switch.
-6. **The day start** is the start of the `day` block, the first of the three
-   blocks (day, cosy, night), which every room has through its own timing or
-   the house's.
+6. **The shared plant start** is one time every day of the week, read from
+   `input_datetime.ls_plant_start`; it has nothing to do with the `day` block.
 7. **Stored overrides** are new keys in `sensor.ls_overrides`; an absent key
    means none, so stored state from before needs no migration.
 
@@ -197,8 +206,9 @@ A plug appears there once it has the `plant_light` label.
 
 ## 5. Acceptance
 
-1. Unit tests on the plant-light module: on and off at the day start plus the
-   hours, weekday and weekend, a room with its own day timing, hours 0 and 24,
+1. Unit tests on the plant-light module: on and off at the start plus the
+   hours, the day starts (weekday, weekend, a room's own) ignored, an own start
+   over the shared one, no start when neither reads, hours 0 and 24,
    the default versus own hours, a hand switch held until the plug's next start,
    all-off held until the plug's next start and the newer of the two winning,
    and a restart at any instant giving the same power (no stored timer).

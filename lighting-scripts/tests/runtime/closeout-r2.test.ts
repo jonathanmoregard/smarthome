@@ -28,6 +28,7 @@ import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixture
 import { syntheticHouse } from './fixtures/synthetic-house.ts';
 import { bridged } from './support/inputs.ts';
 import { servicesTook } from './support/fake-ha-services.ts';
+import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
  * Close-out round 2 reproducers (`.superpowers/sdd/2026-11-22-m2-m6-build/closeout-r2-{A,B}.md`). Each defect that
@@ -114,7 +115,7 @@ async function open(ha: FakeHa, now: { time: Instant }, rooms: RoomsGiven = HOUS
 
 /* The loop alone, as tests/runtime/loop.test.ts runs it: each output taken, the house left as the test sets it. */
 
-const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' } };
+const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
 
 /** Turns over `states`, with the bulbs written in, each settled with every output taken; `view` may change the house the turn reads. */
 function loop(states: Record<string, EntityState>) {

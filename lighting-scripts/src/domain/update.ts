@@ -63,7 +63,7 @@ export type Model = {
  * adapter sends the clock (Elm's subscriptions): the schedule's next move, the
  * next overlay reset falling due (an overlay's age limit, the daily reset
  * time), a remote's chord or power burst closing its window (a burst of one
- * press then toggles its room), or a plant light's day start or timer
+ * press then toggles its room), or a plant light's start or timer
  * switch-off. Undefined when nothing is coming.
  */
 export function nextChange(model: Model, now: Instant): Instant | undefined {

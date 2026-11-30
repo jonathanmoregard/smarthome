@@ -83,25 +83,38 @@ export function blockPosition(config: Config, room: RoomId | undefined, now: Ins
   };
 }
 
-/** The day block's start either side of an instant: the newest at or before it and the first after. */
-export type DayStarts = { last: Instant | undefined; next: Instant | undefined };
+/**
+ * The days a block's start is searched on, as the evening each begins: from two
+ * evenings before the local date to the evening after it.
+ */
+function eves(today: { year: number; month: number; day: number }): Date[] {
+  return [-2, -1, 0, 1].map(offset => new Date(Date.UTC(today.year, today.month - 1, today.day + offset)));
+}
 
 /**
- * The starts of the day block for a room (or the house) either side of `now`,
- * over the same days {@link blockPosition} searches; undefined where the day
- * has no start in reach. It is the block's start, not its fade start.
+ * When a block starts for the room on the day whose evening is `eve`, and its
+ * fade in seconds; undefined when its time is absent on that day.
  */
-export function dayStarts(config: Config, room: RoomId | undefined, now: Instant): DayStarts {
-  let last: Instant | undefined, next: Instant | undefined;
-  for (const eve of eves(localParts(now, config.timezone))) {
-    const placed = startOf(config, room, 'day', eve);
-    if (placed === undefined) continue;
-    const { start } = placed;
-    if (start <= now && (last === undefined || start > last)) last = start;
-    if (start > now && (next === undefined || start < next)) next = start;
-  }
-  return { last, next };
+function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Date): { start: Instant; fade: Seconds } | undefined {
+  const timing = timingOf(config, room, block);
+  const isDay = block === 'day';
+  const weekday = (eve.getUTCDay() + (isDay ? 1 : 0)) % 7;
+  const weekend = isDay ? weekday === 6 || weekday === 0 : weekday === 5 || weekday === 6;
+  const time = weekend ? timing.weekendStart : timing.weekdayStart;
+  if (time === undefined) return undefined;
+  const start = instantOrThrow(localTime(eve.getUTCFullYear(), eve.getUTCMonth() + 1,
+    eve.getUTCDate() + (isDay || time.hour < 12 ? 1 : 0), time.hour, time.minute, config.timezone));
+  return { start, fade: secondsOrThrow(timing.fade * 60) };
 }
+
+/** A block's timing for the room: its own where it has one, the house's otherwise. */
+function timingOf(config: Config, room: RoomId | undefined, block: Block): BlockTiming {
+  const placed = roomBlock(config, room, block);
+  return placed !== undefined && placed.timing.follows === 'own' ? placed.timing.own : config.house[block];
+}
+
+/** A daily start either side of an instant: the newest at or before it and the first after; none where there is no start. */
+export type DayStarts = { last: Instant | undefined; next: Instant | undefined };
 
 /**
  * The starts of a fixed daily time either side of `now`: the same time on every day, read in the zone
@@ -110,6 +123,9 @@ export function dayStarts(config: Config, room: RoomId | undefined, now: Instant
 export function fixedDayStarts(zone: Timezone, time: TimeOfDay, now: Instant): DayStarts {
   return { last: lastTimeOfDay(now, time, zone), next: nextTimeOfDay(now, time, zone) };
 }
+
+/** How long after its start a block counts as just started. */
+const JUST_STARTED: Seconds = secondsOrThrow(90);
 
 /** The last instant at or before `at` at which the clock in `zone` showed `time`: today's, or else yesterday's. */
 export function lastTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Instant {
@@ -128,14 +144,17 @@ export function nextTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Ins
 /** The light a lamp moves between and how far it has got: a held block, a fade, or the wake light. */
 export type Stage = { from: StageEnd; into: StageEnd; progress: Progress; moving: boolean };
 
-/** How long after its start a block counts as just started. */
-const JUST_STARTED: Seconds = secondsOrThrow(90);
-
 /** A held block: no fade, from and into the same block. */
 export function still(block: Block): Stage {
   const end: StageEnd = { kind: 'block', block };
   return { from: end, into: end, progress: progressOrThrow(0), moving: false };
 }
+
+/**
+ * The completed wake's hold: within a day of the wake, and only for a wake hour
+ * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
+ */
+const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
 
 /** The light a stage shows: held, the destination; moving, part way between its ends. A missing light is off. */
 export function stageLight(stage: Stage, lightIn: (block: Block) => SceneLight | undefined, held: SceneLight | undefined): SceneLight {
@@ -181,12 +200,6 @@ function colourBetween(from: Colour | undefined, into: Colour | undefined, progr
   const mixed = mixColour(from, into, progress);
   return mixed.kind === 'kelvin' ? { kind: 'kelvin', kelvin: kelvinOrThrow(roundEven(mixed.kelvin)) } : mixed;
 }
-
-/**
- * The completed wake's hold: within a day of the wake, and only for a wake hour
- * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
- */
-const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
 
 /** One end of a stage: a block's light, or the light an overlay held, which the lamp fades out of. */
 export type StageEnd = { kind: 'block'; block: Block } | { kind: 'held light' };
@@ -361,36 +374,6 @@ function localTime(year: number, month: number, day: number, hour: number, minut
     return Date.UTC(shown.year, shown.month - 1, shown.day, shown.hour, shown.minute) / 1000 === wall;
   });
   return valid.length > 0 ? Math.min(...valid) : Math.max(...candidates);
-}
-
-/**
- * The days a block's start is searched on, as the evening each begins: from two
- * evenings before the local date to the evening after it.
- */
-function eves(today: { year: number; month: number; day: number }): Date[] {
-  return [-2, -1, 0, 1].map(offset => new Date(Date.UTC(today.year, today.month - 1, today.day + offset)));
-}
-
-/**
- * When a block starts for the room on the day whose evening is `eve`, and its
- * fade in seconds; undefined when its time is absent on that day.
- */
-function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Date): { start: Instant; fade: Seconds } | undefined {
-  const timing = timingOf(config, room, block);
-  const isDay = block === 'day';
-  const weekday = (eve.getUTCDay() + (isDay ? 1 : 0)) % 7;
-  const weekend = isDay ? weekday === 6 || weekday === 0 : weekday === 5 || weekday === 6;
-  const time = weekend ? timing.weekendStart : timing.weekdayStart;
-  if (time === undefined) return undefined;
-  const start = instantOrThrow(localTime(eve.getUTCFullYear(), eve.getUTCMonth() + 1,
-    eve.getUTCDate() + (isDay || time.hour < 12 ? 1 : 0), time.hour, time.minute, config.timezone));
-  return { start, fade: secondsOrThrow(timing.fade * 60) };
-}
-
-/** A block's timing for the room: its own where it has one, the house's otherwise. */
-function timingOf(config: Config, room: RoomId | undefined, block: Block): BlockTiming {
-  const placed = roomBlock(config, room, block);
-  return placed !== undefined && placed.timing.follows === 'own' ? placed.timing.own : config.house[block];
 }
 
 /** One formatter per zone: building one is slow, and the schedule asks many times a pass. */

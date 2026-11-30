@@ -13,33 +13,63 @@ import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, SwitchSen
 import { NO_BELIEFS } from '../reconcile.ts';
 import type { BulbAppearance } from '../../domain/effect.ts';
 import type { BulbId, SwitchId } from '../../domain/types/ids.ts';
+import { entriesOf } from '../../domain/types/ids.ts';
 import type { Colour, Power } from '../../domain/types/light.ts';
 import type { Instant } from '../../domain/types/time.ts';
 import type { JsonObject, JsonValue } from '../ha-client.ts';
 import { toBulbId, toColourChannel, toInstant, toKelvin, toLevel, toRoomId, toSwitchId } from './ids.ts';
 import type { Share } from './rooms.ts';
+import type { KnownFirmware } from './firmware.ts';
+import { NO_FIRMWARE } from './firmware.ts';
 import { isObject, ParseError } from './parse.ts';
 
 /** The journal's format; a journal of another version is no beliefs. */
 const VERSION = 1;
 
-/** What the journal keeps: the beliefs, and the share of the house the process drove when it saved them. */
-export type JournalRecord = { beliefs: Beliefs; share: Share };
+/**
+ * What the journal keeps: the beliefs, the share of the house the process drove when it saved them, and the firmware
+ * each bulb last reported, so a restart keeps a candle bulb's candle without waiting for the bulb to report again.
+ */
+export type JournalRecord = { beliefs: Beliefs; share: Share; firmware: KnownFirmware };
 
 /** The record as journal text. */
 export function saveJournal(record: JournalRecord): string {
   const share = record.share.kind === 'house' ? record.share : { kind: 'rooms', rooms: [...record.share.rooms].sort() };
-  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share });
+  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share, firmware: record.firmware });
 }
 
 /**
  * Journal text read back. No text, text that is not a journal, or a journal of another version is no beliefs; a share
- * that is missing or does not read is no room, so every room is taken as found.
+ * that is missing or does not read is no room, so every room is taken as found. A bulb whose firmware is missing or
+ * does not read is not known, as one not yet heard from.
  */
 export function loadJournal(text: string | undefined): JournalRecord {
   const document = text === undefined ? undefined : jsonOf(text);
   const share = isObject(document) ? readable(() => shareOf(document.share)) ?? NO_ROOMS : NO_ROOMS;
-  return { beliefs: beliefsOf(document), share };
+  const beliefs = beliefsOf(document);
+  const firmware = !isObject(document) ? NO_FIRMWARE
+    : document.firmware === undefined ? candleFromBeliefs(beliefs) : firmwareOf(document.firmware);
+  return { beliefs, share, firmware };
+}
+
+/**
+ * A journal written before firmware was kept (no `firmware` field): each bulb its beliefs show running the candle is a
+ * candle bulb, since only a bulb the old catalog marked candle was ever sent the candle. Without this, the first start
+ * after the deploy takes those bulbs for stock and stops each running candle until the bulb answers its ask.
+ */
+function candleFromBeliefs(beliefs: Beliefs): KnownFirmware {
+  return Object.fromEntries(entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
+    const shows = belief.kind === 'sent' ? belief.shows : belief.kind === 'retrying' ? belief.shows
+      : belief.kind === 'parked' ? belief.lastSent : undefined;
+    return shows !== undefined && shows.power === 'on' && shows.firmwareEffect === 'candle' ? [[bulb, 'candle' as const]] : [];
+  }));
+}
+
+/** Each bulb's firmware the journal kept, `candle` or `stock`; any other entry is left out. */
+function firmwareOf(value: JsonValue | undefined): KnownFirmware {
+  if (!isObject(value)) return NO_FIRMWARE;
+  return Object.fromEntries(Object.entries(value).flatMap(([bulb, firmware]) =>
+    firmware === 'candle' || firmware === 'stock' ? [[toBulbId(bulb), firmware]] : []));
 }
 
 const NO_ROOMS: Share = { kind: 'rooms', rooms: new Set() };

@@ -23,6 +23,7 @@ import type { HouseMirror } from './adapter/codecs/house.ts';
 import { toInstant } from './adapter/codecs/ids.ts';
 import { scriptInput } from './adapter/codecs/inputs.ts';
 import type { JsonObject, JsonValue, ServiceCall } from './adapter/ha-client.ts';
+import type { BulbId } from './domain/types/ids.ts';
 import type { Instant } from './domain/types/time.ts';
 import { Host } from './host.ts';
 
@@ -64,6 +65,9 @@ let journal: string | undefined;
 /** The catalog the host holds: a request's catalog is handed over only when it differs, so the config is read again only then. */
 let held: Catalog | undefined;
 
+/** A bulb's state message, as the live process hears it on the bulb's Zigbee2MQTT topic. */
+export type Heard = { bulb: BulbId; payload: string };
+
 /** Start as a fresh process does, with an empty journal. */
 export function forgetState(): void {
   host = undefined; journal = undefined; held = undefined;
@@ -82,10 +86,12 @@ export async function serve(): Promise<void> {
 
 /**
  * One request: the turn for the run it names, made by the host against the snapshot's states as Home Assistant
- * takes them. `adjust` lets the harness's bridge change the parsed catalog for its fixtures. A name that is not an
+ * takes them. `adjust` lets the harness's bridge change the parsed catalog for its fixtures, and `heard` hand the host
+ * bulbs' messages before the run, as the live process hears them (the firmware each reports). A name that is not an
  * input raises `Unsupported script`.
  */
-export async function answer(request: Request, adjust: (catalog: Catalog) => void = () => {}): Promise<Answer> {
+export async function answer(request: Request, adjust: (catalog: Catalog) => void = () => {},
+  heard: (catalog: Catalog) => readonly Heard[] = () => []): Promise<Answer> {
   const { args, snapshot } = request, script = request.script.replace(/^script\./, '');
   const ms = Date.parse(snapshot.now);
   if (!Number.isFinite(ms)) throw new Error('Snapshot now must be an ISO timestamp');
@@ -109,6 +115,7 @@ export async function answer(request: Request, adjust: (catalog: Catalog) => voi
     host.houseRead(mirror, current.now);
   }
   held = catalog;
+  for (const message of heard(catalog)) host.bulbReported(message.bulb, message.payload);
   // As Home Assistant's bridge forwards it: the host reads it (an echo of ours, a dry run, an input) as live.
   host.script(script, args);
   await host.idle();

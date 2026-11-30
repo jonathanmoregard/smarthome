@@ -17,6 +17,9 @@ import { parseRooms } from './adapter/codecs/rooms.ts';
 import type { HouseMirror } from './adapter/codecs/house.ts';
 import { bridgeRunOf } from './adapter/codecs/inputs.ts';
 import { BRIDGE_EVENT_TOPIC } from './adapter/codecs/bridge-event.ts';
+import { announcedAsk, askCall, bulbStateTopics, DEVICES_TOPIC, FIRMWARE_ASK_GAP_MS, NO_FIRMWARE, parseDevices, unreportedAsks } from './adapter/codecs/firmware.ts';
+import type { KnownFirmware, ZigbeeDevice } from './adapter/codecs/firmware.ts';
+import type { BulbId } from './domain/types/ids.ts';
 import { toInstant } from './adapter/codecs/ids.ts';
 import { bounded, HomeAssistantClient } from './adapter/ha-client.ts';
 import type { JsonValue, ServiceCall } from './adapter/ha-client.ts';
@@ -27,6 +30,23 @@ import type { LiveRooms } from './adapter/live-rooms.ts';
 import { Host } from './host.ts';
 import type { Journal, Timer } from './host.ts';
 import type { Instant } from './domain/types/time.ts';
+
+/** What hearing the bulbs needs: the subscriptions, where a message goes, the firmware known, and asking a bulb. */
+export type BulbsHeardIo = {
+  subscribe(topic: string, heard: (payload: JsonValue | undefined) => void): Promise<void>;
+  heard(bulb: BulbId, payload: JsonValue | undefined): void;
+  known(): KnownFirmware;
+  ask(call: ServiceCall): Promise<unknown>;
+  wait(ms: number): Promise<void>;
+  report(message: string): void;
+};
+
+/** Hearing the bulbs: told each catalog, each Zigbee2MQTT device list and each bridge event, as they come. */
+export type BulbsHeard = {
+  catalog(catalog: Catalog): Promise<void>;
+  devices(payload: JsonValue | undefined): Promise<void>;
+  announced(payload: JsonValue | undefined): void;
+};
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
   // First: a port started without its rooms must not touch anything.
@@ -45,10 +65,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   if (url === undefined || tokenFile === undefined) throw new Error('Live mode requires HA_URL and an existing HA_TOKEN_FILE');
   // Watched before its first read, as fs.watch reports no change made before it was set up: a change until the start's
   // turn is queued is read once it is, and every later one at once.
-  let started: Host | undefined, missed = false;
+  let started: Host | undefined, missed = false, hearing: BulbsHeard | undefined;
   const reload = reloading(configuration, read => {
     if (started === undefined) return;
     started.catalogChanged(read);
+    void hearing?.catalog(read).catch(notSubscribed);
     started.accept({ kind: 'wake' });
     console.error('Runtime config reloaded.');
   }, message => console.error(message));
@@ -77,7 +98,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     for (const event of HA_EVENTS.registries) await ha.subscribe(event, () => toHost(() => reread()));
     const mirror = await read(), clock = () => toInstant(Date.now() / 1000), warn = (message: string) => console.warn(message);
     if (given.kind === 'listed') {
-      refuseUnknownRooms(given.rooms, decodeConfig(configSource(houseView(mirror, clock(), catalog)), catalog));
+      refuseUnknownRooms(given.rooms, decodeConfig(configSource(houseView(mirror, clock(), catalog), NO_FIRMWARE), catalog));
       refuseRoomsWithoutSwitch(given.rooms, mirror.state);
     }
     // The host bounds its own calls; the beat and the timing go through the same bound.
@@ -94,7 +115,18 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     // Home Assistant keeps the triggers only; every decision runs in this process.
     await ha.subscribe(HA_EVENTS.bridgeRun, event => { const run = bridgeRunOf(event.data); host.script(run.script, run.args); });
     // A bulb's own power-up, which its report hides when its wall power came back before Home Assistant saw it gone.
-    await ha.subscribeMqtt(BRIDGE_EVENT_TOPIC, payload => host.bridgeEvent(payload));
+    await ha.subscribeMqtt(BRIDGE_EVENT_TOPIC, payload => { host.bridgeEvent(payload); hearing?.announced(payload); });
+    // Each bulb's own state messages, for the firmware it reports, on the topics Zigbee2MQTT's device list names; before
+    // the start, so a report on its way is read. A bulb whose firmware is not known is asked; the asks go through the
+    // same bound as the beat.
+    const heard = bulbsHeard({ subscribe: (topic, handler) => ha.subscribeMqtt(topic, handler), heard: (bulb, payload) => host.bulbReported(bulb, payload),
+      // An empty --live-rooms sends nothing (README), so it asks no bulb either.
+      known: () => host.firmware(), ask: call => given.kind === 'listed' && given.rooms.size === 0 ? Promise.resolve(undefined) : beats.call(call),
+      wait: ms => new Promise(done => setTimeout(done, ms)),
+      report: message => console.error(message) });
+    hearing = heard;
+    await heard.catalog(catalog);
+    await ha.subscribeMqtt(DEVICES_TOPIC, payload => void heard.devices(payload).catch(notSubscribed));
     // Each beat names every room the port may drive as it stands: with the whole house, each room of the config's lamps.
     stopHeartbeat = startHeartbeat(() => host.liveRooms(), call => beats.call(call), message => console.error(message), HEARTBEAT_MS, () => host.paused());
     host.accept({ kind: 'started' });
@@ -113,20 +145,6 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     throw error;
   }
 }
-
-/**
- * The runtime catalog, parsed in full and its config decoded over `house` (at load, before the house is read, over
- * none: the catalog's own), so a catalog the lighting would refuse at a turn never replaces the running one.
- */
-export async function readRuntimeCatalog(path: string, house: HouseMirror = NO_HOUSE): Promise<Catalog> {
-  const document: JsonValue = JSON.parse(await readFile(path, 'utf8'));
-  const catalog = parseDeployedCatalog(document);
-  decodeConfig(configSource({ state: house.state, rooms: parseRooms(house.areas), labels: house.labels ?? {}, timezone: house.timezone }), catalog);
-  return catalog;
-}
-
-/** The house before it is read: no states and no registry. */
-const NO_HOUSE: HouseMirror = { state: {}, areas: {} };
 
 /**
  * Each call reads the catalog again, checked over the house it is given, and hands it to `accept`; one the check
@@ -148,6 +166,30 @@ export function reloading(path: string, accept: (catalog: Catalog) => void, repo
       report(`Runtime config rejected; previous config retained: ${message}`);
     });
   };
+}
+
+/**
+ * The runtime catalog, parsed in full and its config decoded over `house` (at load, before the house is read, over
+ * none: the catalog's own), so a catalog the lighting would refuse at a turn never replaces the running one.
+ */
+export async function readRuntimeCatalog(path: string, house: HouseMirror = NO_HOUSE): Promise<Catalog> {
+  const document: JsonValue = JSON.parse(await readFile(path, 'utf8'));
+  const catalog = parseDeployedCatalog(document);
+  decodeConfig(configSource({ state: house.state, rooms: parseRooms(house.areas), labels: house.labels ?? {}, timezone: house.timezone }, NO_FIRMWARE), catalog);
+  return catalog;
+}
+
+/** A bulb's state topic that could not be subscribed to: logged; the bulb is taken for what was last heard of it. */
+function notSubscribed(error: unknown): void {
+  console.error(`lighting: a bulb's state topic was not subscribed to: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+/** The house before it is read: no states and no registry. */
+const NO_HOUSE: HouseMirror = { state: {}, areas: {} };
+
+/** The catalog's file watched: `changed` at each change of it from now on. */
+export function watchRuntimeCatalog(path: string, changed: () => void): FSWatcher {
+  return watch(dirname(resolve(path)), (_event, filename) => { if (filename === basename(path)) changed(); });
 }
 
 /** The journal in a file: none before the first save; each save written whole and renamed into place. */
@@ -199,6 +241,81 @@ export function rereading(read: () => Promise<HouseMirror>, land: (house: HouseM
 /** How often the port beats; Home Assistant's watchdog treats 30 s without a beat as the port gone. */
 export const HEARTBEAT_MS = 10_000;
 /**
+ * Subscribing to the state topic of every catalog bulb Zigbee2MQTT lists, each topic once, a bulb a reloaded catalog or
+ * a new device list adds from then on; each message is handed to `heard` with the bulb its topic names now. A device
+ * list that does not read leaves the last one. A topic whose subscription fails is reported and tried again after
+ * `SUBSCRIBE_RETRY_MS`, or sooner at the next catalog or device list. Each bulb whose firmware is not known is asked for its state once this start, as soon as its
+ * topic's subscription is confirmed (asked sooner, its reply would be lost), and once more each time it announces
+ * itself while still not known (`unreportedAsks`, `announcedAsk`); the asks go out one at a time,
+ * `FIRMWARE_ASK_GAP_MS` apart, and one whose bulb reported meanwhile is not sent.
+ */
+/** The pause before a failed state-topic subscription is tried again. */
+export const SUBSCRIBE_RETRY_MS = 30_000;
+
+export function bulbsHeard(io: BulbsHeardIo): BulbsHeard {
+  let catalog: Catalog | undefined, devices: readonly ZigbeeDevice[] = [], routes: Readonly<Record<string, BulbId>> = {};
+  const subscribed = new Set<string>(), subscribing = new Map<string, Promise<void>>(), asked = new Set<BulbId>(), waiting: BulbId[] = [];
+  let retrying = false;
+  /** The routes whose topics Home Assistant confirmed it forwards: a bulb is asked only on one, or its reply is lost. */
+  const heardRoutes = () => Object.fromEntries(Object.entries(routes).filter(([topic]) => subscribed.has(topic)));
+  /** A topic subscribed to once at a time; one that fails is reported and left to the next pass to try again. */
+  const subscribe = (topic: string): Promise<void> => {
+    const inFlight = subscribing.get(topic);
+    if (inFlight !== undefined) return inFlight;
+    const subscription = io.subscribe(topic, payload => {
+      const bulb = routes[topic];
+      if (bulb !== undefined) io.heard(bulb, payload);
+    }).then(() => { subscribed.add(topic); }, (error: unknown) => {
+      io.report(`lighting: subscribing to ${topic} failed: ${error instanceof Error ? error.message : String(error)}`);
+      // Tried again after a pause, not only at the next catalog or device list, which may not come for days. One retry
+      // at a time: the pass it runs tries every failed topic, so a timer per failure would multiply the attempts.
+      if (!retrying) {
+        retrying = true;
+        void io.wait(SUBSCRIBE_RETRY_MS).then(() => { retrying = false; return route(); });
+      }
+    }).finally(() => subscribing.delete(topic));
+    subscribing.set(topic, subscription);
+    return subscription;
+  };
+  let asking = false;
+  const send = async () => {
+    if (asking) return;
+    asking = true;
+    for (let bulb = waiting.shift(); bulb !== undefined; bulb = waiting.shift()) {
+      // The gap comes before each ask, the first included: Home Assistant confirms a subscription before its broker
+      // subscription is made (FIRMWARE_ASK_GAP_MS), so an ask sent at once could be answered before anyone listens.
+      await io.wait(FIRMWARE_ASK_GAP_MS);
+      const ask = unreportedAsks(heardRoutes(), io.known()).find(unreported => unreported.bulb === bulb);
+      if (ask === undefined) continue;
+      await io.ask(askCall(ask)).catch((error: unknown) =>
+        io.report(`lighting: asking ${ask.topic} for its firmware failed: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    asking = false;
+  };
+  const queue = (bulbs: readonly BulbId[]) => { waiting.push(...bulbs); void send(); };
+  const route = async () => {
+    routes = catalog === undefined ? {} : bulbStateTopics(catalog, devices);
+    for (const topic of Object.keys(routes)) if (!subscribed.has(topic)) await subscribe(topic);
+    const fresh = unreportedAsks(heardRoutes(), io.known()).map(ask => ask.bulb).filter(bulb => !asked.has(bulb));
+    for (const bulb of fresh) asked.add(bulb);
+    queue(fresh);
+  };
+  return {
+    async catalog(next) { catalog = next; await route(); },
+    async devices(payload) {
+      const read = parseDevices(payload);
+      if (read === undefined) return;
+      devices = read;
+      await route();
+    },
+    announced(payload) {
+      const ask = announcedAsk(payload, heardRoutes(), io.known());
+      if (ask !== undefined) queue([ask.bulb]);
+    },
+  };
+}
+
+/**
  * Beat now and every `intervalMs` until the answer is called, naming the rooms `live` gives at each beat, but not while `paused` (the host waits for Home
  * Assistant), so the watchdog sees the port stall. A failed beat is reported and the next one still goes.
  */
@@ -214,12 +331,6 @@ export function startHeartbeat(live: () => LiveRooms, send: (call: ServiceCall) 
   return () => clearInterval(timer);
 }
 
-/** The catalog's file watched: `changed` at each change of it from now on. */
-export function watchRuntimeCatalog(path: string, changed: () => void): FSWatcher {
-  return watch(dirname(resolve(path)), (_event, filename) => { if (filename === basename(path)) changed(); });
-}
-
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   void main().catch(error => { console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1; });
 }
-

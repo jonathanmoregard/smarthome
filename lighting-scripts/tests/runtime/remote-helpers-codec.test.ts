@@ -8,6 +8,7 @@ import { toInstant } from '../../src/adapter/codecs/ids.ts';
 import { parseRooms } from '../../src/adapter/codecs/rooms.ts';
 import { id } from './support/ids.ts';
 import type { RemoteModel } from '../../src/domain/remote.ts';
+import { NO_FIRMWARE } from '../../src/adapter/codecs/firmware.ts';
 
 /**
  * A remote's gesture state, read from the room's remote helpers the gesture
@@ -20,7 +21,7 @@ const T0 = 1_790_000_000;
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
 const helper = (state: string, attributes: JsonObject = {}): EntityState => ({ state, attributes });
 function source(states: Record<string, EntityState>): ConfigSource {
-  return { states, rooms: parseRooms({}), labels: {}, timezone: 'UTC' };
+  return { states, rooms: parseRooms({}), labels: {}, timezone: 'UTC', firmware: NO_FIRMWARE };
 }
 const helpers = (fields: { step?: string; timer?: EntityState; count?: string; token?: string; preset?: string }) => source({
   ...fields.step === undefined ? {} : { [`input_number.ls_${room}_remote_chord_step`]: helper(fields.step) },

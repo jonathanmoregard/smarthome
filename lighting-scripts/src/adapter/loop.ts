@@ -23,6 +23,7 @@ import { bulbGroups } from './codecs/bulb-groups.ts';
 import { blockLightSaved, bulbTopics, decodeConfig, reportedBulbs } from './codecs/config.ts';
 import type { BlockLight, ConfigSource } from './codecs/config.ts';
 import type { Catalog } from './codecs/catalog.ts';
+import type { FirmwareReport, KnownFirmware } from './codecs/firmware.ts';
 import { configMoved, configSource, decodeModelFrom, followingSensor, overridesRead, readConfig, readsConfig } from './codecs/model.ts';
 import type { ConfigFrom, OverridesRead } from './codecs/model.ts';
 import { drives, portSwitchesMissing, portSwitchesOn } from './codecs/rooms.ts';
@@ -74,6 +75,8 @@ export type AdapterState = {
   overrides: OverridesRead['kind'];
   /** The switch sends whose target moved before they landed, each still on its way for a while: its landing is no press. */
   superseded: Readonly<Record<SwitchId, Superseded>>;
+  /** The firmware each bulb last reported ({@link firmwareReported}); the config reads it, and the journal keeps it. */
+  firmware: KnownFirmware;
 };
 
 /**
@@ -83,9 +86,9 @@ export type AdapterState = {
  * sensor's when it is read for the first time since it was unread. The sensor is read when Home Assistant reports it;
  * what it holds is read with the port's own writes still waiting laid over it.
  */
-function modelRead(state: AdapterState | undefined, input: HaInput, house: HouseView, reported: HouseView, now: Instant):
+function modelRead(state: AdapterState | undefined, input: HaInput, house: HouseView, reported: HouseView, firmware: KnownFirmware, now: Instant):
   { model: Model; from: ConfigFrom; overrides: OverridesRead } {
-  const source = configSource(house);
+  const source = configSource(house, firmware);
   const overrides: OverridesRead = overridesRead(reported.state, house.catalog).kind === 'unread' ? { kind: 'unread' } : overridesRead(house.state, house.catalog);
   if (state === undefined || input.kind === 'started') return { ...decodeModelFrom(source, house.catalog), overrides };
   const again = input.kind === 'helper changed' || input.kind === 'reconnected' || state.reread || configMoved(state.configFrom, source);
@@ -101,7 +104,8 @@ function reread(model: Model, source: ConfigSource, catalog: Catalog, now: Insta
 
 /**
  * What the adapter has before a turn: the state it kept from the last turn, or, at the process's start, only what its
- * journal held: the beliefs, so a restart sends nothing a bulb already shows, and the share they were sent under.
+ * journal held: the beliefs, so a restart sends nothing a bulb already shows, the share they were sent under, and the
+ * firmware the bulbs last reported, with any heard since.
  */
 export type Kept = { kind: 'running'; state: AdapterState } | ({ kind: 'starting' } & JournalRecord);
 
@@ -110,9 +114,27 @@ export function catalogChanged(kept: Kept): Kept {
   return kept.kind === 'running' ? { kind: 'running', state: { ...kept.state, reread: true } } : kept;
 }
 
+/**
+ * What is kept once a bulb's report is read: its firmware as reported; none when the report changes nothing, a report
+ * that names no firmware keeping the last one heard (a bulb out of reach is still the bulb it was). The firmware is
+ * read by the config, so the next turn reads the config again and the lighting follows (`configMoved`); before the
+ * first turn, the start reads it.
+ */
+export function firmwareReported(kept: Kept, bulb: BulbId, report: FirmwareReport): Kept | undefined {
+  const known = keptFirmware(kept);
+  if (report.kind === 'not reported' || known[bulb] === report.firmware) return undefined;
+  const firmware: KnownFirmware = { ...known, [bulb]: report.firmware };
+  return kept.kind === 'running' ? { kind: 'running', state: { ...kept.state, firmware } } : { ...kept, firmware };
+}
+
+/** The firmware the kept state holds: each bulb's as last reported. */
+export function keptFirmware(kept: Kept): KnownFirmware {
+  return kept.kind === 'running' ? kept.state.firmware : kept.firmware;
+}
+
 /** The config the kept state holds; before the first turn, the one the house reads as. */
 export function keptConfig(kept: Kept, house: HouseView): Config {
-  return kept.kind === 'running' ? kept.state.model.config : decodeConfig(configSource(house), house.catalog);
+  return kept.kind === 'running' ? kept.state.model.config : decodeConfig(configSource(house, kept.firmware), house.catalog);
 }
 
 /**
@@ -214,8 +236,8 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // The house as it will be once the writes still waiting land, so a read of the helpers keeps them.
   // A reconnect unparks every parked write, as it does every bulb.
   const landed = settled(state?.outbox ?? [], reported), waiting = input.kind === 'reconnected' ? unparkedWrites(landed, now) : landed;
-  const house = withWaiting(reported, waiting);
-  const { model: decoded, from: configFrom, overrides } = modelRead(state, input, house, reported, now);
+  const house = withWaiting(reported, waiting), firmware = keptFirmware(kept);
+  const { model: decoded, from: configFrom, overrides } = modelRead(state, input, house, reported, firmware, now);
   const share = shareOf(given, given.kind === 'listed' ? portSwitchesOn(house.state, given.rooms) : new Set());
   const before = followingSensor(decoded, overrides, share);
   // The clock runs first, and the input is read against what it leaves: a reset at this instant is already applied.
@@ -257,7 +279,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   const configWrite = saved === undefined || light === undefined ? undefined : configStoreWrite(light, saved.change, house);
   const messaged = own.reduce(update, clocked);
   const model = saved === undefined || light === undefined || configWrite === undefined ? messaged
-    : update(messaged, blockLightRead(light, saved.change, configWrite, messaged, house, now));
+    : update(messaged, blockLightRead(light, saved.change, configWrite, messaged, house, firmware, now));
   const writes: Write[] = [];
   const lighting = lightingState(model, now);
   const view = dashboardView(model, lighting, now);
@@ -325,7 +347,9 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     }
   }
   const journalled = outputs.flatMap((output, index) => output.kind === 'publish' ? [index] : []);
-  const next: AdapterState = { model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded };
+  const next: AdapterState = {
+    model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded, firmware,
+  };
   return { state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing };
 }
 
@@ -360,9 +384,10 @@ function rangeDefaultsMessages(input: HaInput, house: HouseView, now: Instant): 
 }
 
 /** A block light's save as the config the helpers will hold once it lands; the profiles stay as the Model has them. */
-function blockLightRead(light: BlockLight, change: LampProfileChange, write: StoreWrite, model: Model, house: HouseView, now: Instant): Msg {
+function blockLightRead(light: BlockLight, change: LampProfileChange, write: StoreWrite, model: Model, house: HouseView,
+  firmware: KnownFirmware, now: Instant): Msg {
   const states = blockLightSaved(house.state, light, write.text, change);
-  const config = decodeConfig({ ...configSource(house), states }, house.catalog);
+  const config = decodeConfig({ ...configSource(house, firmware), states }, house.catalog);
   return { kind: 'configChanged', config, lampProfiles: model.lampProfiles, switchProfiles: model.switchProfiles, at: now };
 }
 

@@ -22,8 +22,13 @@ export type Config = {
   controls: Record<DashboardControlId, LampOrRoom>;
   /** The warm end of the cosy-day blend, and the colour a candle holds. */
   warmEnd: RGB;
-  /** How long a plant light is on from the day start, when it has no hours of its own. */
+  /** How long a plant light is on from its start, when it has no hours of its own. */
   plantHours: PlantHours;
+  /**
+   * When a plant light with no start of its own switches on, every day: the plant dashboard's shared start. Plant lights
+   * do not follow a room's day start. None when the dashboard's time does not read: such a plant light has no start, so it is off.
+   */
+  plantStart: TimeOfDay | undefined;
 };
 
 /** The house's schedule: each block's timing and light. */
@@ -65,8 +70,9 @@ export type Switch = LightingSwitch | PlantLight;
 export type LightingSwitch = { kind: 'lighting'; room: RoomId | undefined; onOff: boolean };
 
 /**
- * A grow-lamp plug: on from its start for its hours, each its own or the house's. The house's start is its room's
- * day start; an own start is one time for every day of the week.
+ * A grow-lamp plug: on from its start for its hours, each its own or the house's. The house's start is the plant
+ * dashboard's shared start, never a room's day start; either start is one time for every day of the week. Its room
+ * places it in the room-by-room rollout and plays no part in its timer.
  */
 export type PlantLight = { kind: 'plant light'; room: RoomId | undefined; hours: OwnOrHouse<PlantHours>; start: OwnOrHouse<TimeOfDay> };
 

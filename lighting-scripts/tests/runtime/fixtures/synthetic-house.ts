@@ -25,6 +25,7 @@ import {
   toRemoteId, toRemoteSource, toRoomId, toStep, toStepCount, toSwitchId, toTimeOfDay, toTimezone,
 } from '../../../src/adapter/codecs/ids.ts';
 import type { ConfigSource } from '../../../src/adapter/codecs/config.ts';
+import type { KnownFirmware } from '../../../src/adapter/codecs/firmware.ts';
 import { parseCatalog } from '../../../src/adapter/codecs/catalog.ts';
 import type { Catalog } from '../../../src/adapter/codecs/catalog.ts';
 import { NO_PLANT_OVERRIDES } from '../../../src/domain/plant-lights.ts';
@@ -94,6 +95,7 @@ const config: Config = {
   controls: {},
   warmEnd: { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) },
   plantHours: toPlantHours(12),
+  plantStart: toTimeOfDay(8, 0),
 };
 
 /** Three brighter presses from the full range: both bounds moved up by three, the upper one held at the top. */
@@ -180,11 +182,13 @@ export function syntheticHouse(): Model {
 const iso = (minutesAfter: number) => new Date(at(minutesAfter) * 1000).toISOString();
 const helper = (state: string, attributes: JsonObject = {}): EntityState => ({ state, attributes });
 
-/** The catalog: the three lamps and their bulbs, the candle bulb flagged, the two remotes and the mode. */
+/** `bulb-a1` has reported our candle build; the other bulbs reported nothing, so they are stock. */
+export const SYNTHETIC_FIRMWARE: KnownFirmware = { [toBulbId('bulb-a1')]: 'candle' };
+
+/** The catalog: the three lamps and their bulbs, the two remotes and the mode. */
 export function syntheticCatalog(): Catalog {
   return parseCatalog({
     members: { [lampA1]: ['bulb-a1', 'bulb-a2'], [lampA2]: ['bulb-a3'], [lampB1]: ['bulb-b1'] },
-    bulbs: { 'bulb-a1': { candle: true } },
     remotes: { [roomA]: { device_id: remoteA, source: sourceA }, unplaced: { device_id: remoteB, source: sourceB } },
     mode: 'sara',
   });
@@ -269,6 +273,7 @@ export function syntheticSource(): ConfigSource {
     'input_boolean.ls_ovr_at_on': helper('off'),
     'input_boolean.ls_ovr_after_on': helper('on'),
     'input_number.ls_ovr_after_min': helper('180'),
+    'input_datetime.ls_plant_start': helper('08:00:00'),
     'sensor.ls_overrides': helper('2026-09-21T14:13:20+00:00', {
       overrides: storedOverrides,
       power: { [roomB]: false },
@@ -287,5 +292,6 @@ export function syntheticSource(): ConfigSource {
     rooms: parseRooms({ [lampA1]: roomA, [lampA2]: roomA, [lampB1]: roomB, [plugA]: roomA, [remoteA]: roomA }),
     labels: { on_off: [plugA], private_room: [roomB] },
     timezone: 'UTC',
+    firmware: SYNTHETIC_FIRMWARE,
   };
 }
