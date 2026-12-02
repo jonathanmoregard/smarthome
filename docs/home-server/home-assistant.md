@@ -145,6 +145,61 @@ wake-light settings live on an admin-only dashboard.
 Test engine changes without touching lamps: call `script.ls_apply` with
 `dry_run: true`, `test_now: <ISO time>` and `debug: true`.
 
+## Working with the Home Assistant MCP
+
+Agents change the runtime state above through the Home Assistant MCP server
+(`ha-mcp`). Follow these steps for every write to an automation, script,
+scene, helper or dashboard.
+
+1. **Read the guide.** Call `ha_get_skill_guide()` before the first write and
+   read the reference file its table names for the task. The first line of
+   every guide read carries an acknowledgment key. Pass it verbatim as
+   `BestPracticeKey` to `ha_config_set_automation`, `ha_config_set_script`,
+   `ha_config_set_scene`, `ha_config_set_helper` and
+   `ha_config_set_dashboard`; without it these writes are refused. The key
+   changes every hour and with every MCP server process, so never copy one
+   from notes or an earlier session: when a write is refused for the key,
+   read the guide again. Once you have read it, pass `MandatoryBPS=false` so
+   later write responses stop repeating the reference files.
+2. **Save a before-image.** Before the first write to an object in a session,
+   read it with its `ha_config_get_*` tool (`ha_config_list_helpers` for a
+   helper) and keep the `config_hash` it returns. Then call
+   `ha_manage_backup(scope="edits", action="create", domain=...,
+   entity_id=...)`. `domain` is `automation`, `script`, `scene`, `dashboard`
+   or `helper_<type>`; `entity_id` is the id the `ha_config_get_*` call took
+   (`automation.<id>` for an automation, the bare `<id>` for a script). Write
+   the returned `backup_name` into your notes or handoff. The server also
+   snapshots an object before each write it makes, but that capture is
+   best-effort and says nothing when it fails; the explicit one fails before
+   anything has changed.
+3. **Dry-run first.** For the lighting engine, call
+   `ha_call_service(domain="script", service="ls_apply", data={...},
+   return_response=True)` with `dry_run: true`, `test_now: <ISO time>`,
+   `debug: true`, and `force_all: true` to plan every lamp. A dry run changes
+   no lamp. Run it before and after the edit and compare.
+4. **Write.** For a small edit, use `python_transform` with the `config_hash`
+   from step 2. A transform may not use `def`, `class`, `try`, `while` or
+   `import`. The body of a lambda or a generator expression
+   (`any(... for ...)`, `sum(... for ...)`) sees only its own parameters and
+   loop variables: any other name, `config` included, raises `NameError`.
+   Use a `for` loop with
+   `break`, or a list comprehension. For a restructure, send the whole
+   `config` with the `config_hash`.
+5. **Read back.** Read the object again with its `ha_config_get_*` tool and
+   confirm the change. `ha_manage_backup(scope="edits", action="diff",
+   backup_name=...)` with the name from step 2 lists every difference from
+   the before-image. Repeat the dry run.
+6. **Roll back** a wrong edit with `ha_manage_backup(scope="edits",
+   action="restore", backup_name=...)`. It rewrites that one object and
+   restarts nothing. `ha_manage_backup(scope="edits", action="list",
+   domain=..., entity_id=...)` lists the earlier before-images.
+
+A light call that sets brightness, colour or an effect through the MCP
+carries the MCP user's id, so
+`automation.lighting_schedule_lamp_change_detector` records it as a
+resident's hold on that lamp. Test with dry runs instead, and never move live
+lamps out of Night in the evening.
+
 ## Pair a device from the UI
 
 Zigbee2MQTT owns the radio, so Home Assistant's own Add device flow (ZHA)
