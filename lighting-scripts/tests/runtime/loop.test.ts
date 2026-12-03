@@ -426,6 +426,17 @@ test('a room switched on during a fade comes on at once', () => {
   assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
 });
 
+test("a block light's save during a fade shows at once", () => {
+  // Review r2. Break: a save yields no message, so it is not taken for a person's change and goes out over 60 s.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:55:00', { kind: 'tick' });
+  const saved = house.turn('16:55:02', bridged('ls_store', { store: 'input_text.ls_house_day', brightness: 100, kelvin: 2500 }));
+  const moved = (['bulb-a2', 'bulb-b1'] as BulbId[]).flatMap(bulb => transitionsOf(publishedTo(saved, bulb)));
+  assert.ok(moved.length > 0, 'the save moved a fading lamp');
+  assert.deepEqual(moved.filter(over => over !== 0.2), []);
+});
+
 const transitionsOf = (publishes: ReturnType<typeof publishedTo>) =>
   publishes.map(publish => 'transition' in publish.payload ? publish.payload.transition : undefined);
 

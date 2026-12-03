@@ -322,7 +322,8 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     ...input.kind === 'bulb announced' ? [input.bulb] : []]);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
-  const actedAt = own.length > 0 ? now : state?.actedAt;
+  // A person's or a control's change: the turn's messages, or a block light's save, which moves the lamps with none.
+  const actedAt = own.length > 0 || configWrite !== undefined ? now : state?.actedAt;
   const { sends, heldUntil } = nextPlan(actedNow(sharedLighting(lighting, model.config, share), actedAt, now), model.config, observed,
     beliefs, now);
   const topics = bulbTopics(house.catalog), groups = bulbGroups(house.catalog);
@@ -412,10 +413,11 @@ function sharedLighting(lighting: LightingState, config: Config, share: Share): 
 }
 
 /**
- * How long after a person's or a control's change its sends go out at once: past a send held for MIN_GAP or a first
- * retry, and well short of the next fade step.
+ * How long after a person's or a control's change its sends go out at once: past a send held for MIN_GAP. The window
+ * is the house's, so a minute's tick inside it sends every fading lamp's step at once too; kept short, that is rare,
+ * and the step is one minute's worth of the fade.
  */
-const ACTED_WINDOW = 5;
+const ACTED_WINDOW = 2;
 
 /**
  * The target with a running fade's step sent at once while a person's or a control's change is fresh: a remote press,
