@@ -385,8 +385,7 @@ test('a single bulb power-cycled under a lit lamp gets its light and effect back
   assert.deepEqual(found, [{ kind: 'bulb back on', bulb: bulbA1 }, { kind: 'bulb back on', bulb: bulbA3 }]);
   const { sends, sent } = pass(bulbs, fading(120), backOn(beliefs, [bulbA1, bulbA3]), at(90));
   const over = Object.fromEntries(sends.flatMap(send => send.kind === 'bulb' ? [[send.bulb, send.over]] : []));
-  // bulb-a2, which stayed powered, is 30 s into the step it was sent at 60 s, and is left to run it.
-  assert.deepEqual(over, { [bulbA1]: EFFECT_START_FADE, [bulbA3]: MANUAL_FADE });
+  assert.deepEqual(over, { [bulbA1]: EFFECT_START_FADE, [bulbA2]: 60, [bulbA3]: MANUAL_FADE });
   assert.deepEqual(kinds(sent, bulbA1), ['light', 'channel_change']);
   assert.deepEqual(bulbs.shows(bulbA1), { reach: 'reachable', light: lit(120, WARM, 'candle') });
   assert.deepEqual(bulbs.shows(bulbA3), { reach: 'reachable', light: lit(120, kelvin(3003)) });
@@ -813,44 +812,6 @@ test('a first send, and one after the gap, is not held', () => {
   const after = nextPlan(brighter(170), config, bulbs.observed(), beliefs, at(60 + MIN_GAP));
   assert.deepEqual(after.sends.map(to), [bulbA3]);
   assert.equal(after.heldUntil, undefined);
-});
-
-const STEP = { kind: 'scheduled fade', over: toSeconds(60) } as const;
-const fadingTo = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: on(level, kelvin(3000), normal, STEP) } });
-
-test('live 2026-12-02: a running fade step is not sent again as the fade moves on; the next minute\'s tick sends the next step', () => {
-  // Break: every look inside a step (a bulb's own report, a retry, a held send's wake) sends the fade's newest value
-  // again, about one group broadcast a second per fading lamp, until the coordinator refuses broadcasts (BUSY) and
-  // a remote's press waits behind them.
-  let { bulbs, beliefs } = steady();
-  beliefs = pass(bulbs, fadingTo(149), beliefs, at(60)).beliefs;
-  for (const [offset, level] of [[1, 149], [2, 148], [10, 147], [30, 145], [50, 142]] as const) {
-    assert.deepEqual(pass(bulbs, fadingTo(level), beliefs, at(60 + offset)).sends.filter(send => to(send) === bulbA3), [],
-      `nothing at ${offset} s into the step`);
-  }
-  const { sends } = pass(bulbs, fadingTo(140), beliefs, at(119.9));
-  assert.deepEqual(sends.map(to), [bulbA3], 'the next tick, a little early, sends the next step');
-});
-
-test('a change that is not a fade step goes out at once inside a running step', () => {
-  // Break: a remote press or a manual change waits for the fade step to end.
-  let { bulbs, beliefs } = steady();
-  beliefs = pass(bulbs, fadingTo(149), beliefs, at(60)).beliefs;
-  const { sends } = pass(bulbs, brighter(60), beliefs, at(62));
-  assert.deepEqual(sends.map(to), [bulbA3]);
-  assert.deepEqual(bulbs.shows(bulbA3), { reach: 'reachable', light: lit(60, kelvin(3003)) });
-});
-
-test('a fade step under a manual send, and a candle start under a fade step, are not held', () => {
-  // Break: the hold reads the target's step alone, so a fade starting under a manual light, or the candle's
-  // start or stop inside a step, waits for a step that never ran.
-  let { bulbs, beliefs } = steady();
-  beliefs = pass(bulbs, brighter(160), beliefs, at(60)).beliefs;
-  assert.deepEqual(pass(bulbs, fadingTo(150), beliefs, at(62)).sends.map(to), [bulbA3]);
-  const candleStep = (effect: OnLight['effect']): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(100, WARM, effect, STEP) } });
-  ({ bulbs, beliefs } = steady());
-  beliefs = pass(bulbs, candleStep(normal), beliefs, at(60)).beliefs;
-  assert.deepEqual(pass(bulbs, candleStep(candle), beliefs, at(62)).sends.filter(send => to(send) === bulbA1).length, 1);
 });
 
 test('a held change leaves the beliefs as they were', () => {

@@ -18,14 +18,14 @@ const red = toColourChannel(255), half = toColourChannel(127.5), none = toColour
 const EVERY_KIND: Beliefs = {
   bulbs: {
     [toBulbId('light.a1')]: { kind: 'sent', shows: { power: 'on', level: toLevel(120), colour: { kind: 'kelvin', kelvin: toKelvin(2200) },
-      firmwareEffect: 'candle' }, sentAt: at(0), settlesAt: at(2.4), reapplies: [at(-300), at(-60)], stepEnds: at(60),
+      firmwareEffect: 'candle' }, sentAt: at(0), settlesAt: at(2.4), reapplies: [at(-300), at(-60)],
       reportedWhenSent: { power: 'on', level: toLevel(118), colour: { kind: 'kelvin', kelvin: toKelvin(2207) } } },
     [toBulbId('light.a2')]: { kind: 'sent', shows: { power: 'on', level: toLevel(1), colour: { kind: 'rgb', rgb: { red, green: half, blue: none } },
-      firmwareEffect: 'none' }, sentAt: at(1), settlesAt: at(3.2), reapplies: [], stepEnds: undefined,
+      firmwareEffect: 'none' }, sentAt: at(1), settlesAt: at(3.2), reapplies: [],
       reportedWhenSent: { power: 'on', level: toLevel(3), colour: { kind: 'rgb', rgb: { red, green: none, blue: none } } } },
     [toBulbId('light.a3')]: { kind: 'sent', shows: { power: 'on', level: toLevel(254), colour: undefined, firmwareEffect: 'none' },
-      sentAt: at(1), settlesAt: at(3), reapplies: [], stepEnds: undefined, reportedWhenSent: { power: 'on', level: toLevel(200), colour: undefined } },
-    [toBulbId('light.b1')]: { kind: 'sent', shows: { power: 'off' }, sentAt: at(2), settlesAt: at(4.2), reapplies: [], stepEnds: undefined,
+      sentAt: at(1), settlesAt: at(3), reapplies: [], reportedWhenSent: { power: 'on', level: toLevel(200), colour: undefined } },
+    [toBulbId('light.b1')]: { kind: 'sent', shows: { power: 'off' }, sentAt: at(2), settlesAt: at(4.2), reapplies: [],
       reportedWhenSent: { power: 'off' } },
     [toBulbId('light.b2')]: { kind: 'retrying', shows: undefined, attempts: 3, retryAt: at(8) },
     [toBulbId('light.b3')]: { kind: 'retrying', shows: { power: 'on', level: toLevel(80), colour: undefined, firmwareEffect: 'candle' },

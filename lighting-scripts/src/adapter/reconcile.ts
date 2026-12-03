@@ -112,13 +112,12 @@ export type BridgeState = 'connected' | 'disconnected' | 'unknown';
 
 /**
  * One thing to send: a bulb's light (`stopFirst`: it is leaving the candle,
- * or may run one from before; `step`: it is one step of a scheduled fade),
- * the candle's start alone on a bulb that already shows the candle's light,
- * or a switch's power. A bulb's send carries the bulb's report as it was
- * decided (`reported`).
+ * or may run one from before), the candle's start alone on a bulb that
+ * already shows the candle's light, or a switch's power. A bulb's send
+ * carries the bulb's report as it was decided (`reported`).
  */
 export type Send =
-  | { kind: 'bulb'; bulb: BulbId; appearance: BulbAppearance; over: Seconds; stopFirst: boolean; reported: ObservedLight; step: boolean }
+  | { kind: 'bulb'; bulb: BulbId; appearance: BulbAppearance; over: Seconds; stopFirst: boolean; reported: ObservedLight }
   | { kind: 'start'; bulb: BulbId; appearance: LitAppearance; reported: ObservedLight }
   | { kind: 'switch'; switch: SwitchId; power: Power };
 
@@ -151,11 +150,6 @@ export const REPORT_WAIT: Seconds = secondsOrThrow(10);
  * window and refuses the rest (owner, 2026-11-24: the bulbs stay addressed as groups).
  */
 export const MIN_GAP: Seconds = secondsOrThrow(1);
-/**
- * How long before a scheduled fade's step ends it is taken as over: the next minute's tick, which may run a little
- * early against the step's send, then sends the next step instead of waiting a minute more.
- */
-export const STEP_SLACK: Seconds = secondsOrThrow(5);
 /** The fade of a change made at once, and of a bulb coming back on. */
 export const MANUAL_FADE: Seconds = secondsOrThrow(0.2);
 /** The fade of an off by a room's power switch: none, as today's `homeassistant.turn_off`. */
@@ -186,8 +180,7 @@ export type Outcome = 'sent' | 'failed' | 'start failed';
  * 1. `sent`: it was sent `shows` at `sentAt`, and its report should show it from `settlesAt`. `reapplies` are the
  *    times within the flap window it was sent that same light again because it reported something else.
  *    `reportedWhenSent` is its report as the send went out: while its report is still that, the bulb has not
- *    answered, and is waited for until {@link REPORT_WAIT} past settling. `stepEnds` is when its fade ends, when it
- *    was sent as a step of a scheduled fade: until then the fade's next step is not sent ({@link stepRunning}).
+ *    answered, and is waited for until {@link REPORT_WAIT} past settling.
  * 2. `retrying`: its last `attempts` sends failed, and it is sent again from `retryAt`. `shows` is the light it is
  *    known to show when only the candle's start failed; otherwise what it shows is not known.
  * 3. `parked`: given up on, after too many failed sends or put-backs: sent nothing until it comes back on from out
@@ -196,22 +189,10 @@ export type Outcome = 'sent' | 'failed' | 'start failed';
  * No belief at all is a bulb never sent anything, or whose belief was forgotten.
  */
 export type Belief =
-  | { kind: 'sent'; shows: BulbAppearance; sentAt: Instant; settlesAt: Instant; reapplies: readonly Instant[]; reportedWhenSent: ObservedLight;
-    stepEnds: Instant | undefined }
+  | { kind: 'sent'; shows: BulbAppearance; sentAt: Instant; settlesAt: Instant; reapplies: readonly Instant[]; reportedWhenSent: ObservedLight }
   | { kind: 'retrying'; shows: LitAppearance | undefined; attempts: Attempts; retryAt: Instant }
   | { kind: 'parked'; lastSent: BulbAppearance }
   | { kind: 'back on' };
-
-/**
- * Is the bulb still running a scheduled fade's step that a next step of the same light would follow? Each look inside
- * a step finds the fade moved on a little; sending it each time is a group broadcast a second per fading lamp, which
- * the coordinator refuses (BUSY, 2026-12-02), holding up a remote's press behind it. The step goes on fading by
- * itself, and the next minute's tick sends the next one. A change of power or effect is no next step.
- */
-function stepRunning(belief: Extract<Belief, { kind: 'sent' }>, appearance: BulbAppearance, now: Instant): boolean {
-  return belief.stepEnds !== undefined && now < belief.stepEnds - STEP_SLACK && belief.shows.power === 'on' && appearance.power === 'on'
-    && belief.shows.firmwareEffect === appearance.firmwareEffect;
-}
 
 /** The failed sends in a row so far: fewer than {@link MAX_ATTEMPTS}, whose failure parks the bulb. */
 export type Attempts = 1 | 2 | 3 | 4;
@@ -339,12 +320,6 @@ export function reportedChanged(beliefs: Beliefs, before: Observed, after: Obser
 }
 
 /**
- * How long after its target moved a superseded switch send is still on its way: the longest the reconciler waits
- * between two sends to a switch that does not show its power ({@link RETRY_CAP}).
- */
-const LATE_LANDING: Seconds = RETRY_CAP;
-
-/**
  * The bulbs whose power-on between two observations a send of ours explains: off and in reach before, on now, and
  * last sent a light (the put-back that parked it included). Its report is our own put-back's, so what is held about
  * it stays: its put-backs, or its parking.
@@ -359,6 +334,12 @@ export function litByUs(before: Observed, after: Observed, beliefs: Beliefs): Bu
     return lit && sentLit ? [bulb] : [];
   });
 }
+
+/**
+ * How long after its target moved a superseded switch send is still on its way: the longest the reconciler waits
+ * between two sends to a switch that does not show its power ({@link RETRY_CAP}).
+ */
+const LATE_LANDING: Seconds = RETRY_CAP;
 
 /**
  * The beliefs without the switch sends that are over: one `observed` shows landed (the switch shows what we sent),
@@ -428,9 +409,8 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
   if (observed === undefined || observed.reach === 'unreachable') return undefined;
   const appearance = bulbAppearance(light, bulb);
   const reported = observed.light;
-  const step = isStep(light, appearance);
   const full = (stopFirst: boolean, over: Seconds = fadeOf(light, appearance)): Send =>
-    ({ kind: 'bulb', bulb: bulb.bulb, appearance, over, stopFirst, reported, step: step && over === fadeOf(light, appearance) });
+    ({ kind: 'bulb', bulb: bulb.bulb, appearance, over, stopFirst, reported });
   const start = appearance.power === 'on' ? { kind: 'start' as const, bulb: bulb.bulb, appearance, reported } : undefined;
   if (belief === undefined) return unknownSend(appearance, bulb, observed.light, full, start);
   switch (belief.kind) {
@@ -441,7 +421,6 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
       return start !== undefined && belief.shows !== undefined && startsOnly(belief.shows, appearance) ? start
         : full(bulb.firmware === 'candle' && !runsCandle(appearance));
     case 'sent': {
-      if (step && stepRunning(belief, appearance, now)) return undefined;
       const settled = now >= belief.settlesAt;
       // A report that has not moved since the send is no answer yet: the bulb is waited for, up to the report wait.
       const answered = !sameReport(reported, belief.reportedWhenSent) || now >= belief.settlesAt + REPORT_WAIT;
@@ -450,15 +429,6 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
       return full(runsCandle(belief.shows) && !runsCandle(appearance));
     }
   }
-}
-
-/** Is the light one step of a scheduled fade, sent over that step ({@link fadeOf})? */
-function isStep(light: LampLight, appearance: BulbAppearance): boolean {
-  return light.power === 'on' && light.transition.kind === 'scheduled fade' && !runsCandle(appearance);
-}
-
-function runsCandle(appearance: BulbAppearance): boolean {
-  return appearance.power === 'on' && appearance.firmwareEffect === 'candle';
 }
 
 /**
@@ -470,6 +440,10 @@ function fadeOf(light: LampLight, appearance: BulbAppearance): Seconds {
   if (light.power === 'off') return light.transition.kind === 'switch' ? SWITCHED : MANUAL_FADE;
   if (runsCandle(appearance)) return EFFECT_START_FADE;
   return light.transition.kind === 'scheduled fade' ? light.transition.over : MANUAL_FADE;
+}
+
+function runsCandle(appearance: BulbAppearance): boolean {
+  return appearance.power === 'on' && appearance.firmwareEffect === 'candle';
 }
 
 /**
@@ -524,8 +498,7 @@ function bulbAfter(before: Belief | undefined, send: Extract<Send, { kind: 'bulb
     const putBack = before?.kind === 'sent' && sameAppearance(before.shows, send.appearance);
     const reapplies = putBack ? [...recent, now] : recent;
     if (reapplies.length >= REAPPLY_LIMIT) return { kind: 'parked', lastSent: send.appearance };
-    return { kind: 'sent', shows: send.appearance, sentAt: now, settlesAt: settlesAt(now, overOf(send)), reapplies, reportedWhenSent: send.reported,
-      stepEnds: send.kind === 'bulb' && send.step ? instantOrThrow(now + send.over) : undefined };
+    return { kind: 'sent', shows: send.appearance, sentAt: now, settlesAt: settlesAt(now, overOf(send)), reapplies, reportedWhenSent: send.reported };
   }
   const attempts = NEXT_ATTEMPT[before?.kind === 'retrying' ? before.attempts : 0];
   if (attempts === undefined) return { kind: 'parked', lastSent: send.appearance };

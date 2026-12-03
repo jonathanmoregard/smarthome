@@ -124,8 +124,7 @@ function beliefOf(entry: JsonValue): Belief {
   switch (fields.kind) {
     case 'sent':
       return { kind: 'sent', shows: appearanceOf(fields.shows), sentAt: instantOf(fields.sentAt), settlesAt: instantOf(fields.settlesAt),
-        reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent),
-        stepEnds: fields.stepEnds === undefined ? undefined : instantOf(fields.stepEnds) };
+        reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent) };
     case 'retrying':
       return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), attempts: attemptsOf(fields.attempts),
         retryAt: instantOf(fields.retryAt) };
