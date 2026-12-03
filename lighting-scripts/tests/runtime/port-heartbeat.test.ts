@@ -31,11 +31,12 @@ test('the heartbeat beats until stopped, and a failed beat does not stop it', as
     if (calls === 1) throw new Error('not connected');
     sent.push(call);
   }, message => errors.push(message), 5);
-  await new Promise(resolve => setTimeout(resolve, 40));
+  const deadline = Date.now() + 2000;
+  while (calls < 3 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
   stop();
   const count = calls;
+  assert.ok(count >= 3, `the heartbeat stopped beating: ${count} beat(s) in 2 s at a 5 ms interval`);
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.ok(count >= 3, `expected several beats, got ${count}`);
   assert.equal(calls, count, 'no beat after stop');
   assert.deepEqual(errors, ['Heartbeat not sent: not connected']);
   assert.ok(sent.every(call => call.target?.entity_id === 'input_text.ls_port_heartbeat'));
