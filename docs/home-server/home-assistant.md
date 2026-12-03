@@ -163,7 +163,7 @@ scene, helper or dashboard.
    later write responses stop repeating the reference files.
 2. **Save a before-image.** Before the first write to an object in a session,
    read it with its `ha_config_get_*` tool (`ha_config_list_helpers` for a
-   helper) and keep the `config_hash` it returns. Then call
+   helper) and keep the `config_hash` it returns (helpers have none). Then call
    `ha_manage_backup(scope="edits", action="create", domain=...,
    entity_id=...)`. `domain` is `automation`, `script`, `scene`, `dashboard`
    or `helper_<type>`; `entity_id` is the id the `ha_config_get_*` call took
@@ -184,7 +184,8 @@ scene, helper or dashboard.
    loop variables: any other name, `config` included, raises `NameError`.
    Use a `for` loop with
    `break`, or a list comprehension. For a restructure, send the whole
-   `config` with the `config_hash`.
+   `config` with the `config_hash`. A helper takes neither: pass the changed
+   fields to `ha_config_set_helper` with its `helper_id`.
 5. **Read back.** Read the object again with its `ha_config_get_*` tool and
    confirm the change. `ha_manage_backup(scope="edits", action="diff",
    backup_name=...)` with the name from step 2 lists every difference from
@@ -193,6 +194,15 @@ scene, helper or dashboard.
    action="restore", backup_name=...)`. It rewrites that one object and
    restarts nothing. `ha_manage_backup(scope="edits", action="list",
    domain=..., entity_id=...)` lists the earlier before-images.
+
+A new object has nothing to read or back up. When its `ha_config_get_*` call
+(`ha_config_list_helpers` for a helper) finds nothing, skip step 2 and write
+it with `config` (`name` for a helper) and no `config_hash`;
+`python_transform` needs an existing object. Steps 1, 3 and 5 still apply,
+without the diff. There is no before-image to restore, so remove a wrong new
+object instead: `ha_config_remove_automation`, `ha_config_remove_script`,
+`ha_config_remove_scene`, `ha_config_delete_dashboard` or
+`ha_remove_helpers_integrations(target=..., helper_type=..., confirm=True)`.
 
 A light call that sets brightness, colour or an effect through the MCP
 carries the MCP user's id, so
