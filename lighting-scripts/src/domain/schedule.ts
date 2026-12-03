@@ -69,8 +69,8 @@ export function blockPosition(config: Config, room: RoomId | undefined, now: Ins
     }
   }
   const left = nextStart === undefined ? undefined : nextStart - now;
-  const fade = next !== undefined && left !== undefined && nextFade > 0 && left < nextFade && next !== started
-    ? { into: next, progress: progressOrThrow(1 - left / nextFade) }
+  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left < nextFade && next !== started
+    ? { into: next, progress: progressOrThrow(Math.max(0, 1 - (nextStart - stepOf(now)) / nextFade)) }
     : undefined;
   return {
     current: started === undefined ? DEFAULT_BLOCK : started,
@@ -124,15 +124,15 @@ export function fixedDayStarts(zone: Timezone, time: TimeOfDay, now: Instant): D
   return { last: lastTimeOfDay(now, time, zone), next: nextTimeOfDay(now, time, zone) };
 }
 
-/** How long after its start a block counts as just started. */
-const JUST_STARTED: Seconds = secondsOrThrow(90);
-
 /** The last instant at or before `at` at which the clock in `zone` showed `time`: today's, or else yesterday's. */
 export function lastTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Instant {
   const today = localParts(at, zone);
   const sameDay = localTime(today.year, today.month, today.day, time.hour, time.minute, zone);
   return instantOrThrow(sameDay <= at ? sameDay : localTime(today.year, today.month, today.day - 1, time.hour, time.minute, zone));
 }
+
+/** How long after its start a block counts as just started. */
+const JUST_STARTED: Seconds = secondsOrThrow(90);
 
 /** The first instant after `at` at which the clock in `zone` shows `time`: today's, or else tomorrow's. */
 export function nextTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Instant {
@@ -150,12 +150,6 @@ export function still(block: Block): Stage {
   return { from: end, into: end, progress: progressOrThrow(0), moving: false };
 }
 
-/**
- * The completed wake's hold: within a day of the wake, and only for a wake hour
- * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
- */
-const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
-
 /** The light a stage shows: held, the destination; moving, part way between its ends. A missing light is off. */
 export function stageLight(stage: Stage, lightIn: (block: Block) => SceneLight | undefined, held: SceneLight | undefined): SceneLight {
   const end = (at: StageEnd): SceneLight => {
@@ -164,6 +158,12 @@ export function stageLight(stage: Stage, lightIn: (block: Block) => SceneLight |
   };
   return stage.moving ? sceneBetween(end(stage.from), end(stage.into), stage.progress) : end(stage.into);
 }
+
+/**
+ * The completed wake's hold: within a day of the wake, and only for a wake hour
+ * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
+ */
+const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
 
 /**
  * The light `progress` of the way through a moving stage from one light into
@@ -248,7 +248,7 @@ export function wakeStage(room: Room, position: BlockPosition, now: Instant, zon
   const duration = wake.fade * 60;
   const elapsed = now - wake.at;
   if (elapsed >= 0 && elapsed < duration) {
-    const progress = progressOrThrow(elapsed / duration);
+    const progress = progressOrThrow(Math.max(0, stepOf(now) - wake.at) / duration);
     return { from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true };
   }
   const hour = localParts(wake.at, zone).hour;
@@ -257,6 +257,16 @@ export function wakeStage(room: Room, position: BlockPosition, now: Instant, zon
     return { from: { kind: 'block', block: 'day' }, into: { kind: 'block', block: 'day' }, progress: progressOrThrow(0), moving: false };
   }
   return undefined;
+}
+
+/**
+ * The start of the minute `now` is in: a fade moves in whole-minute steps, each sent by that minute's tick over the
+ * step (`FADE_STEP`, lighting-state.ts), as today's scripts did. Its progress read at `now` instead moves on with
+ * every look inside the minute (a bulb's report, a wake, a retry), and each look sent it again: one group broadcast
+ * a second per fading lamp, refused by the coordinator (BUSY, 2026-12-02), with a remote's press waiting behind them.
+ */
+function stepOf(now: Instant): Instant {
+  return instantOrThrow(Math.floor(now / 60) * 60);
 }
 
 /** An instant as the wall clock in `zone` shows it. */
