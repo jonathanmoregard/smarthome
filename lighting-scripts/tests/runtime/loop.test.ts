@@ -396,7 +396,13 @@ test('a remote press inside a fade\'s minute goes out in that turn', () => {
   assert.equal(publishedTo(turn, bulbA3).length, 1);
   const after = lightOrThrow(house, bulbA3);
   assert.ok(before.power === 'on' && after.power === 'on' && after.level > before.level, 'the press brightened the lamp');
+  assert.deepEqual(transitionsOf(publishedTo(turn, bulbA3)), [0.2], 'the press shows at once, not over the fade\'s 60 s');
+  const next = house.turn('16:56:00', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
 });
+
+const transitionsOf = (publishes: ReturnType<typeof publishedTo>) =>
+  publishes.map(publish => 'transition' in publish.payload ? publish.payload.transition : undefined);
 
 test('a bulb changed behind our back is put back', () => {
   // Break: an observed difference that is not a press or a power-on is left as it is.
