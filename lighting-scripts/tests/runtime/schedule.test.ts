@@ -180,6 +180,10 @@ test('the wake light fades night into day from the wake time', () => {
   assert.equal(stage('2026-11-23T05:59:00Z'), undefined);
   assert.deepEqual(stage('2026-11-23T06:00:00Z'), fade(0));
   assert.deepEqual(stage('2026-11-23T06:15:00Z'), fade(0.5));
+  // A fade moves in whole-minute steps (live 2026-12-02): inside a minute it shows that minute's step, so a look
+  // inside the minute sends the lamps nothing new. Break: progress read at the instant of each look.
+  assert.deepEqual(stage('2026-11-23T06:00:59Z'), fade(0));
+  assert.deepEqual(stage('2026-11-23T06:15:30Z'), fade(0.5));
   // Carried from off-on-fade.test.ts: from an off night the lamp comes on at level 1 in the day colour and ramps like a sunrise.
   assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:00:00Z')), lit(1, kelvin(4500)));
   assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:15:00Z')), lit(120, kelvin(4500)));
