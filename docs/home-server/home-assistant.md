@@ -151,6 +151,15 @@ Agents change the runtime state above through the Home Assistant MCP server
 (`ha-mcp`). Follow these steps for every write to an automation, script,
 scene, helper or dashboard.
 
+Each object has a read tool: `ha_config_get_automation`,
+`ha_config_get_script`, `ha_config_get_scene` or `ha_config_get_dashboard`.
+Read a simple helper (`input_*`, `counter`, `timer`, `schedule`) with
+`ha_config_list_helpers(helper_type=...)`. A flow helper (`template`, `group`,
+`utility_meter` and the other config-flow types) is a config entry: read it
+with `ha_get_integration(entry_id=..., include_options=True)`.
+`ha_config_list_helpers` cannot read flow helpers on this server, because
+that needs the `ha_mcp_tools` custom component.
+
 1. **Read the guide.** Call `ha_get_skill_guide()` before the first write and
    read the reference file its table names for the task. The first line of
    every guide read carries an acknowledgment key. Pass it verbatim as
@@ -162,16 +171,15 @@ scene, helper or dashboard.
    read the guide again. Once you have read it, pass `MandatoryBPS=false` so
    later write responses stop repeating the reference files.
 2. **Save a before-image.** Before the first write to an object in a session,
-   read it with its `ha_config_get_*` tool (`ha_config_list_helpers` for a
-   helper) and keep the `config_hash` it returns (helpers have none). Then call
-   `ha_manage_backup(scope="edits", action="create", domain=...,
-   entity_id=...)`. `domain` is `automation`, `script`, `scene`, `dashboard`
-   or `helper_<type>`; `entity_id` is the id the `ha_config_get_*` call took
-   (`automation.<id>` for an automation, the bare `<id>` for a script). Write
-   the returned `backup_name` into your notes or handoff. The server also
-   snapshots an object before each write it makes, but that capture is
-   best-effort and says nothing when it fails; the explicit one fails before
-   anything has changed.
+   read it with its read tool and keep the `config_hash` it returns (helpers
+   have none). Then call `ha_manage_backup(scope="edits", action="create",
+   domain=..., entity_id=...)`. `domain` is `automation`, `script`, `scene`,
+   `dashboard` or `helper_<type>`; `entity_id` is the id the
+   `ha_config_get_*` call took (`automation.<id>` for an automation, the bare
+   `<id>` for a script). Write the returned `backup_name` into your notes or
+   handoff. The server also snapshots an object before each write it makes,
+   but that capture is best-effort and says nothing when it fails; the
+   explicit one fails before anything has changed.
 3. **Dry-run first.** For the lighting engine, call
    `ha_call_service(domain="script", service="ls_apply", data={...},
    return_response=True)` with `dry_run: true`, `test_now: <ISO time>`,
@@ -184,10 +192,13 @@ scene, helper or dashboard.
    loop variables: any other name, `config` included, raises `NameError`.
    Use a `for` loop with
    `break`, or a list comprehension. For a restructure, send the whole
-   `config` with the `config_hash`. A helper takes neither: pass the changed
-   fields to `ha_config_set_helper` with its `helper_id`.
-5. **Read back.** Read the object again with its `ha_config_get_*` tool and
-   confirm the change. `ha_manage_backup(scope="edits", action="diff",
+   `config` with the `config_hash`. A helper has no `config_hash`: pass only
+   the changed fields to `ha_config_set_helper` with its `helper_id`, as typed
+   fields for a simple helper. For a flow helper, put them in `config` and
+   pass its config entry id as `helper_id`; fields you leave out keep their
+   values.
+5. **Read back.** Read the object again with its read tool and confirm the
+   change. `ha_manage_backup(scope="edits", action="diff",
    backup_name=...)` with the name from step 2 lists every difference from
    the before-image. Repeat the dry run.
 6. **Roll back** a wrong edit with `ha_manage_backup(scope="edits",
@@ -195,12 +206,13 @@ scene, helper or dashboard.
    restarts nothing. `ha_manage_backup(scope="edits", action="list",
    domain=..., entity_id=...)` lists the earlier before-images.
 
-A new object has nothing to read or back up. When its `ha_config_get_*` call
-(`ha_config_list_helpers` for a helper) finds nothing, skip step 2 and write
-it with `config` (`name` for a helper) and no `config_hash`;
-`python_transform` needs an existing object. Steps 1, 3 and 5 still apply,
-without the diff. There is no before-image to restore, so remove a wrong new
-object instead: `ha_config_remove_automation`, `ha_config_remove_script`,
+A new object has nothing to read or back up. When its read tool finds
+nothing, skip step 2 and write it with no `config_hash`: an automation,
+script, scene or dashboard with `config`, a simple helper with `name` and
+typed fields, a flow helper with `name` and `config`. `python_transform`
+needs an existing object. Steps 1, 3 and 5 still apply, without the diff.
+There is no before-image to restore, so remove a wrong new object instead:
+`ha_config_remove_automation`, `ha_config_remove_script`,
 `ha_config_remove_scene`, `ha_config_delete_dashboard` or
 `ha_remove_helpers_integrations(target=..., helper_type=..., confirm=True)`.
 
