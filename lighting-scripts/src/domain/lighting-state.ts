@@ -36,7 +36,7 @@ import type { LampProfiles, SwitchProfiles } from './profiles.ts';
 import { heldBlock, newestRemote, placeOnBlend, remoteParts, remotesOn, steppedLight } from './remote.ts';
 import type { BlendEnds, Placed, RemoteAdjustment, RemoteOverlay, RemotePart, StepRange } from './remote.ts';
 import { switchedOff } from './room-power.ts';
-import { blockAt, blockLight, blockPosition, fallbackColour, roomStage, stageLight, stepOf, still } from './schedule.ts';
+import { blockAt, blockLight, blockPosition, fallbackColour, roomStage, stageLight, still } from './schedule.ts';
 import type { BlockPosition, Stage } from './schedule.ts';
 import { plantPower } from './plant-lights.ts';
 import type { PlantOverrides } from './plant-lights.ts';
@@ -277,18 +277,8 @@ function shownLight(sources: LampSources): LampLight {
   const warmColour: Colour = { kind: 'rgb', rgb: subject.warmEnd };
   const mode = modeColour(overlays.mode, block);
   const colour = mode !== undefined ? mode : shown.warmColour ? warmColour : shown.colour;
-  const transition = stage.moving && !changedThisStep(sources) ? FADE_STEP : MANUAL;
+  const transition = stage.moving ? FADE_STEP : MANUAL;
   return { power: 'on', level: levelOf(shown.brightness), colour, effect: shown.effect, transition };
-}
-
-/**
- * An overlay part or remote step reached the lamp in the fade step `now` is in: the light it changed shows at once,
- * not over the fade's 60 s (a press during the evening fade took a minute to land, 2026-12-03). The next step fades
- * again from there.
- */
-function changedThisStep(sources: LampSources): boolean {
-  const step = stepOf(sources.now);
-  return changesOf(sources.overlays.lamps, sources.overlays.remote).some(change => setAt(change) >= step);
 }
 
 /** The stage's light with every overlay part folded over it, and whether the lamp is off: held off, unlit, or its room switched off. */

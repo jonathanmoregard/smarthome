@@ -265,7 +265,7 @@ export function wakeStage(room: Room, position: BlockPosition, now: Instant, zon
  * every look inside the minute (a bulb's report, a wake, a retry), and each look sent it again: one group broadcast
  * a second per fading lamp, refused by the coordinator (BUSY, 2026-12-02), with a remote's press waiting behind them.
  */
-export function stepOf(now: Instant): Instant {
+function stepOf(now: Instant): Instant {
   return instantOrThrow(Math.floor(now / 60) * 60);
 }
 

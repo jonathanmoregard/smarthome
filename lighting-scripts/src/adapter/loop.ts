@@ -77,6 +77,8 @@ export type AdapterState = {
   superseded: Readonly<Record<SwitchId, Superseded>>;
   /** The firmware each bulb last reported ({@link firmwareReported}); the config reads it, and the journal keeps it. */
   firmware: KnownFirmware;
+  /** When a person's or a control's change last applied: sends shortly after go out at once ({@link actedNow}). */
+  actedAt: Instant | undefined;
 };
 
 /**
@@ -320,7 +322,9 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     ...input.kind === 'bulb announced' ? [input.bulb] : []]);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
-  const { sends, heldUntil } = nextPlan(sharedLighting(lighting, model.config, share), model.config, observed, beliefs, now);
+  const actedAt = own.length > 0 ? now : state?.actedAt;
+  const { sends, heldUntil } = nextPlan(actedNow(sharedLighting(lighting, model.config, share), actedAt, now), model.config, observed,
+    beliefs, now);
   const topics = bulbTopics(house.catalog), groups = bulbGroups(house.catalog);
   const topicless = entriesOf(model.config.lamps).flatMap(([, lamp]) => lamp.bulbs.flatMap(({ bulb }) => topics[bulb] === undefined ? [bulb] : []));
   const errors = [
@@ -348,7 +352,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   }
   const journalled = outputs.flatMap((output, index) => output.kind === 'publish' ? [index] : []);
   const next: AdapterState = {
-    model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded, firmware,
+    model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded, firmware, actedAt,
   };
   return { state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing };
 }
@@ -405,4 +409,24 @@ function sharedLighting(lighting: LightingState, config: Config, share: Share): 
     lamps: Object.fromEntries(entriesOf(lighting.lamps).filter(([lamp]) => drives(share, config.lamps[lamp]?.room))),
     switches: Object.fromEntries(entriesOf(lighting.switches).filter(([plug]) => drives(share, config.switches[plug]?.room))),
   };
+}
+
+/**
+ * How long after a person's or a control's change its sends go out at once: past a send held for MIN_GAP or a first
+ * retry, and well short of the next fade step.
+ */
+const ACTED_WINDOW = 5;
+
+/**
+ * The target with a running fade's step sent at once while a person's or a control's change is fresh: a remote press,
+ * a dashboard change or a room switched on during the evening fade otherwise went out over the step's 60 s and took a
+ * minute to land (2026-12-03). The next minute's step fades again from there.
+ */
+function actedNow(lighting: LightingState, actedAt: Instant | undefined, now: Instant): LightingState {
+  if (actedAt === undefined || now - actedAt >= ACTED_WINDOW) return lighting;
+  const lamps = { ...lighting.lamps };
+  for (const [lamp, light] of entriesOf(lamps)) {
+    if (light.power === 'on' && light.transition.kind === 'scheduled fade') lamps[lamp] = { ...light, transition: { kind: 'manual' } };
+  }
+  return { ...lighting, lamps };
 }
