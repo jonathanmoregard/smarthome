@@ -218,6 +218,15 @@ test('a room reads its wake light from the helper timestamp and fade, and a miss
   assert.equal(decode().rooms[roomA]!.wakeLight, undefined);
 });
 
+test('the bedtime alarm is read from its helper timestamp; an absent, unavailable or unreadable one is none', () => {
+  // Break: the alarm is read off the wrong helper, or a helper holding no time gives a made-up instant.
+  const helper = 'input_datetime.ls_bedtime_alarm';
+  assert.equal(decode({ [helper]: state('2026-12-04 22:20:00', { timestamp: 1_796_419_200 }) }).bedtimeAlarm, toInstant(1_796_419_200));
+  assert.equal(decode({ [helper]: state('unavailable', { timestamp: 1_796_419_200 }) }).bedtimeAlarm, undefined);
+  assert.equal(decode({ [helper]: state('2026-12-04 22:20:00', { timestamp: 'soon' }) }).bedtimeAlarm, undefined);
+  assert.equal(decode().bedtimeAlarm, undefined);
+});
+
 test('a remote with no room has none', () => {
   // Break: a remote whose device the registry places in no room gets a made-up room.
   const config = decode();

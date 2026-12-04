@@ -22,7 +22,7 @@ import { entriesOf } from '../../domain/types/ids.ts';
 import type { Colour, Firmware, RGB, SceneLight } from '../../domain/types/light.ts';
 import type { Minutes, PlantHours } from '../../domain/types/range.ts';
 import type { Block, RoomOrHouse } from '../../domain/types/schedule.ts';
-import type { TimeOfDay, Timezone } from '../../domain/types/time.ts';
+import type { Instant, TimeOfDay, Timezone } from '../../domain/types/time.ts';
 import {
   toBrightness, toBulbId, toColourChannel, toDashboardControlId, toInstant, toKelvin, toLampId, plantHoursOf, toMinutes, toMqttTopic, toPlantHours, toRoomId, toSwitchId, toTimeOfDay, toTimezone,
 } from './ids.ts';
@@ -83,6 +83,7 @@ export function decodeConfig(source: ConfigSource, catalog: Catalog): Config {
     warmEnd: decodeWarmEnd(source),
     plantHours: plantHoursHelper(source, 'input_number.ls_plant_hours') ?? DEFAULT_PLANT_HOURS,
     plantStart: timeOf(source, 'input_datetime.ls_plant_start'),
+    bedtimeAlarm: instantOf(source, 'input_datetime.ls_bedtime_alarm'),
   };
 }
 
@@ -276,11 +277,15 @@ function decodeRoomBlock(source: ConfigSource, room: RoomId, block: Block): Room
 }
 
 function decodeWakeLight(source: ConfigSource, room: RoomId): WakeLight | undefined {
-  const wake = `input_datetime.ls_${room}_wake`;
-  if (!holdsState(source, wake)) return undefined;
-  const timestamp = parseFinite(source.states[wake]?.attributes['timestamp']);
-  return timestamp === undefined ? undefined
-    : { at: toInstant(timestamp), fade: minutesOf(source, `input_number.ls_${room}_wake_fade`, DEFAULT_WAKE_FADE) };
+  const at = instantOf(source, `input_datetime.ls_${room}_wake`);
+  return at === undefined ? undefined : { at, fade: minutesOf(source, `input_number.ls_${room}_wake_fade`, DEFAULT_WAKE_FADE) };
+}
+
+/** A date-and-time helper's instant; none when the helper holds no state or no timestamp. */
+function instantOf(source: ConfigSource, entity: string): Instant | undefined {
+  if (!holdsState(source, entity)) return undefined;
+  const timestamp = parseFinite(source.states[entity]?.attributes['timestamp']);
+  return timestamp === undefined ? undefined : toInstant(timestamp);
 }
 
 function decodeOverlayReset(source: ConfigSource): OverlayReset {

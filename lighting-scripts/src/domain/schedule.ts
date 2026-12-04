@@ -101,10 +101,34 @@ function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Da
   const weekday = (eve.getUTCDay() + (isDay ? 1 : 0)) % 7;
   const weekend = isDay ? weekday === 6 || weekday === 0 : weekday === 5 || weekday === 6;
   const time = weekend ? timing.weekendStart : timing.weekdayStart;
+  const fade = secondsOrThrow(timing.fade * 60);
+  const bedtime = block === 'night' ? bedtimeNight(config, eve) : undefined;
+  if (bedtime !== undefined) return { start: bedtime, fade };
   if (time === undefined) return undefined;
   const start = instantOrThrow(localTime(eve.getUTCFullYear(), eve.getUTCMonth() + 1,
     eve.getUTCDate() + (isDay || time.hour < 12 ? 1 : 0), time.hour, time.minute, config.timezone));
-  return { start, fade: secondsOrThrow(timing.fade * 60) };
+  return { start, fade };
+}
+
+/** Bedtime alarms count from this local hour on the evening... */
+const BEDTIME_FROM_HOUR = 21;
+/** ...to this local hour the morning after, both ends included. */
+const BEDTIME_UNTIL_HOUR = 2;
+/** The alarm goes off this long before bedtime, when full night is. */
+const BEDTIME_AFTER_ALARM = 10 * 60;
+
+/**
+ * The evening's night start from the phone's bedtime alarm: ten minutes after it, where it falls between 21:00 that
+ * evening and 02:00 the morning after, local time; otherwise none, and the schedule's night time holds. It moves every
+ * room's night, and the night's fade with it (owner, 2026-12-04).
+ */
+function bedtimeNight(config: Config, eve: Date): Instant | undefined {
+  const alarm = config.bedtimeAlarm;
+  if (alarm === undefined) return undefined;
+  const year = eve.getUTCFullYear(), month = eve.getUTCMonth() + 1, day = eve.getUTCDate();
+  const from = localTime(year, month, day, BEDTIME_FROM_HOUR, 0, config.timezone);
+  const until = localTime(year, month, day + 1, BEDTIME_UNTIL_HOUR, 0, config.timezone);
+  return alarm >= from && alarm <= until ? instantOrThrow(alarm + BEDTIME_AFTER_ALARM) : undefined;
 }
 
 /** A block's timing for the room: its own where it has one, the house's otherwise. */
