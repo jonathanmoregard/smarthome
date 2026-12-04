@@ -354,3 +354,10 @@ test('the bedtime window takes both 02:00s on the night the clocks go back, and 
   assert.equal(at('2026-10-25T01:00:00Z'), t('2026-10-25T01:10:00Z'), 'the second 02:00');
   assert.equal(at('2026-10-25T00:30:00Z'), t('2026-10-24T21:00:00Z'), "the first 02:30: the schedule's 23:00 CEST");
 });
+
+test('a block with no start that day reads nothing of its fade', () => {
+  // CodeRabbit r3. Break: the fade is converted before the start is looked at, so a fade too long to convert throws
+  // even for a block that does not start that day, which the merge base skipped.
+  const house = config(blocks => { blocks.night.weekdayStart = undefined; blocks.night.weekendStart = undefined; blocks.night.fade = toMinutes(1e308); });
+  assert.equal(blockPosition(house, undefined, t('2026-11-23T23:30:00Z')).current, 'cosy');
+});

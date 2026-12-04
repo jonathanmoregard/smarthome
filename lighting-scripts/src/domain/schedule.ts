@@ -102,12 +102,13 @@ function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Da
   const weekday = (eve.getUTCDay() + (isDay ? 1 : 0)) % 7;
   const weekend = isDay ? weekday === 6 || weekday === 0 : weekday === 5 || weekday === 6;
   const time = weekend ? timing.weekendStart : timing.weekdayStart;
-  const fade = secondsOrThrow(timing.fade * 60);
+  // The fade is read only for a block that starts, as before the bedtime alarm: one that does not reads nothing of it.
+  const fade = () => secondsOrThrow(timing.fade * 60);
   const scheduled = time === undefined ? undefined : instantOrThrow(localTime(eve.getUTCFullYear(), eve.getUTCMonth() + 1,
     eve.getUTCDate() + (isDay || time.hour < 12 ? 1 : 0), time.hour, time.minute, config.timezone));
   const bedtime = block === 'night' ? bedtimeNight(config, room, eve, scheduled, fade) : undefined;
-  if (bedtime !== undefined) return { start: bedtime, fade };
-  return scheduled === undefined ? undefined : { start: scheduled, fade };
+  if (bedtime !== undefined) return { start: bedtime, fade: fade() };
+  return scheduled === undefined ? undefined : { start: scheduled, fade: fade() };
 }
 
 /** Home Assistant reads the phone's next alarm at this local hour (automation "Lighting: bedtime alarm at 20:00"). */
@@ -126,14 +127,14 @@ const BEDTIME_AFTER_ALARM = 10 * 60;
  * already fades or holds when the alarm is read at 20:00, which the alarm would undo; and where bedtime is not after
  * the evening's cosy start, which would follow the night and hold until day.
  */
-function bedtimeNight(config: Config, room: RoomId | undefined, eve: Date, scheduled: Instant | undefined, fade: Seconds):
+function bedtimeNight(config: Config, room: RoomId | undefined, eve: Date, scheduled: Instant | undefined, fade: () => Seconds):
   Instant | undefined {
   const alarm = config.bedtimeAlarm;
   if (alarm === undefined) return undefined;
   const year = eve.getUTCFullYear(), month = eve.getUTCMonth() + 1, day = eve.getUTCDate();
   if (!inBedtimeWindow(localParts(alarm, config.timezone), eve)) return undefined;
   const read = localTime(year, month, day, BEDTIME_READ_HOUR, 0, config.timezone);
-  if (scheduled !== undefined && scheduled - fade <= read) return undefined;
+  if (scheduled !== undefined && scheduled - fade() <= read) return undefined;
   const bedtime = instantOrThrow(alarm + BEDTIME_AFTER_ALARM), cosy = startOf(config, room, 'cosy', eve);
   return cosy !== undefined && bedtime <= cosy.start ? undefined : bedtime;
 }
