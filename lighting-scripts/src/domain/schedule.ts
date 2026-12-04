@@ -131,13 +131,22 @@ function bedtimeNight(config: Config, room: RoomId | undefined, eve: Date, sched
   const alarm = config.bedtimeAlarm;
   if (alarm === undefined) return undefined;
   const year = eve.getUTCFullYear(), month = eve.getUTCMonth() + 1, day = eve.getUTCDate();
-  const from = localTime(year, month, day, BEDTIME_FROM_HOUR, 0, config.timezone);
-  const until = localTime(year, month, day + 1, BEDTIME_UNTIL_HOUR, 0, config.timezone);
-  if (alarm < from || alarm > until) return undefined;
+  if (!inBedtimeWindow(localParts(alarm, config.timezone), eve)) return undefined;
   const read = localTime(year, month, day, BEDTIME_READ_HOUR, 0, config.timezone);
   if (scheduled !== undefined && scheduled - fade <= read) return undefined;
   const bedtime = instantOrThrow(alarm + BEDTIME_AFTER_ALARM), cosy = startOf(config, room, 'cosy', eve);
   return cosy !== undefined && bedtime <= cosy.start ? undefined : bedtime;
+}
+
+/**
+ * Whether an alarm's local date and clock time fall in the evening's bedtime window. Read off the wall clock, not
+ * against instants, so both 02:00s of the night the clocks go back count, and neither 02:30.
+ */
+function inBedtimeWindow(local: { year: number; month: number; day: number; hour: number; minute: number; second: number }, eve: Date): boolean {
+  const morning = new Date(Date.UTC(eve.getUTCFullYear(), eve.getUTCMonth(), eve.getUTCDate() + 1));
+  const on = (date: Date) => local.year === date.getUTCFullYear() && local.month === date.getUTCMonth() + 1 && local.day === date.getUTCDate();
+  const seconds = (local.hour * 60 + local.minute) * 60 + local.second;
+  return (on(eve) && seconds >= BEDTIME_FROM_HOUR * 3600) || (on(morning) && seconds <= BEDTIME_UNTIL_HOUR * 3600);
 }
 
 /** A block's timing for the room: its own where it has one, the house's otherwise. */

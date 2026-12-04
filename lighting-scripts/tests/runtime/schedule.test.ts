@@ -344,3 +344,13 @@ test('the bedtime alarm starts a night whose time is absent that day', () => {
   const house = config(blocks => { blocks.night.weekdayStart = undefined; }, {}, 'UTC', t('2026-11-23T22:20:00Z'));
   assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T22:40:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
 });
+
+test('the bedtime window takes both 02:00s on the night the clocks go back, and neither 02:30', () => {
+  // CodeRabbit r1. Break: the window ends at the first local 02:00, so an alarm at the second (one hour later) is
+  // dropped; or it ends at the second, so an alarm at the first 02:30 counts. Stockholm falls back 03:00 CEST to
+  // 02:00 CET on 2026-10-25: the first 02:00 is 00:00 UTC, the second 01:00 UTC. Saturday evening: weekend night 23:00.
+  const at = (alarm: string) => blockPosition(config(() => {}, {}, 'Europe/Stockholm', t(alarm)), undefined, t('2026-10-25T01:30:00Z')).currentSince;
+  assert.equal(at('2026-10-25T00:00:00Z'), t('2026-10-25T00:10:00Z'), 'the first 02:00');
+  assert.equal(at('2026-10-25T01:00:00Z'), t('2026-10-25T01:10:00Z'), 'the second 02:00');
+  assert.equal(at('2026-10-25T00:30:00Z'), t('2026-10-24T21:00:00Z'), "the first 02:30: the schedule's 23:00 CEST");
+});
