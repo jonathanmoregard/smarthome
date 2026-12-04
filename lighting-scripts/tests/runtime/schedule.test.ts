@@ -299,14 +299,38 @@ test('an alarm outside 21:00 to 02:00, or on another evening, leaves the night a
   }
 });
 
-test('the bedtime alarm is read in the local zone and moves every room, own night timing too', () => {
-  const own: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(22, 0), weekendStart: toTimeOfDay(22, 0), fade: toMinutes(10) } } };
+test('the bedtime alarm moves every room, own night timing too, with its own fade', () => {
+  const own: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(23, 45), weekendStart: toTimeOfDay(23, 45), fade: toMinutes(10) } } };
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: own } } };
-  // 23:20 in Stockholm is 22:20 UTC; 22:00 UTC would be 23:00 local, inside the window.
-  const house = config(() => {}, rooms, 'Europe/Stockholm', t('2026-11-23T22:20:00Z'));
-  assert.equal(blockPosition(house, undefined, t('2026-11-23T22:30:00Z')).currentSince, t('2026-11-23T22:30:00Z'));
-  assert.equal(blockPosition(house, roomA, t('2026-11-23T22:30:00Z')).currentSince, t('2026-11-23T22:30:00Z'));
-  // 20:30 UTC is 21:30 local: inside. 19:30 UTC is 20:30 local: outside.
-  assert.equal(blockPosition(config(() => {}, {}, 'Europe/Stockholm', t('2026-11-23T19:30:00Z')), undefined, t('2026-11-23T23:30:00Z')).currentSince,
-    t('2026-11-23T22:00:00Z'), "outside the window: the schedule's 23:00 local");
+  const house = config(() => {}, rooms, 'UTC', t('2026-11-23T22:20:00Z'));
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
+  assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T22:25:00Z')).fade, { into: 'night', progress: 0.5 }, "the room's 10 minute fade");
+  assert.equal(blockPosition(house, roomA, t('2026-11-23T22:19:00Z')).fade, undefined);
+});
+
+test('the bedtime window is read in the local zone', () => {
+  // Break: the window is taken in UTC. Stockholm is UTC+1 in November.
+  const at = (alarm: string) => config(() => {}, {}, 'Europe/Stockholm', t(alarm));
+  // 20:30 UTC is 21:30 local: inside, though outside in UTC.
+  assert.equal(blockPosition(at('2026-11-23T20:30:00Z'), undefined, t('2026-11-23T21:00:00Z')).currentSince, t('2026-11-23T20:40:00Z'));
+  // 01:30 UTC is 02:30 local: outside, though inside in UTC. The schedule's 23:00 local holds.
+  assert.equal(blockPosition(at('2026-11-24T01:30:00Z'), undefined, t('2026-11-24T01:45:00Z')).currentSince, t('2026-11-23T22:00:00Z'));
+});
+
+test('the bedtime alarm leaves a night already under way at 20:00, and one that would come before cosy', () => {
+  // Review r1. Break: a room's night begun before the alarm is read is undone, and cosy comes back until day; or a
+  // bedtime before a late cosy start puts cosy after the night, holding until day.
+  const early: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(20, 0), weekendStart: toTimeOfDay(20, 0), fade: toMinutes(20) } } };
+  const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: early } } };
+  const house = config(() => {}, rooms, 'UTC', t('2026-11-23T23:00:00Z'));
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T20:05:00Z'))), { current: 'night', since: t('2026-11-23T20:00:00Z') });
+  assert.equal(blockPosition(house, undefined, t('2026-11-23T23:10:00Z')).currentSince, t('2026-11-23T23:10:00Z'), 'the house still moves');
+  const lateCosy = config(blocks => { blocks.cosy.weekdayStart = toTimeOfDay(22, 0); }, {}, 'UTC', t('2026-11-23T21:00:00Z'));
+  assert.deepEqual(pick(blockPosition(lateCosy, undefined, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') });
+});
+
+test('the bedtime alarm starts a night whose time is absent that day', () => {
+  // The alarm is the owner's bedtime whatever the schedule holds.
+  const house = config(blocks => { blocks.night.weekdayStart = undefined; }, {}, 'UTC', t('2026-11-23T22:20:00Z'));
+  assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T22:40:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
 });
