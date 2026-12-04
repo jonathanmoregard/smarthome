@@ -329,6 +329,16 @@ test('the bedtime alarm leaves a night already under way at 20:00, and one that 
   assert.deepEqual(pick(blockPosition(lateCosy, undefined, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') });
 });
 
+test('the 20:00 read is local time: a room night fading from 20:10 local is still moved', () => {
+  // Review r2. Break: the read is taken at 20:00 UTC, 21:00 in Stockholm, so a night fading from 20:10 local counts as
+  // under way and keeps its schedule time.
+  const own: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(20, 30), weekendStart: toTimeOfDay(20, 30), fade: toMinutes(20) } } };
+  const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: own } } };
+  const house = config(() => {}, rooms, 'Europe/Stockholm', t('2026-11-23T23:00:00Z'));
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T19:45:00Z'))), { current: 'cosy', since: t('2026-11-23T17:00:00Z') });
+  assert.equal(blockPosition(house, roomA, t('2026-11-23T23:15:00Z')).currentSince, t('2026-11-23T23:10:00Z'));
+});
+
 test('the bedtime alarm starts a night whose time is absent that day', () => {
   // The alarm is the owner's bedtime whatever the schedule holds.
   const house = config(blocks => { blocks.night.weekdayStart = undefined; }, {}, 'UTC', t('2026-11-23T22:20:00Z'));
