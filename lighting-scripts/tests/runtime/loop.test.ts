@@ -373,6 +373,31 @@ test('a switch we just switched is not a button press', () => {
   assert.equal(house.turn('12:02:00', { kind: 'tick' }).state.model.overlays.switches[plugA], undefined);
 });
 
+test('live 2026-12-02: looks inside a fade\'s minute send its lamps nothing; the next minute\'s tick sends the next step', () => {
+  // Break: each look inside a minute (a bulb's report, a wake, a retry) finds the fade a little further on and sends
+  // it again, about one group broadcast a second per fading lamp, until the coordinator refuses broadcasts (BUSY)
+  // and a remote's press waits behind them.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:55:00', { kind: 'tick' });
+  for (const time of ['16:55:01', '16:55:02', '16:55:10', '16:55:30', '16:55:59']) {
+    assert.deepEqual(publishedTo(house.turn(time, { kind: 'wake' }), bulbA3), [], `nothing at ${time}`);
+  }
+  assert.equal(publishedTo(house.turn('16:56:00', { kind: 'tick' }), bulbA3).length, 1, 'the next tick sends the next step');
+});
+
+test('a remote press inside a fade\'s minute goes out in that turn', () => {
+  // Break: a press during a fade waits for the fade's next step.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:55:00', { kind: 'tick' });
+  const before = lightOrThrow(house, bulbA3);
+  const turn = house.turn('16:55:02', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  assert.equal(publishedTo(turn, bulbA3).length, 1);
+  const after = lightOrThrow(house, bulbA3);
+  assert.ok(before.power === 'on' && after.power === 'on' && after.level > before.level, 'the press brightened the lamp');
+});
+
 test('a bulb changed behind our back is put back', () => {
   // Break: an observed difference that is not a press or a power-on is left as it is.
   const house = new House();

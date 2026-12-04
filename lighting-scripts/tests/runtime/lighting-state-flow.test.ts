@@ -116,9 +116,11 @@ test('a fade into the candle moves towards the candle\'s colour, and the candle 
   // or the candle starts before the fade ends.
   const model = house();
   const into = lit(100, WARM_END, 'Candle');
-  const halfway = sceneBetween(lit(220, kelvin(4000)), into, toProgress(0.5));
-  assert.ok(halfway.power === 'on');
-  assert.deepEqual(lamp(model, lampA1, at('17:07:30')), shows(160, halfway.colour, normal, FADING));
+  // 17:03 is 0.4 of the way through 16:45-17:30; the fade moves in whole-minute steps, so 17:03:30 shows 17:03's step.
+  const step = sceneBetween(lit(220, kelvin(4000)), into, toProgress(0.4));
+  assert.ok(step.power === 'on');
+  assert.deepEqual(lamp(model, lampA1, at('17:03:00')), shows(172, step.colour, normal, FADING));
+  assert.deepEqual(lamp(model, lampA1, at('17:03:30')), lamp(model, lampA1, at('17:03:00')));
   assert.deepEqual(lamp(model, lampA1, at('17:30:00')), shows(100, WARM_END, candle));
 });
 
@@ -493,13 +495,13 @@ test('with the next-block rule on, an overlay set before the last fade start no 
 });
 
 test('during that fade the lamp fades out of the held light', () => {
-  // Half way through 16:45-17:30: between the held 50 at 4000 K and the cosy 90 in orange, not between day and cosy.
+  // 0.4 of the way through 16:45-17:30: between the held 50 at 4000 K and the cosy 90 in orange, not between day and cosy.
   // Break: the lamp jumps to the schedule's fade at the fade start, or stays held to the block start.
   const model = house(m => { m.overlays.lamps = [heldAtNoon]; });
-  const between = sceneBetween(lit(50, kelvin(4000)), ROOM_A_COSY, toProgress(0.5));
+  const between = sceneBetween(lit(50, kelvin(4000)), ROOM_A_COSY, toProgress(0.4));
   if (between.power === 'off') throw new Error('lit');
-  assert.deepEqual(lamp(model, lampA2, at('17:07:30')), shows(70, between.colour, normal, FADING));
-  assert.equal(overlaysOn(model, lampA2, at('17:07:30')).fadingOut, true);
+  assert.deepEqual(lamp(model, lampA2, at('17:03:00')), shows(66, between.colour, normal, FADING));
+  assert.equal(overlaysOn(model, lampA2, at('17:03:00')).fadingOut, true);
 });
 
 test('with the next-block rule off the overlay holds', () => {
