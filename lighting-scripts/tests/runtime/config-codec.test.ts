@@ -227,6 +227,13 @@ test('the bedtime alarm is read from its helper timestamp; an absent, unavailabl
   assert.equal(decode().bedtimeAlarm, undefined);
 });
 
+test('a date-and-time helper holding a timestamp no date can show is none', () => {
+  // CodeRabbit r2. Break: a finite timestamp past the date range (1e20) is taken, and the schedule's date formatting
+  // throws on it every turn.
+  assert.equal(decode({ 'input_datetime.ls_bedtime_alarm': state('x', { timestamp: 1e20 }) }).bedtimeAlarm, undefined);
+  assert.equal(decode({ 'input_datetime.ls_room-a_wake': state('x', { timestamp: 1e20 }) }).rooms[roomA]!.wakeLight, undefined);
+});
+
 test('a remote with no room has none', () => {
   // Break: a remote whose device the registry places in no room gets a made-up room.
   const config = decode();

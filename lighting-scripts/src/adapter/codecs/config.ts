@@ -281,11 +281,11 @@ function decodeWakeLight(source: ConfigSource, room: RoomId): WakeLight | undefi
   return at === undefined ? undefined : { at, fade: minutesOf(source, `input_number.ls_${room}_wake_fade`, DEFAULT_WAKE_FADE) };
 }
 
-/** A date-and-time helper's instant; none when the helper holds no state or no timestamp. */
+/** A date-and-time helper's instant; none when the helper holds no state, no timestamp, or one no date can show. */
 function instantOf(source: ConfigSource, entity: string): Instant | undefined {
   if (!holdsState(source, entity)) return undefined;
   const timestamp = parseFinite(source.states[entity]?.attributes['timestamp']);
-  return timestamp === undefined ? undefined : toInstant(timestamp);
+  return timestamp === undefined || Number.isNaN(new Date(timestamp * 1000).getTime()) ? undefined : toInstant(timestamp);
 }
 
 function decodeOverlayReset(source: ConfigSource): OverlayReset {
