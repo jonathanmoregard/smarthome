@@ -102,8 +102,14 @@ const { main } = await import('../../../src/main.ts');
 await main(['--live', '--config', catalogPath, '--state', join(dir, 'journal.json'), '--live-rooms', gap ? 'room-a' : 'all']);
 const until = async (done: () => boolean) => { for (let waited = 0; !done() && waited < 5000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20)); };
 
-if (mode === 'late-catalog') {
+// The reload is logged once its turn is queued, not run: the heartbeat reads the kept config, which that turn updates.
+// Wait for the turn's send to the new lamp, or a slow runner beats with the old rooms (seen on CI, PR #54).
+const reloadedTurn = async () => {
   await until(() => logged.includes('Runtime config reloaded.'));
+  await until(() => fake.calls.some(call => call.service === 'mqtt.publish' && call.data.topic === 'zigbee2mqtt/bulb-c'));
+};
+if (mode === 'late-catalog') {
+  await reloadedTurn();
 } else if (mode === 'runtime') {
   await until(() => fake.calls.some(call => call.target?.entity_id === 'sensor.ls_effects_runtime'));
 } else if (mode === 'reject') {
@@ -120,7 +126,7 @@ if (mode === 'late-catalog') {
 } else if (mode === 'reload') {
   await writeFile(join(dir, 'catalog.next'), catalog({ 'light.lamp_a': ['bulb-a'], 'light.lamp_c': ['bulb-c'] }));
   await rename(join(dir, 'catalog.next'), catalogPath);
-  await until(() => logged.includes('Runtime config reloaded.'));
+  await reloadedTurn();
 } else if (gap) {
   await new Promise(resolve => setTimeout(resolve, 100));
   fake.listeners.get('smarthome_script')?.({ event_type: 'smarthome_script', data: { script: 'automation.lighting_recover_pending_output', args: { trigger: {} } } });

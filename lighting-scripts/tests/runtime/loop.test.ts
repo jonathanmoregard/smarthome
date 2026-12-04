@@ -396,7 +396,49 @@ test('a remote press inside a fade\'s minute goes out in that turn', () => {
   assert.equal(publishedTo(turn, bulbA3).length, 1);
   const after = lightOrThrow(house, bulbA3);
   assert.ok(before.power === 'on' && after.power === 'on' && after.level > before.level, 'the press brightened the lamp');
+  assert.deepEqual(transitionsOf(publishedTo(turn, bulbA3)), [0.2], 'the press shows at once, not over the fade\'s 60 s');
+  const next = house.turn('16:56:00', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
 });
+
+test('a press held past the minute still shows at once', () => {
+  // Review r1. Break: a press held for MIN_GAP into the next minute goes out over the fade's 60 s.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:55:00', { kind: 'tick' });
+  house.turn('16:55:59.200', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  const held = house.turn('16:55:59.800', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  assert.deepEqual(publishedTo(held, bulbA3), [], 'the second press waits out the gap');
+  const tick = house.turn('16:56:00.200', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(tick, bulbA3)), [0.2]);
+});
+
+test('a room switched on during a fade comes on at once', () => {
+  // Review r1. Break: the room's lamps come on over the fade's 60 s.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:54:00', { kind: 'tick' });
+  house.turn('16:54:10', bridged('ls_remote_command', { command: 'toggle', area: roomA, source: 'remote-a' }));
+  house.turn('16:55:00', { kind: 'tick' });
+  const on = house.turn('16:55:02', bridged('ls_remote_command', { command: 'toggle', area: roomA, source: 'remote-a' }));
+  assert.deepEqual(transitionsOf(publishedTo(on, bulbA3)), [0.2]);
+  const next = house.turn('16:56:00', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
+});
+
+test("a block light's save during a fade shows at once", () => {
+  // Review r2. Break: a save yields no message, so it is not taken for a person's change and goes out over 60 s.
+  const house = new House();
+  house.turn('16:40:00', { kind: 'started' });
+  house.turn('16:55:00', { kind: 'tick' });
+  const saved = house.turn('16:55:02', bridged('ls_store', { store: 'input_text.ls_house_day', brightness: 100, kelvin: 2500 }));
+  const moved = (['bulb-a2', 'bulb-b1'] as BulbId[]).flatMap(bulb => transitionsOf(publishedTo(saved, bulb)));
+  assert.ok(moved.length > 0, 'the save moved a fading lamp');
+  assert.deepEqual(moved.filter(over => over !== 0.2), []);
+});
+
+const transitionsOf = (publishes: ReturnType<typeof publishedTo>) =>
+  publishes.map(publish => 'transition' in publish.payload ? publish.payload.transition : undefined);
 
 test('a bulb changed behind our back is put back', () => {
   // Break: an observed difference that is not a press or a power-on is left as it is.
