@@ -180,10 +180,9 @@ that needs the `ha_mcp_tools` custom component.
    handoff. The server also snapshots an object before each write it makes,
    but that capture is best-effort and says nothing when it fails; the
    explicit one fails before anything has changed. A flow helper has no such
-   backup on this server: among the flow types only `template` has one, and
-   it reads through the `ha_mcp_tools` custom component, which is not
-   installed. Save the output of `ha_get_integration(entry_id=...,
-   include_options=True)` in your notes as its before-image instead.
+   backup here (it needs the `ha_mcp_tools` component, not installed). Note
+   its options from `ha_get_integration(entry_id=..., include_options=True)`
+   first; if that read fails, do not write.
 3. **Dry-run first.** For the lighting engine, call
    `ha_call_service(domain="script", service="ls_apply", data={...},
    return_response=True)` with `dry_run: true`, `test_now: <ISO time>`,
@@ -206,12 +205,11 @@ that needs the `ha_mcp_tools` custom component.
    backup_name=...)` with the name from step 2 lists every difference from
    the before-image. Repeat the dry run. Every write changes the object's
    `config_hash`: a later write to the same object takes the hash from this
-   read, not the one from step 2. For a flow helper, compare the read with
-   the options saved in step 2 yourself.
+   read, not the one from step 2.
 6. **Roll back** a wrong edit with `ha_manage_backup(scope="edits",
    action="restore", backup_name=...)`. It rewrites that one object and
-   restarts nothing. A flow helper has no backup to restore: write the
-   options saved in step 2 back with `ha_config_set_helper`. `ha_manage_backup(scope="edits", action="list",
+   restarts nothing. A flow helper has none: set the noted options back by
+   hand, which does not clear a field the edit added. `ha_manage_backup(scope="edits", action="list",
    domain=..., entity_id=...)` lists the earlier before-images.
 
 A new object has nothing to read or back up. When its read tool finds
