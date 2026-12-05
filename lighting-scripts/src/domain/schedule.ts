@@ -111,7 +111,10 @@ function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Da
   return scheduled === undefined ? undefined : { start: scheduled, fade: fade() };
 }
 
-/** Home Assistant reads the phone's next alarm at this local hour (automation "Lighting: bedtime alarm at 20:00"). */
+/**
+ * Home Assistant records the bedtime alarm from this local hour on (automation "Lighting: bedtime alarm"); later too,
+ * once an alarm of another app that was next has passed. A room night under way at this hour is never moved.
+ */
 const BEDTIME_READ_HOUR = 20;
 /** Bedtime alarms count from this local hour on the evening... */
 const BEDTIME_FROM_HOUR = 21;
@@ -124,7 +127,7 @@ const BEDTIME_AFTER_ALARM = 10 * 60;
  * The evening's night start from the phone's bedtime alarm: ten minutes after it, where it falls between 21:00 that
  * evening and 02:00 the morning after, local time. It moves every room's night, and the night's fade with it (owner,
  * 2026-12-04). None, so the schedule's night time holds, for an alarm outside that window; for a room whose night
- * already fades or holds when the alarm is read at 20:00, which the alarm would undo; and where bedtime is not after
+ * already fades or holds at 20:00, when Home Assistant starts recording the alarm, which the alarm would undo; and where bedtime is not after
  * the evening's cosy start, which would follow the night and hold until day.
  */
 function bedtimeNight(config: Config, room: RoomId | undefined, eve: Date, scheduled: Instant | undefined, fade: () => Seconds):

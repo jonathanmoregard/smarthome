@@ -30,7 +30,8 @@ export type Config = {
    */
   plantStart: TimeOfDay | undefined;
   /**
-   * The phone's next alarm as read at 20:00 (`input_datetime.ls_bedtime_alarm`, set by Home Assistant). One between
+   * The phone's bedtime alarm (`input_datetime.ls_bedtime_alarm`), recorded by Home Assistant from 20:00 with the wake
+   * light's filters: Samsung Clock alarms only, ringing 21:00 to 02:00 (automation "Lighting: bedtime alarm"). One between
    * 21:00 and 02:00 is that evening's bedtime alarm: full night is ten minutes after it ({@link bedtimeNight},
    * schedule.ts). None when the helper is absent or holds no time.
    */
