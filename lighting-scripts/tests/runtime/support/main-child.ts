@@ -102,11 +102,18 @@ const { main } = await import('../../../src/main.ts');
 await main(['--live', '--config', catalogPath, '--state', join(dir, 'journal.json'), '--live-rooms', gap ? 'room-a' : 'all']);
 const until = async (done: () => boolean) => { for (let waited = 0; !done() && waited < 5000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20)); };
 
-// The reload is logged once its turn is queued, not run: the heartbeat reads the kept config, which that turn updates.
-// Wait for the turn's send to the new lamp, or a slow runner beats with the old rooms (seen on CI, PR #54).
+// The reload is logged once its turn is queued, not run: the heartbeat reads the kept config, which that turn updates
+// only after its last send. Wait for the turn's send to the new lamp, then for its timing call, which the host makes
+// once the kept config is committed; or a slow runner beats with the old rooms (seen on CI, PR #54 and PR #55).
+let reloadSettled = false;
 const reloadedTurn = async () => {
   await until(() => logged.includes('Runtime config reloaded.'));
-  await until(() => fake.calls.some(call => call.service === 'mqtt.publish' && call.data.topic === 'zigbee2mqtt/bulb-c'));
+  const sentC = () => fake.calls.findIndex(call => call.service === 'mqtt.publish' && call.data.topic === 'zigbee2mqtt/bulb-c');
+  await until(() => sentC() >= 0);
+  const timed = () => sentC() >= 0 && fake.calls.slice(sentC()).some(call =>
+    call.target?.entity_id === 'sensor.ls_effects_runtime' && (call.data.attributes as { last_latency?: number } | undefined)?.last_latency !== undefined);
+  await until(timed);
+  reloadSettled = timed();
 };
 if (mode === 'late-catalog') {
   await reloadedTurn();
@@ -147,5 +154,5 @@ process.stdout.write(`${JSON.stringify({ made: heartbeat(fake.calls), taken: hea
   others: fake.calls.filter(call => call.target?.entity_id !== 'input_text.ls_port_heartbeat').length, logged,
   bulbA: fake.calls.filter(call => call.service === 'mqtt.publish' && call.data.topic === 'zigbee2mqtt/bulb-a').length,
   runtime: fake.calls.filter(call => call.target?.entity_id === 'sensor.ls_effects_runtime'),
-  catalog: await readFile(catalogPath, 'utf8') })}\n`);
+  catalog: await readFile(catalogPath, 'utf8'), reloadSettled })}\n`);
 process.exit(0);
