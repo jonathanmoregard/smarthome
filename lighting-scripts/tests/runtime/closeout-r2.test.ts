@@ -318,6 +318,7 @@ test('closeout r2 B6: under --live-rooms all, a room that gains a lamp by a cata
   const run = mainChild('reload');
   assert.match(run.catalog, /light\.lamp_c/, 'control: the reload landed');
   assert.ok(run.logged.includes('Runtime config reloaded.'), 'control: the port took it');
+  assert.ok(run.reloadSettled, 'control: the reload\'s turn ran to its end (sent bulb-c, then its timing) before the beat');
   assert.match(run.made.at(-1) ?? '', /\|(.*,)?room-c(,|$)/);
 });
 
@@ -341,7 +342,7 @@ test("closeout r2 B7: a switch's open send sets a wake at its retry", () => {
 });
 
 /** main() run whole in a child process (tests/runtime/support/main-child.ts), and what it printed. */
-function mainChild(mode: 'reload' | 'refuse'): { made: string[]; taken: string[]; others: number; logged: string[]; catalog: string } {
+function mainChild(mode: 'reload' | 'refuse'): { made: string[]; taken: string[]; others: number; logged: string[]; catalog: string; reloadSettled: boolean } {
   const dir = mkdtempSync(join(tmpdir(), 'closeout-r2-main-'));
   const child = fileURLToPath(new URL('./support/main-child.ts', import.meta.url));
   const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', child, dir, mode], { encoding: 'utf8', timeout: 30_000 });

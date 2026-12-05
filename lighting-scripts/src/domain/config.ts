@@ -29,6 +29,13 @@ export type Config = {
    * do not follow a room's day start. None when the dashboard's time does not read: such a plant light has no start, so it is off.
    */
   plantStart: TimeOfDay | undefined;
+  /**
+   * The phone's bedtime alarm (`input_datetime.ls_bedtime_alarm`), recorded by Home Assistant from 20:00 with the wake
+   * light's filters: Samsung Clock alarms only, ringing 21:00 to 02:00 (automation "Lighting: bedtime alarm"). One between
+   * 21:00 and 02:00 is that evening's bedtime alarm: full night is ten minutes after it ({@link bedtimeNight},
+   * schedule.ts). None when the helper is absent or holds no time.
+   */
+  bedtimeAlarm: Instant | undefined;
 };
 
 /** The house's schedule: each block's timing and light. */
