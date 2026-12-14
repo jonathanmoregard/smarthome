@@ -218,19 +218,22 @@ test('a room reads its wake light from the helper timestamp and fade, and a miss
   assert.equal(decode().rooms[roomA]!.wakeLight, undefined);
 });
 
-test('the bedtime alarm is read from its helper timestamp; an absent, unavailable or unreadable one is none', () => {
-  // Break: the alarm is read off the wrong helper, or a helper holding no time gives a made-up instant.
-  const helper = 'input_datetime.ls_bedtime_alarm';
-  assert.equal(decode({ [helper]: state('2026-12-04 22:20:00', { timestamp: 1_796_419_200 }) }).bedtimeAlarm, toInstant(1_796_419_200));
-  assert.equal(decode({ [helper]: state('unavailable', { timestamp: 1_796_419_200 }) }).bedtimeAlarm, undefined);
-  assert.equal(decode({ [helper]: state('2026-12-04 22:20:00', { timestamp: 'soon' }) }).bedtimeAlarm, undefined);
-  assert.equal(decode().bedtimeAlarm, undefined);
+test("a room reads its bedtime alarm from its own helper's timestamp; an absent, unavailable or unreadable one is none", () => {
+  // Owner, 2026-12-14: the bedtime alarm is the room's, like its wake light. Break: the alarm is read off the wrong
+  // helper (the old house-wide one), or a helper holding no time gives a made-up instant.
+  const helper = 'input_datetime.ls_room-a_bedtime_alarm';
+  const alarm = (states?: Parameters<typeof decode>[0]) => decode(states).rooms[roomA]!.bedtimeAlarm;
+  assert.equal(alarm({ [helper]: state('2026-12-04 22:20:00', { timestamp: 1_796_419_200 }) }), toInstant(1_796_419_200));
+  assert.equal(alarm({ 'input_datetime.ls_bedtime_alarm': state('2026-12-04 22:20:00', { timestamp: 1_796_419_200 }) }), undefined, 'the house-wide helper');
+  assert.equal(alarm({ [helper]: state('unavailable', { timestamp: 1_796_419_200 }) }), undefined);
+  assert.equal(alarm({ [helper]: state('2026-12-04 22:20:00', { timestamp: 'soon' }) }), undefined);
+  assert.equal(alarm(), undefined);
 });
 
 test('a date-and-time helper holding a timestamp no date can show is none', () => {
   // CodeRabbit r2. Break: a finite timestamp past the date range (1e20) is taken, and the schedule's date formatting
   // throws on it every turn.
-  assert.equal(decode({ 'input_datetime.ls_bedtime_alarm': state('x', { timestamp: 1e20 }) }).bedtimeAlarm, undefined);
+  assert.equal(decode({ 'input_datetime.ls_room-a_bedtime_alarm': state('x', { timestamp: 1e20 }) }).rooms[roomA]!.bedtimeAlarm, undefined);
   assert.equal(decode({ 'input_datetime.ls_room-a_wake': state('x', { timestamp: 1e20 }) }).rooms[roomA]!.wakeLight, undefined);
 });
 
