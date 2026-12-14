@@ -71,11 +71,13 @@ const rooms: Record<RoomId, Room> = {
       night: followsHouse,
     },
     wakeLight: undefined,
+    bedtimeAlarm: undefined,
     private: false,
   },
   [roomB]: {
     blocks: { day: followsHouse, cosy: followsHouse, night: followsHouse },
     wakeLight: { at: at(6 * 60), fade: toMinutes(30) },
+    bedtimeAlarm: undefined,
     private: true,
   },
 };
@@ -96,7 +98,6 @@ const config: Config = {
   warmEnd: { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) },
   plantHours: toPlantHours(12),
   plantStart: toTimeOfDay(8, 0),
-  bedtimeAlarm: undefined,
 };
 
 /** Three brighter presses from the full range: both bounds moved up by three, the upper one held at the top. */

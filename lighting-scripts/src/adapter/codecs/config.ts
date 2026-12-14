@@ -83,7 +83,6 @@ export function decodeConfig(source: ConfigSource, catalog: Catalog): Config {
     warmEnd: decodeWarmEnd(source),
     plantHours: plantHoursHelper(source, 'input_number.ls_plant_hours') ?? DEFAULT_PLANT_HOURS,
     plantStart: timeOf(source, 'input_datetime.ls_plant_start'),
-    bedtimeAlarm: instantOf(source, 'input_datetime.ls_bedtime_alarm'),
   };
 }
 
@@ -257,6 +256,7 @@ function decodeRooms(source: ConfigSource, placed: readonly (RoomId | undefined)
   return Object.fromEntries([...rooms].map(room => [room, {
     blocks: perBlock(block => decodeRoomBlock(source, room, block)),
     wakeLight: decodeWakeLight(source, room),
+    bedtimeAlarm: instantOf(source, `input_datetime.ls_${room}_bedtime_alarm`),
     private: privateRooms.includes(room),
   } satisfies Room]));
 }

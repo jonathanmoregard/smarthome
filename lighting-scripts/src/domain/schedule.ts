@@ -94,7 +94,7 @@ function eves(today: { year: number; month: number; day: number }): Date[] {
 /**
  * When a block starts for the room on the day whose evening is `eve`, and its
  * fade in seconds; undefined when its time is absent on that day. A night the
- * bedtime alarm moves starts at bedtime, its time absent or not.
+ * room's bedtime alarm moves starts at bedtime, its time absent or not.
  */
 function startOf(config: Config, room: RoomId | undefined, block: Block, eve: Date): { start: Instant; fade: Seconds } | undefined {
   const timing = timingOf(config, room, block);
@@ -124,15 +124,16 @@ const BEDTIME_UNTIL_HOUR = 2;
 const BEDTIME_AFTER_ALARM = 10 * 60;
 
 /**
- * The evening's night start from the phone's bedtime alarm: ten minutes after it, where it falls between 21:00 that
- * evening and 02:00 the morning after, local time. It moves every room's night, and the night's fade with it (owner,
- * 2026-12-04). None, so the schedule's night time holds, for an alarm outside that window; for a room whose night
+ * The room's night start from its bedtime alarm: ten minutes after it, where it falls between 21:00 that evening and
+ * 02:00 the morning after, local time. It moves that room's night only, and the night's fade with it, as the wake light
+ * moves only its room's morning (owner, 2026-12-14); the house and every other room keep their schedule. None, so the
+ * schedule's night time holds, for no room or a room with no alarm; for an alarm outside that window; for a room whose night
  * already fades or holds at 20:00, when Home Assistant starts recording the alarm, which the alarm would undo; and where bedtime is not after
  * the evening's cosy start, which would follow the night and hold until day.
  */
 function bedtimeNight(config: Config, room: RoomId | undefined, eve: Date, scheduled: Instant | undefined, fade: () => Seconds):
   Instant | undefined {
-  const alarm = config.bedtimeAlarm;
+  const alarm = room === undefined ? undefined : config.rooms[room]?.bedtimeAlarm;
   if (alarm === undefined) return undefined;
   const year = eve.getUTCFullYear(), month = eve.getUTCMonth() + 1, day = eve.getUTCDate();
   if (!inBedtimeWindow(localParts(alarm, config.timezone), eve)) return undefined;

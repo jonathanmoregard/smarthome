@@ -40,8 +40,8 @@ function houseBlock(weekday: [number, number] | undefined, weekend: [number, num
 }
 
 const followsHouse: RoomBlock = { timing: { follows: 'house' }, light: { follows: 'house' }, switchesOn: { follows: 'house' } };
-const plainRoom: Room = { blocks: { day: followsHouse, cosy: followsHouse, night: followsHouse }, wakeLight: undefined, private: false };
-const roomA = toRoomId('room-a');
+const plainRoom: Room = { blocks: { day: followsHouse, cosy: followsHouse, night: followsHouse }, wakeLight: undefined, bedtimeAlarm: undefined, private: false };
+const roomA = toRoomId('room-a'), roomB = toRoomId('room-b');
 
 function config(change: (house: Record<Block, BlockSchedule>) => void = () => {}, rooms: Record<RoomId, Room> = {}, zone = 'UTC',
   bedtimeAlarm: Instant | undefined = undefined): Config {
@@ -51,13 +51,14 @@ function config(change: (house: Record<Block, BlockSchedule>) => void = () => {}
     night: houseBlock([23, 0], [23, 0], OFF),
   };
   change(house);
+  // The bedtime alarm is room A's, as the phone's is the bedroom's: room A is added, following the house, where absent.
+  if (bedtimeAlarm !== undefined) rooms = { ...rooms, [roomA]: { ...(rooms[roomA] ?? plainRoom), bedtimeAlarm } };
   return {
     timezone: toTimezone(zone), house, rooms, lamps: {}, switches: {}, remotes: {}, controls: {},
     overlayReset: { atNextBlock: false, atSetTime: undefined, afterAge: undefined },
     warmEnd: { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) },
     plantHours: toPlantHours(12),
     plantStart: undefined,
-    bedtimeAlarm,
   };
 }
 
@@ -275,31 +276,44 @@ test("the bedtime alarm moves that evening's night to ten minutes after it", () 
   // Owner, 2026-12-04: the phone alarm goes off ten minutes before bedtime, and full night is bedtime exactly. Break:
   // the alarm is ignored, night lands at the alarm itself, or the fade does not move with it.
   const house = config(() => {}, {}, 'UTC', t('2026-11-23T22:20:00Z'));
-  assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
-  const fading = blockPosition(house, undefined, t('2026-11-23T22:20:00Z'));
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
+  const fading = blockPosition(house, roomA, t('2026-11-23T22:20:00Z'));
   assert.deepEqual(fading.fade, { into: 'night', progress: 0.5 }, 'the 20 minute fade ends at bedtime');
-  assert.equal(blockPosition(house, undefined, t('2026-11-23T22:09:00Z')).fade, undefined, 'cosy holds until the fade starts');
+  assert.equal(blockPosition(house, roomA, t('2026-11-23T22:09:00Z')).fade, undefined, 'cosy holds until the fade starts');
 });
 
 test('a bedtime alarm after midnight, up to 02:00, is the evening before', () => {
   const house = config(() => {}, {}, 'UTC', t('2026-11-24T01:50:00Z'));
-  assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-24T02:05:00Z'))), { current: 'night', since: t('2026-11-24T02:00:00Z') });
-  assert.equal(blockPosition(house, undefined, t('2026-11-23T23:30:00Z')).current, 'cosy', "the schedule's 23:00 gives way to the alarm");
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-24T02:05:00Z'))), { current: 'night', since: t('2026-11-24T02:00:00Z') });
+  assert.equal(blockPosition(house, roomA, t('2026-11-23T23:30:00Z')).current, 'cosy', "the schedule's 23:00 gives way to the alarm");
 });
 
 test('an alarm outside 21:00 to 02:00, or on another evening, leaves the night at its schedule time', () => {
   // Break: a morning alarm, an early-evening one, or yesterday's moves tonight's night.
   for (const alarm of ['2026-11-23T20:59:00Z', '2026-11-24T02:01:00Z', '2026-11-24T06:30:00Z', '2026-11-22T22:00:00Z']) {
     const house = config(() => {}, {}, 'UTC', t(alarm));
-    assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') }, alarm);
+    assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') }, alarm);
   }
   for (const alarm of ['2026-11-23T21:00:00Z', '2026-11-24T02:00:00Z']) {
     const house = config(() => {}, {}, 'UTC', t(alarm));
-    assert.equal(blockPosition(house, undefined, toInstant(t(alarm) + 600)).currentSince, toInstant(t(alarm) + 600), `edge ${alarm}`);
+    assert.equal(blockPosition(house, roomA, toInstant(t(alarm) + 600)).currentSince, toInstant(t(alarm) + 600), `edge ${alarm}`);
   }
 });
 
-test('the bedtime alarm moves every room, own night timing too, with its own fade', () => {
+test('the bedtime alarm moves only its own room: the house and every other room keep their schedule night', () => {
+  // Owner, 2026-12-14: the bedtime alarm is like the wake light, for the bedroom alone. Break: the alarm moves the
+  // house's night, or another room's, as it did when it was one house-wide helper.
+  const rooms = { [roomB]: plainRoom };
+  const house = config(() => {}, rooms, 'UTC', t('2026-11-23T22:20:00Z'));
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
+  for (const room of [undefined, roomB, toRoomId('room-not-held')]) {
+    assert.deepEqual(pick(blockPosition(house, room, t('2026-11-23T22:30:00Z'))), { current: 'cosy', since: t('2026-11-23T18:00:00Z') }, String(room));
+    assert.equal(blockPosition(house, room, t('2026-11-23T22:30:00Z')).fade, undefined, `${String(room)} not yet fading at 22:30`);
+    assert.deepEqual(pick(blockPosition(house, room, t('2026-11-23T23:05:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') }, String(room));
+  }
+});
+
+test('the bedtime alarm moves its room\'s own night timing too, with its own fade', () => {
   const own: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(23, 45), weekendStart: toTimeOfDay(23, 45), fade: toMinutes(10) } } };
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: own } } };
   const house = config(() => {}, rooms, 'UTC', t('2026-11-23T22:20:00Z'));
@@ -312,9 +326,9 @@ test('the bedtime window is read in the local zone', () => {
   // Break: the window is taken in UTC. Stockholm is UTC+1 in November.
   const at = (alarm: string) => config(() => {}, {}, 'Europe/Stockholm', t(alarm));
   // 20:30 UTC is 21:30 local: inside, though outside in UTC.
-  assert.equal(blockPosition(at('2026-11-23T20:30:00Z'), undefined, t('2026-11-23T21:00:00Z')).currentSince, t('2026-11-23T20:40:00Z'));
+  assert.equal(blockPosition(at('2026-11-23T20:30:00Z'), roomA, t('2026-11-23T21:00:00Z')).currentSince, t('2026-11-23T20:40:00Z'));
   // 01:30 UTC is 02:30 local: outside, though inside in UTC. The schedule's 23:00 local holds.
-  assert.equal(blockPosition(at('2026-11-24T01:30:00Z'), undefined, t('2026-11-24T01:45:00Z')).currentSince, t('2026-11-23T22:00:00Z'));
+  assert.equal(blockPosition(at('2026-11-24T01:30:00Z'), roomA, t('2026-11-24T01:45:00Z')).currentSince, t('2026-11-23T22:00:00Z'));
 });
 
 test('the bedtime alarm leaves a night already under way at 20:00, and one that would come before cosy', () => {
@@ -324,9 +338,9 @@ test('the bedtime alarm leaves a night already under way at 20:00, and one that 
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: early } } };
   const house = config(() => {}, rooms, 'UTC', t('2026-11-23T23:00:00Z'));
   assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T20:05:00Z'))), { current: 'night', since: t('2026-11-23T20:00:00Z') });
-  assert.equal(blockPosition(house, undefined, t('2026-11-23T23:10:00Z')).currentSince, t('2026-11-23T23:10:00Z'), 'the house still moves');
+  assert.equal(blockPosition(house, undefined, t('2026-11-23T23:10:00Z')).currentSince, t('2026-11-23T23:00:00Z'), 'the house keeps its schedule');
   const lateCosy = config(blocks => { blocks.cosy.weekdayStart = toTimeOfDay(22, 0); }, {}, 'UTC', t('2026-11-23T21:00:00Z'));
-  assert.deepEqual(pick(blockPosition(lateCosy, undefined, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') });
+  assert.deepEqual(pick(blockPosition(lateCosy, roomA, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') });
 });
 
 test('the 20:00 read is local time: a room night fading from 20:10 local is still moved', () => {
@@ -342,14 +356,14 @@ test('the 20:00 read is local time: a room night fading from 20:10 local is stil
 test('the bedtime alarm starts a night whose time is absent that day', () => {
   // The alarm is the owner's bedtime whatever the schedule holds.
   const house = config(blocks => { blocks.night.weekdayStart = undefined; }, {}, 'UTC', t('2026-11-23T22:20:00Z'));
-  assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T22:40:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
+  assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:40:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
 });
 
 test('the bedtime window takes both 02:00s on the night the clocks go back, and neither 02:30', () => {
   // CodeRabbit r1. Break: the window ends at the first local 02:00, so an alarm at the second (one hour later) is
   // dropped; or it ends at the second, so an alarm at the first 02:30 counts. Stockholm falls back 03:00 CEST to
   // 02:00 CET on 2026-10-25: the first 02:00 is 00:00 UTC, the second 01:00 UTC. Saturday evening: weekend night 23:00.
-  const at = (alarm: string) => blockPosition(config(() => {}, {}, 'Europe/Stockholm', t(alarm)), undefined, t('2026-10-25T01:30:00Z')).currentSince;
+  const at = (alarm: string) => blockPosition(config(() => {}, {}, 'Europe/Stockholm', t(alarm)), roomA, t('2026-10-25T01:30:00Z')).currentSince;
   assert.equal(at('2026-10-25T00:00:00Z'), t('2026-10-25T00:10:00Z'), 'the first 02:00');
   assert.equal(at('2026-10-25T01:00:00Z'), t('2026-10-25T01:10:00Z'), 'the second 02:00');
   assert.equal(at('2026-10-25T00:30:00Z'), t('2026-10-24T21:00:00Z'), "the first 02:30: the schedule's 23:00 CEST");

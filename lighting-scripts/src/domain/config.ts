@@ -29,13 +29,6 @@ export type Config = {
    * do not follow a room's day start. None when the dashboard's time does not read: such a plant light has no start, so it is off.
    */
   plantStart: TimeOfDay | undefined;
-  /**
-   * The phone's bedtime alarm (`input_datetime.ls_bedtime_alarm`), recorded by Home Assistant from 20:00 with the wake
-   * light's filters: Samsung Clock alarms only, ringing 21:00 to 02:00 (automation "Lighting: bedtime alarm"). One between
-   * 21:00 and 02:00 is that evening's bedtime alarm: full night is ten minutes after it ({@link bedtimeNight},
-   * schedule.ts). None when the helper is absent or holds no time.
-   */
-  bedtimeAlarm: Instant | undefined;
 };
 
 /** The house's schedule: each block's timing and light. */
@@ -59,7 +52,19 @@ export type BlockTiming = Pick<BlockSchedule, 'weekdayStart' | 'weekendStart' | 
 export type RoomBlock = { timing: OwnOrHouse<BlockTiming>; light: OwnOrHouse<SceneLight | undefined>; switchesOn: OwnOrHouse<boolean | undefined> };
 
 /** A private room is left out of house-wide overlays and the mode overlay. */
-export type Room = { blocks: Record<Block, RoomBlock>; wakeLight: WakeLight | undefined; private: boolean };
+export type Room = {
+  blocks: Record<Block, RoomBlock>;
+  wakeLight: WakeLight | undefined;
+  /**
+   * The room's bedtime alarm (`input_datetime.ls_<room>_bedtime_alarm`), like its wake light: recorded by Home Assistant
+   * from 20:00 with the wake light's filters, Samsung Clock alarms only, ringing 21:00 to 02:00 (automation "Lighting:
+   * bedtime alarm"). One between 21:00 and 02:00 is that evening's bedtime alarm: this room's full night is ten minutes
+   * after it ({@link bedtimeNight}, schedule.ts); the rest of the house keeps its schedule. None when the helper is
+   * absent or holds no time.
+   */
+  bedtimeAlarm: Instant | undefined;
+  private: boolean;
+};
 
 /** The morning wake light: from `at`, the night block's light fades to day over `fade`. */
 export type WakeLight = { at: Instant; fade: Minutes };
