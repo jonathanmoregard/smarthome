@@ -54,8 +54,8 @@ in
     description = ''
       Wired LAN interface on which Home Assistant's plain-HTTP port is
       reachable, so household phones keep working when Tailscale does not.
-      Null keeps Home Assistant loopback-only, reachable solely through
-      Tailscale Serve. Never name `tailscale0` here: the tailnet is served
+      Null keeps Home Assistant's port loopback-only, reachable solely
+      through Tailscale Serve and Funnel. Never name `tailscale0` here: the tailnet is served
       over TLS by Tailscale Serve, and opening plain HTTP there would undo
       that.
     '';
@@ -214,7 +214,7 @@ in
       ];
 
     systemd.services.tailscale-serve-home-assistant = lib.mkIf config.services.tailscale.enable {
-      description = "Serve Home Assistant over HTTPS on the tailnet";
+      description = "Serve Home Assistant over HTTPS on the tailnet and publish it via Funnel";
       wantedBy = [ "multi-user.target" ];
       after = [ "tailscaled.service" "home-assistant.service" ];
       wants = [ "tailscaled.service" ];

@@ -53,11 +53,13 @@ Login banning (`http.ip_ban_enabled`) stays off. Bans are permanent, and the
 connector's OAuth discovery starts with an unauthenticated 401 from
 Anthropic's rotating addresses, so it could ban the connector itself.
 
-To withdraw Funnel for good, remove the `tailscale funnel` loop from
-`nixos/modules/home-assistant.nix` and deploy, then run
-`sudo tailscale funnel --https=443 off` once. Both are needed: tailscaled keeps
-Funnel on after the loop is gone, and the loop turns it back on at the next
-boot or deploy after the command alone. One-time, in the tailnet policy, give
+To withdraw Funnel, remove the `funnel` node attribute below from the tailnet
+policy: the node can no longer publish, whatever it has stored, and tailnet
+Serve is untouched. Check from off the tailnet (mobile data) that the URL no
+longer answers. Then remove the `tailscale funnel` loop from
+`nixos/modules/home-assistant.nix`, or it keeps retrying. Avoid
+`tailscale funnel --https=443 off` on the node: it can remove the 443 handler
+that tailnet Serve uses too. One-time, in the tailnet policy, give
 the node the `funnel` attribute:
 
 ```json
