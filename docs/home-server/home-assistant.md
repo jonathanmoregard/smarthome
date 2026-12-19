@@ -33,8 +33,8 @@ terminates TLS for that name on the tailnet, with a certificate Tailscale
 issues, so browsers accept a password and `Secure` cookies. Port 443 is open on
 `tailscale0` only and 8123 is never open there.
 
-The same URL is also public on the Internet through Tailscale Funnel
-(`tailscale-funnel-home-assistant.service`), because claude.ai connectors call
+The same URL is also public on the Internet through Tailscale Funnel, which
+`tailscale-serve-home-assistant.service` turns on after Serve, because claude.ai connectors call
 from Anthropic's cloud and accept only a public HTTPS endpoint (see
 [Claude connector](#claude-connector)). That puts Home Assistant's login page
 in front of anyone who has the URL, so three things carry the security:
@@ -43,17 +43,22 @@ in front of anyone who has the URL, so three things carry the security:
   (Profile → Multi-factor authentication modules → Authenticator app);
 - Home Assistant stays current: a public instance needs security releases
   promptly, which here means bumping `nixpkgs-system`;
-- the connector's own account is non-admin and sees only the scripts exposed
-  to Assist.
+- the connector's own account is non-admin. Its MCP tools are only the
+  scripts exposed to Assist, but the token Claude holds is an ordinary
+  Home Assistant user token: over the REST and WebSocket APIs it can read
+  every state and call any non-admin service in the house. Home Assistant has
+  no per-user entity permissions to narrow that.
 
 Login banning (`http.ip_ban_enabled`) stays off. Bans are permanent, and the
 connector's OAuth discovery starts with an unauthenticated 401 from
 Anthropic's rotating addresses, so it could ban the connector itself.
 
-Withdraw Funnel with `sudo tailscale funnel --https=443 off`, then re-run
-`sudo systemctl restart tailscale-serve-home-assistant`. Removing the unit from
-Nix alone does not withdraw it: tailscaled keeps the configuration. One-time,
-in the tailnet policy, give the node the `funnel` attribute:
+To withdraw Funnel for good, remove the `tailscale funnel` loop from
+`nixos/modules/home-assistant.nix` and deploy, then run
+`sudo tailscale funnel --https=443 off` once. Both are needed: tailscaled keeps
+Funnel on after the loop is gone, and the loop turns it back on at the next
+boot or deploy after the command alone. One-time, in the tailnet policy, give
+the node the `funnel` attribute:
 
 ```json
 "nodeAttrs": [
@@ -61,7 +66,7 @@ in the tailnet policy, give the node the `funnel` attribute:
 ]
 ```
 
-Until then the Funnel unit retries every 60 s while tailnet Serve keeps
+Until then the unit retries Funnel every 60 s while tailnet Serve keeps
 working.
 
 Be precise about what keeps 8123 off the tailnet, because the two address
@@ -107,7 +112,10 @@ target, even if a policy is misconfigured.
    account under Settings, People first: sharing grants reachability, not a
    login.
 
-Revoke by removing the share. Their reachability ends at once.
+With Funnel on, Home Assistant is reachable without the share too, so the
+share now only governs tailnet access. Revoke a housemate by deleting their
+Home Assistant account; removing the share alone leaves the public URL working
+for them.
 
 ## Phones
 

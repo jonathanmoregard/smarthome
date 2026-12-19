@@ -233,29 +233,13 @@ in
           echo "tailscale serve not ready (node not enrolled or HTTPS certificates disabled?); retrying in 30s" >&2
           sleep 30
         done
-      '';
-    };
-
-    # Publishes the same 443 handler on the Internet, because claude.ai
-    # connectors call from Anthropic's cloud and accept only a public HTTPS
-    # endpoint. A separate unit so a tailnet policy without the `funnel`
-    # node attribute leaves tailnet Serve working while this one retries.
-    # Removing this unit does not withdraw Funnel: tailscaled persists it.
-    # Withdraw with `tailscale funnel --https=443 off`.
-    systemd.services.tailscale-funnel-home-assistant = lib.mkIf config.services.tailscale.enable {
-      description = "Publish Home Assistant on the Internet through Tailscale Funnel";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "tailscale-serve-home-assistant.service" ];
-      wants = [ "tailscale-serve-home-assistant.service" ];
-      path = [ config.services.tailscale.package ];
-      # Same retry-in-script shape as the Serve unit, for the same reason.
-      serviceConfig = {
-        Type = "simple";
-        RemainAfterExit = true;
-      };
-      script = ''
-        until tailscale status --json | grep -q '"BackendState": "Running"' \
-          && timeout 30 tailscale funnel --bg --yes --https=443 http://127.0.0.1:8123; do
+        # Then publish the same 443 handler on the Internet, because claude.ai
+        # connectors call from Anthropic's cloud and accept only a public
+        # HTTPS endpoint. In the same script, after Serve, because `tailscale
+        # serve` on 443 withdraws Funnel there: two units would race. A
+        # tailnet policy without the `funnel` node attribute leaves tailnet
+        # Serve working while this retries.
+        until timeout 30 tailscale funnel --bg --yes --https=443 http://127.0.0.1:8123; do
           echo "tailscale funnel not ready (no funnel node attribute in the tailnet policy?); retrying in 60s" >&2
           sleep 60
         done
