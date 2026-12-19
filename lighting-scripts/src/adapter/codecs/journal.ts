@@ -124,14 +124,15 @@ function beliefOf(entry: JsonValue): Belief {
   switch (fields.kind) {
     case 'sent':
       return { kind: 'sent', shows: appearanceOf(fields.shows), sentAt: instantOf(fields.sentAt), settlesAt: instantOf(fields.settlesAt),
-        reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent) };
+        reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent),
+        ...fields.failures === undefined ? {} : { failures: attemptsOf(fields.failures) }, ...fields.quiet === true ? { quiet: true as const } : {} };
     case 'retrying':
       return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), attempts: attemptsOf(fields.attempts),
         retryAt: instantOf(fields.retryAt) };
     case 'parked':
       return { kind: 'parked', lastSent: appearanceOf(fields.lastSent) };
     case 'back on':
-      return { kind: 'back on' };
+      return fields.heldUntil === undefined ? { kind: 'back on' } : { kind: 'back on', heldUntil: instantOf(fields.heldUntil) };
     default:
       throw new ParseError(`journal: not a belief kind: ${JSON.stringify(fields.kind) ?? 'none'}`);
   }

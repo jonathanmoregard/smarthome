@@ -232,7 +232,8 @@ function storeSaved(data: JsonObject): HaInput {
  */
 export function messages(input: HaInput, model: Model, now: Instant, house: HouseView): Msg[] {
   switch (input.kind) {
-    case 'started': case 'tick': case 'wake': case 'reconnected': case 'helper changed': case 'state changed': case 'bulb announced': return [];
+    case 'started': case 'tick': case 'wake': case 'reconnected': case 'helper changed': case 'state changed': return [];
+    case 'bulb announced': return wallSwitchedOn(input.bulb, model, now);
     case 'overlay event': return overlayEvent(input.event, model, now, house);
     case 'dashboard script': return dashboardScript(input.script, model, now, house);
     case 'service called': return input.call === undefined ? [] : personCall(input.call, model, now, house);
@@ -243,6 +244,17 @@ export function messages(input: HaInput, model: Model, now: Instant, house: Hous
     case 'store saved': return profileSaved(storeSaveOf(input.store, input.change, model), now);
     case 'unreadable': throw new ParseError(input.why);
   }
+}
+
+/**
+ * A bulb's power-up, its announce, in a room switched off: a wall switch turned on, a person asking for light (owner,
+ * 2026-12-19), so the room is switched on and shows its block's light. A room on, or a bulb in no room of the config,
+ * sends none.
+ */
+function wallSwitchedOn(bulb: BulbId, model: Model, now: Instant): Msg[] {
+  const room = entriesOf(model.config.lamps).find(([, lamp]) => lamp.bulbs.some(info => info.bulb === bulb))?.[1].room;
+  if (room === undefined || model.overlays.roomPower[room] !== 'off') return [];
+  return [{ kind: 'overlayRequested', request: { kind: 'room power', room, power: 'on' }, at: now }];
 }
 
 /**
