@@ -21,7 +21,7 @@
   # The claude.ai connector's public slice of Home Assistant. The hostname is
   # shared with the edge rules in cloudflare/.
   homeServer.homeAssistantTunnel = {
-    id = "TUNNEL-ID-PENDING";
+    id = "f3a378d7-fa32-4f64-a6e0-2d6ee29174fb";
     inherit (lib.importJSON ../../../cloudflare/terraform.tfvars.json) hostname;
     credentialsFile = config.age.secrets.cloudflared-home-assistant.path;
   };
