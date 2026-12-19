@@ -41,7 +41,7 @@ import { BRIDGE_SENSOR, decodeObserved, observedSwitch } from './codecs/observed
 import type { EntityState } from './ha-client.ts';
 import type { Observed } from './reconcile.ts';
 import {
-  afterSend, backOn, forgotten, landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, reportedChanged,
+  afterSend, ANNOUNCE_HOLD, backOn, forgotten, inDoubt, unheard, landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, reportedChanged,
   supersededAfter, switchesForgotten, switchesSeen, unexplained, unparked,
 } from './reconcile.ts';
 import type { Beliefs, Outcome, Send, Superseded } from './reconcile.ts';
@@ -318,8 +318,11 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     beliefs = state === undefined ? forgotten(beliefs, reported) : reportedChanged(beliefs, state.observed, observed, reported);
   }
   // A bulb's own announce is its power-up, which a report from on to on hides: back on, parked or not (closeout r2 A3).
-  beliefs = backOn(beliefs, [...changed.flatMap(change => change.kind === 'bulb back on' ? [change.bulb] : []),
-    ...input.kind === 'bulb announced' ? [input.bulb] : []]);
+  beliefs = backOn(beliefs, changed.flatMap(change => change.kind === 'bulb back on' ? [change.bulb] : []));
+  // An announce is sent once Zigbee2MQTT's republish of the bulb's cached report is past (ANNOUNCE_HOLD, reconcile.ts).
+  if (input.kind === 'bulb announced') beliefs = backOn(beliefs, [input.bulb], toInstant(now + ANNOUNCE_HOLD));
+  // A send the bulb never answered on its own topic failed, whatever its report, maybe a cache, shows (2026-12-19).
+  beliefs = unheard(beliefs, reported.heard ?? {}, now);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
   // A person's or a control's change: the turn's messages, or a block light's save, which moves the lamps with none.
@@ -341,7 +344,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     ...given.kind === 'listed' && (state === undefined || input.kind === 'started') && portSwitchesMissing(house.state, given.rooms).length > 0
       ? [`lighting: ${noPortSwitch(portSwitchesMissing(house.state, given.rooms))}`] : [],
   ];
-  const sent = publishes(sends, topics, groups), first = outputs.length, sending: Sending[] = [];
+  const sent = publishes(sends, topics, groups, inDoubt(beliefs)), first = outputs.length, sending: Sending[] = [];
   for (const publish of sent) outputs.push({ kind: 'publish', publish });
   for (const send of sends) {
     if (send.kind === 'switch') {

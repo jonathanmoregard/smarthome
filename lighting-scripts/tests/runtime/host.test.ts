@@ -438,7 +438,7 @@ test("a bridge event announcing a bulb is a turn that sends it its light; the br
   // Closeout r2 A3. Break: the announce never reaches a turn, or it is read against a catalog other than the host's,
   // or any bridge event (a join, a garbled payload) runs one.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
-  const { host: opening } = open(ha, new MemoryJournal(), now);
+  const { host: opening, timers } = open(ha, new MemoryJournal(), now);
   const host = await opening;
   host.accept({ kind: 'started' });
   await host.idle();
@@ -449,6 +449,10 @@ test("a bridge event announcing a bulb is a turn that sends it its light; the br
   assert.equal(ha.calls.length, before, 'no turn');
   // The bulb shows its light already: only the announce explains a send to it.
   host.bridgeEvent(JSON.stringify({ type: 'device_announce', data: { friendly_name: 'bulb-a3', ieee_address: '0x0000000000000003' } }));
+  await host.idle();
+  assert.equal(ha.publishesTo('bulb-a3' as BulbId).length, sentBefore, 'held past Zigbee2MQTT\'s republish of its cache (ANNOUNCE_HOLD)');
+  now.time = at('12:00:03');
+  for (const timer of timers.live()) timer.wake();
   await host.idle();
   assert.deepEqual(ha.publishesTo('bulb-a3' as BulbId).slice(sentBefore).map(call => call.data.payload),
     ['{"brightness":220,"color_temp":250,"transition":0.2}']);

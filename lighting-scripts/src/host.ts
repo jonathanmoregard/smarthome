@@ -47,6 +47,8 @@ const AFTER_A_FAILED_TURN_SECONDS = 5;
 
 export class Host {
   private readonly io: HostIo; private readonly ha: BoundedClient; private mirror: HouseMirror; private catalog: Catalog; private kept: Kept;
+  /** When each bulb's own Zigbee2MQTT topic last carried a message, by our clock (`unheard`, reconcile.ts). */
+  private heard: Readonly<Record<BulbId, Instant>> = {};
   private queue: Promise<void> = Promise.resolve(); private cancelWake: (() => void) | undefined; private closed = false;
   /** The context ids of our recent calls, the turns run so far, the last one with a failed call and those calls, and whether one is calling. */
   private ownContexts: string[] = [];
@@ -95,6 +97,8 @@ export class Host {
    * what is kept runs a turn, once the house is running; any other is none.
    */
   bulbReported(bulb: BulbId, payload: JsonValue | undefined): void {
+    // When it came, not when its turn reads it: an answer heard while a turn's sends go out is still after them.
+    this.heard = { ...this.heard, [bulb]: this.io.clock() };
     this.enqueue(async () => {
       const kept = firmwareReported(this.kept, bulb, firmwareOfMessage(payload));
       if (kept === undefined) return;
@@ -130,7 +134,7 @@ export class Host {
 
   /** One turn: its outputs made one at a time; the answer is when to be woken. */
   private async run(input: HaInput, now: Instant): Promise<Instant | undefined> {
-    const turn = handleInput(this.kept, houseView(this.mirror, now, this.catalog), input, this.io.rooms);
+    const turn = handleInput(this.kept, houseView(this.mirror, now, this.catalog, this.heard), input, this.io.rooms);
     for (const error of turn.errors) this.io.log.error(error);
     const failed: boolean[] = [], started = performance.now(); this.turns++; this.calling = true;
     for (const [index, output] of turn.outputs.entries()) {
