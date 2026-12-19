@@ -163,12 +163,20 @@ Anthropic's rotating addresses, so it could ban the connector itself.
    commit `cloudflare/terraform.tfstate`. It holds only IDs, no secrets.
    Re-run after any change under `cloudflare/`.
 3. **Home Assistant.**
-   1. Create a dedicated person and user, `claude`, **not** an
+   1. Settings → System → Network → Home Assistant URL: set the
+      **Internet** URL to `https://<hostname>`. OAuth discovery
+      (`/.well-known/oauth-protected-resource`) answers only for a request
+      whose host and port match a configured URL, so without this the
+      connector cannot sign in (404). It stays out of YAML on purpose: any
+      core key there makes the whole general-settings page read-only. The
+      companion app keeps its own URLs, so this does not change how phones
+      connect.
+   2. Create a dedicated person and user, `claude`, **not** an
       administrator, with a long password and two-factor authentication.
-   2. Settings → Voice assistants → Expose: turn **Expose new entities** off
+   3. Settings → Voice assistants → Expose: turn **Expose new entities** off
       and expose only the scripts meant for Claude. Exposure is global for
       Assist, so anything exposed here is visible to every Assist client.
-   3. Settings → Devices & services → Add integration → Model Context
+   4. Settings → Devices & services → Add integration → Model Context
       Protocol Server, with the Assist API.
 4. **Claude.** Customize → Connectors → Add custom connector, URL
    `https://<hostname>/api/mcp/assist`, and choose Claude's published
