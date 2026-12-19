@@ -3,7 +3,7 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
   inputs.nixpkgs-system.url =
-    "github:NixOS/nixpkgs/b7c2ada94fe99c15b0dbcf4d11fd7850b957a436";
+    "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
   inputs.agenix.url = "github:ryantm/agenix";
   inputs.agenix.inputs.nixpkgs.follows = "nixpkgs-system";
 
@@ -34,6 +34,14 @@
         )
       );
       pairZigbee = pkgs.callPackage ./nix/pair-zigbee.nix { };
+      # OpenTofu with the Cloudflare provider pinned by nixpkgs-system, so a
+      # provider bump arrives with the OS bump and its checks.
+      tofu = pkgsSystem.opentofu.withPlugins (p: [ p.cloudflare_cloudflare ]);
+      cloudflareApply = pkgsSystem.writeShellApplication {
+        name = "cloudflare-apply";
+        runtimeInputs = [ tofu pkgsSystem.git ];
+        text = builtins.readFile ./cloudflare/apply.sh;
+      };
     in
     {
       packages.${system} = {
@@ -45,6 +53,11 @@
           type = "app";
           program = pkgs.lib.getExe pairZigbee;
           meta.description = pairZigbee.meta.description;
+        };
+        cloudflare-apply = {
+          type = "app";
+          program = pkgsSystem.lib.getExe cloudflareApply;
+          meta.description = "Apply the Cloudflare edge rules in cloudflare/";
         };
       };
 
@@ -139,10 +152,23 @@
           script = ./nixos/modules/zigbee2mqtt-watchdog.sh;
           driver = ./nixos/tests/zigbee2mqtt-watchdog.sh;
         };
+        cloudflare = pkgsSystem.runCommand "cloudflare-validate" { } ''
+          HOME=$TMPDIR ${pkgsSystem.bash}/bin/bash ${./cloudflare/validate.sh} \
+            ${tofu}/bin/tofu ${./cloudflare} && touch $out
+        '';
         hydrator = import ./nixos/tests/hydrator.nix {
           inherit pkgs;
           script = ./nixos/modules/hydrate-release-paths.sh;
         };
-      };
+      }
+      # Withdrawing the tunnel (homeAssistantTunnel = null) drops this check.
+      // pkgsSystem.lib.optionalAttrs
+        (self.nixosConfigurations.home-server.config.homeServer.homeAssistantTunnel != null)
+        {
+          ha-tunnel-ingress = import ./nixos/tests/ha-tunnel-ingress.nix {
+            inherit pkgsSystem;
+            host = self.nixosConfigurations.home-server;
+          };
+        };
     };
 }

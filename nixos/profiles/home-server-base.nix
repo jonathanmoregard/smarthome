@@ -95,12 +95,12 @@
   ];
   programs.zsh.enable = true;
 
-  services.journald.extraConfig = ''
-    Storage=persistent
-    SystemMaxUse=512M
-    RuntimeMaxUse=64M
-    MaxRetentionSec=14day
-  '';
+  services.journald.settings.Journal = {
+    Storage = "persistent";
+    SystemMaxUse = "512M";
+    RuntimeMaxUse = "64M";
+    MaxRetentionSec = "14day";
+  };
 
   services.smartd = {
     enable = true;

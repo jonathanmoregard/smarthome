@@ -30,6 +30,8 @@ let
         | age -r "$recipient" -o "$out/zigbee2mqtt-network-key.age"
       printf '%s\n' 'lighting-port-test-token' \
         | age -r "$recipient" -o "$out/lighting-port-ha-token.age"
+      printf '%s' '{"AccountTag":"00000000000000000000000000000000","TunnelSecret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","TunnelID":"00000000-0000-0000-0000-000000000000"}' \
+        | age -r "$recipient" -o "$out/cloudflared-home-assistant.age"
     '';
 in
 pkgsSystem.testers.runNixOSTest {
@@ -81,6 +83,10 @@ pkgsSystem.testers.runNixOSTest {
         lib.mkForce "${zigbeeTestAgenix}/zigbee2mqtt-network-key.age";
       age.secrets.lighting-port-ha-token.file =
         lib.mkForce "${zigbeeTestAgenix}/lighting-port-ha-token.age";
+      # No network here, so cloudflared never connects: the state every
+      # deploy must survive.
+      age.secrets.cloudflared-home-assistant.file =
+        lib.mkForce "${zigbeeTestAgenix}/cloudflared-home-assistant.age";
 
       # Keep the real timer loaded and active while ensuring this composition
       # smoke never reaches external GitHub. Transaction behavior has its own VM.
@@ -289,6 +295,17 @@ pkgsSystem.testers.runNixOSTest {
     home_server.wait_for_unit("system-deploy.timer")
 
     home_server.succeed("systemctl show agenix.service -P Result | grep -Fx success")
+
+    # Without network the tunnel never connects. It must keep retrying and
+    # never end up failed, or every deploy would roll back while Cloudflare is
+    # unreachable.
+    tunnel_unit = "cloudflared-home-assistant.service"
+    home_server.wait_for_unit(tunnel_unit)
+    home_server.sleep(90)
+    home_server.succeed(f"systemctl show {tunnel_unit} -P SubState | grep -Fx running")
+    print("[diag] tunnel: " + home_server.succeed(
+        f"systemctl show {tunnel_unit} -P ActiveState -P NRestarts"
+    ))
     home_server.wait_until_succeeds("test -L '${physicalCoordinator}'", timeout=30)
     home_server.succeed("test -c '${physicalCoordinator}'")
     home_server.succeed(

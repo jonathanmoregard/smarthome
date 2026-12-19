@@ -2,8 +2,8 @@
 
 Home Assistant (HA) runs on home-server through the NixOS module in
 [`nixos/modules/home-assistant.nix`](../../nixos/modules/home-assistant.nix).
-Nix owns only infrastructure: the service, its built-in integrations, HACS and
-HTTPS access. Everything residents may want to change lives in HA's own state
+Nix owns only infrastructure: the service, its built-in integrations, HACS,
+HTTPS access and the public tunnel. Everything residents may want to change lives in HA's own state
 under `/var/lib/hass` and is changed in the web UI, without a pull request:
 accounts, home name, location and time zone, the MQTT connection, HACS
 integrations, and the lighting schedule with its helpers, scripts,
@@ -31,7 +31,10 @@ passphrase is inside this boundary until it is changed.
 From anywhere else, over the tailnet: <https://home-server.tailbebb40.ts.net>.
 Tailscale Serve terminates TLS with a certificate Tailscale issues for that
 name, so browsers accept a password and `Secure` cookies. Port 443 is open on
-`tailscale0` only and 8123 is never open there. Do not enable Funnel.
+`tailscale0` only and 8123 is never open there. The only public path is the
+Cloudflare Tunnel described in
+[Public endpoint](#public-endpoint-for-the-claude-connector); do not enable
+Tailscale Funnel.
 
 Be precise about what keeps 8123 off the tailnet, because the two address
 families are protected differently. Home Assistant binds the IPv4 wildcard,
@@ -99,6 +102,98 @@ are routinely killed by battery management — on Samsung set the app's battery
 use to Unrestricted and add it to "Never sleeping apps", or the away-from-home
 half will keep failing. The `mobile_app` integration is already enabled in
 Nix.
+
+## Public endpoint for the Claude connector
+
+The Claude apps (claude.ai, desktop, mobile) call MCP servers from
+Anthropic's cloud and accept only a public HTTPS endpoint, so a Cloudflare
+Tunnel publishes a narrow slice of Home Assistant on the Internet.
+`cloudflared` dials out to Cloudflare; no port is opened and Home Assistant
+stays on loopback. Cloudflare terminates TLS, so it sees these requests in
+the clear.
+
+Three layers decide what the Internet can reach:
+
+1. **The tunnel's path allowlist**, in Nix (`publicPaths` in
+   [`home-assistant.nix`](../../nixos/modules/home-assistant.nix)). Only the
+   connector's OAuth sign-in (`/.well-known/`, `/auth/`, and the files the
+   authorize page loads: `/frontend_latest/`, `/frontend_es5/`, `/static/`,
+   `/manifest.json`) and the MCP endpoint `/api/mcp/assist` reach Home
+   Assistant. Everything else, the REST and WebSocket APIs included, gets a
+   404 from the tunnel, so the token Claude holds can do no more than the
+   scripts exposed to Assist. `checks.ha-tunnel-ingress` runs the real
+   `cloudflared` against the rendered config to pin this. It deploys with
+   the host and needs no Cloudflare apply.
+2. **Cloudflare edge rules**, in [`cloudflare/`](../../cloudflare/main.tf)
+   (OpenTofu): `/auth/token` and `/api/mcp/assist` answer only Anthropic's
+   published outbound ranges; the login flow is rate-limited; Bot Fight Mode
+   and "Block AI bots" stay off, since both stop the connector (its
+   User-Agent is `Claude-User`).
+3. **Home Assistant's own login**: every account that can sign in has a long
+   password and two-factor authentication (Profile → Multi-factor
+   authentication modules → Authenticator app). Home Assistant cannot
+   require it, so check each account. The public slice still includes the
+   login page, so Home Assistant must stay current: bump `nixpkgs-system`
+   for security releases.
+
+Login banning (`http.ip_ban_enabled`) stays off. Bans are permanent, and the
+connector's OAuth discovery starts with an unauthenticated 401 from
+Anthropic's rotating addresses, so it could ban the connector itself.
+
+### Set it up once
+
+1. **Tunnel.** On an operator machine, with the zone's domain on Cloudflare:
+
+   ```console
+   nix shell nixpkgs#cloudflared --command cloudflared tunnel login
+   nix shell nixpkgs#cloudflared --command cloudflared tunnel create home-assistant
+   nix shell nixpkgs#cloudflared --command cloudflared tunnel route dns home-assistant <hostname>
+   ```
+
+   Encrypt `~/.cloudflared/<tunnel-id>.json` to the host recipient (see
+   [`secrets.md`](secrets.md)) as
+   `nixos/secrets/cloudflared-home-assistant.age`, keep the plaintext in
+   KeePass and shred the file. Put the tunnel ID in
+   `nixos/hosts/home-server/default.nix` and the hostname and zone ID in
+   `cloudflare/terraform.tfvars.json`; both are read from there.
+2. **Edge rules.** Create an API token (My Profile → API Tokens → Create
+   Token → Custom) scoped to the one zone with **Zone WAF: Edit**,
+   **Zone Settings: Edit** and **Bot Management: Edit**, kept in KeePass.
+   Then run `nix run .#cloudflare-apply`, review the plan, answer `yes`, and
+   commit `cloudflare/terraform.tfstate`. It holds only IDs, no secrets.
+   Re-run after any change under `cloudflare/`.
+3. **Home Assistant.**
+   1. Settings → System → Network → Home Assistant URL: set the
+      **Internet** URL to `https://<hostname>`. OAuth discovery
+      (`/.well-known/oauth-protected-resource`) answers only for a request
+      whose host and port match a configured URL, so without this the
+      connector cannot sign in (404). It stays out of YAML on purpose: any
+      core key there makes the whole general-settings page read-only. The
+      companion app keeps its own URLs, so this does not change how phones
+      connect.
+   2. Create a dedicated person and user, `claude`, **not** an
+      administrator, with a long password and two-factor authentication.
+   3. Settings → Voice assistants → Expose: turn **Expose new entities** off
+      and expose only the scripts meant for Claude. Exposure is global for
+      Assist, so anything exposed here is visible to every Assist client.
+   4. Settings → Devices & services → Add integration → Model Context
+      Protocol Server, with the Assist API.
+4. **Claude.** Customize → Connectors → Add custom connector, URL
+   `https://<hostname>/api/mcp/assist`, and choose Claude's published
+   identity for OAuth. Sign in as `claude` in a private window. In the
+   connector's permissions, set the alarm-deleting tool to **Always ask**,
+   and keep this connector out of chats that also use web or email
+   connectors.
+
+### Withdraw it
+
+Revoke Claude alone by deleting the `claude` user. To take the endpoint off
+the Internet, set `homeServer.homeAssistantTunnel = null` and deploy, then
+delete the tunnel (`cloudflared tunnel delete home-assistant`) and its DNS
+record, and run `nix run .#cloudflare-apply -- -destroy`.
+
+Do not enable Tailscale Funnel: it would publish all of Home Assistant,
+around every layer above.
 
 ## First-time setup
 

@@ -9,6 +9,11 @@ Only ciphertext belongs in Git. The production secrets are:
    Assistant token; decrypted to `/run/agenix/lighting-port-ha-token` with mode
    `0400`, owned by `lighting-port`. See
    [below](#home-assistant-token-for-the-lighting-port).
+3. `nixos/secrets/cloudflared-home-assistant.age`, the Cloudflare Tunnel's
+   credentials JSON; decrypted to `/run/agenix/cloudflared-home-assistant`
+   with mode `0400`, owned by root, and handed to `cloudflared` through
+   systemd `LoadCredential`. See
+   [Public endpoint](home-assistant.md#public-endpoint-for-the-claude-connector).
 
 The physical host age recipient is committed in
 [`deployment-identity.nix`](../../nixos/hosts/home-server/deployment-identity.nix).
