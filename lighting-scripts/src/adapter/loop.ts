@@ -41,7 +41,7 @@ import { BRIDGE_SENSOR, decodeObserved, observedSwitch } from './codecs/observed
 import type { EntityState } from './ha-client.ts';
 import type { Observed } from './reconcile.ts';
 import {
-  afterSend, ANNOUNCE_HOLD, backOn, forgotten, inDoubt, unheard, landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, reportedChanged,
+  afterSend, ANNOUNCE_HOLD, backOn, forgotten, holdsKept, inDoubt, nextAnswerDue, unheard, landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, reportedChanged,
   supersededAfter, switchesForgotten, switchesSeen, unexplained, unparked,
 } from './reconcile.ts';
 import type { Beliefs, Outcome, Send, Superseded } from './reconcile.ts';
@@ -169,6 +169,10 @@ export type Turn = {
   errors: readonly string[];
   /** The outputs, by their place, after which the journal is saved: each bulb's publish, so a crash loses no send. */
   journalled: readonly number[];
+  /** The bulbs this turn parked for their silence (`unheard`, reconcile.ts), before any send: each is said once, as a send's park is. */
+  silenced: readonly BulbId[];
+  /** The bulbs whose own topic was heard this run: each send to one is owed its answer (`nextAnswerDue`, reconcile.ts). */
+  listened: readonly BulbId[];
   /** The outbox's writes the turn makes, each with its output's place. */
   writing: readonly { entry: Entry; output: number }[];
 };
@@ -206,9 +210,10 @@ export function afterOutputs(turn: Turn, failed: readonly boolean[]): Settled {
     });
     beliefs = afterSend(beliefs, send, outcomeIn(send, lost), turn.now);
   }
-  const wakeAt = [turn.nextChange, turn.heldUntil, nextRetry(beliefs, turn.now), nextTry(outbox, turn.now)].reduce<Instant | undefined>((first, at) =>
+  const wakeAt = [turn.nextChange, turn.heldUntil, nextRetry(beliefs, turn.now), nextTry(outbox, turn.now),
+    nextAnswerDue(beliefs, new Set(turn.listened), turn.now)].reduce<Instant | undefined>((first, at) =>
     at === undefined || (first !== undefined && first <= at) ? first : at, undefined);
-  const parked = newlyParked(turn.state.beliefs, beliefs);
+  const parked = [...turn.silenced, ...newlyParked(turn.state.beliefs, beliefs)];
   // A bulb given up on is most often switched off at the wall: said once, for the host's info log (owner, 2026-11-20).
   const notes = [...parked.map(bulb => `lighting: ${bulb} is parked: it does not take what it is sent; left until it comes back on or its light changes`),
     ...newlyParkedSwitches(turn.state.beliefs, beliefs).map(plug =>
@@ -308,6 +313,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   const writing = due.map((entry, output) => ({ entry, output }));
 
   let beliefs = kept.kind === 'running' ? kept.state.beliefs : kept.beliefs;
+  const startBeliefs = beliefs, listened = entriesOf(reported.heard ?? {}).map(([bulb]) => bulb);
   // Home Assistant back, or a start, unparks: a park the journal kept does not outlive a restart.
   if (input.kind === 'reconnected' || input.kind === 'started') beliefs = unparked(beliefs);
   // What the port sent a room before it was handed over says nothing: the old scripts drove it meanwhile.
@@ -322,7 +328,10 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // An announce is sent once Zigbee2MQTT's republish of the bulb's cached report is past (ANNOUNCE_HOLD, reconcile.ts).
   if (input.kind === 'bulb announced') beliefs = backOn(beliefs, [input.bulb], toInstant(now + ANNOUNCE_HOLD));
   // A send the bulb never answered on its own topic failed, whatever its report, maybe a cache, shows (2026-12-19).
+  const beforeSilence = beliefs;
   beliefs = unheard(beliefs, reported.heard ?? {}, now);
+  const silenced = newlyParked(beforeSilence, beliefs);
+  beliefs = holdsKept(startBeliefs, beliefs, now);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
   // A person's or a control's change: the turn's messages, or a block light's save, which moves the lamps with none.
@@ -358,7 +367,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   const next: AdapterState = {
     model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded, firmware, actedAt,
   };
-  return { state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing };
+  return { state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing, silenced, listened };
 }
 
 /** The plant lights the Model holds a range rule or a lighting switch overlay for: both ignored, one kind per plug (spec 3.7.4). */

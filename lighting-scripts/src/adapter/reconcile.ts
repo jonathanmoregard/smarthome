@@ -238,6 +238,41 @@ export function forgotten(beliefs: Beliefs, bulbs: readonly BulbId[]): Beliefs {
 }
 
 /**
+ * The beliefs with each silent send failed: a `sent` bulb whose topic was heard this run (`heard`, the last message on
+ * each bulb's own Zigbee2MQTT topic, by our clock), heard nothing on it since the send, and is {@link REPORT_WAIT} past
+ * settling. Zigbee2MQTT publishes a bulb's state after every set it delivered, and nothing after one it could not, so
+ * the report, which may be the cache it republished on the bulb's announce, says nothing of the send. The failure joins
+ * those before it: retried on the backoff ({@link retryAt}), as a failed publish is, the fifth in a row parking the bulb. A bulb never heard this
+ * run may not be listened to, and keeps the report wait; the candle's start alone publishes no state.
+ */
+export function unheard(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, now: Instant): Beliefs {
+  const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
+  for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
+    const last = heard[bulb];
+    if (belief.kind !== 'sent' || belief.quiet === true || last === undefined || last >= belief.sentAt) continue;
+    if (now < belief.settlesAt + REPORT_WAIT) continue;
+    const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
+    bulbs[bulb] = attempts === undefined ? { kind: 'parked', lastSent: belief.shows }
+      : { kind: 'retrying', shows: undefined, attempts, retryAt: retryAt(now, attempts) };
+  }
+  return { ...beliefs, bulbs };
+}
+
+/**
+ * The beliefs with each announce's hold that `before` held and `now` has not reached kept: a report or lamp change
+ * within the hold makes the bulb back on or forgets it, which would send it before Zigbee2MQTT's republish is past.
+ */
+export function holdsKept(before: Beliefs, after: Beliefs, now: Instant): Beliefs {
+  let kept = after;
+  for (const [bulb, belief] of entriesOf(before.bulbs)) {
+    if (belief.kind !== 'back on' || belief.heldUntil === undefined || now >= belief.heldUntil) continue;
+    const next = after.bulbs[bulb];
+    if (next === undefined || next.kind === 'back on') kept = backOn(kept, [bulb], belief.heldUntil);
+  }
+  return kept;
+}
+
+/**
  * The beliefs with `bulbs` back on: each is owed its light with the short fade, and is no longer parked; from
  * `heldUntil` when given (an announce, {@link ANNOUNCE_HOLD}).
  */
@@ -248,23 +283,13 @@ export function backOn(beliefs: Beliefs, bulbs: readonly BulbId[], heldUntil?: I
 }
 
 /**
- * The beliefs with each silent send failed: a `sent` bulb whose topic was heard this run (`heard`, the last message on
- * each bulb's own Zigbee2MQTT topic, by our clock), heard nothing on it since the send, and is {@link REPORT_WAIT} past
- * settling. Zigbee2MQTT publishes a bulb's state after every set it delivered, and nothing after one it could not, so
- * the report, which may be the cache it republished on the bulb's announce, says nothing of the send. The failure joins
- * those before it: retried at once, then on the backoff, the fifth in a row parking the bulb. A bulb never heard this
- * run may not be listened to, and keeps the report wait; the candle's start alone publishes no state.
+ * When the first send to a bulb heard this run (`listened`) is owed its answer: {@link REPORT_WAIT} past settling, the
+ * turn that finds it silent ({@link unheard}). The candle's start alone is owed none.
  */
-export function unheard(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, now: Instant): Beliefs {
-  const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
-  for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
-    const last = heard[bulb];
-    if (belief.kind !== 'sent' || belief.quiet === true || last === undefined || last >= belief.sentAt) continue;
-    if (now < belief.settlesAt + REPORT_WAIT) continue;
-    const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
-    bulbs[bulb] = attempts === undefined ? { kind: 'parked', lastSent: belief.shows } : { kind: 'retrying', shows: undefined, attempts, retryAt: now };
-  }
-  return { ...beliefs, bulbs };
+export function nextAnswerDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): Instant | undefined {
+  const due = entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => belief.kind === 'sent' && belief.quiet !== true && listened.has(bulb)
+    && belief.settlesAt + REPORT_WAIT > now ? [belief.settlesAt + REPORT_WAIT] : []);
+  return due.length === 0 ? undefined : instantOrThrow(Math.min(...due));
 }
 
 /**

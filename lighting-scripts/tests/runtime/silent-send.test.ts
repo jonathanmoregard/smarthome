@@ -5,7 +5,7 @@ import { publishes } from '../../src/adapter/encode.ts';
 import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
 import type { Beliefs, Observed, Send } from '../../src/adapter/reconcile.ts';
 import {
-  afterSend, ANNOUNCE_HOLD, backOn, inDoubt, MANUAL_FADE, MAX_ATTEMPTS, NO_BELIEFS, nextPlan, REPORT_WAIT, SETTLE_MARGIN, unheard,
+  afterSend, ANNOUNCE_HOLD, backOn, inDoubt, MANUAL_FADE, MAX_ATTEMPTS, NO_BELIEFS, nextPlan, REPORT_WAIT, RETRY_FIRST, SETTLE_MARGIN, unheard,
 } from '../../src/adapter/reconcile.ts';
 import type { Config } from '../../src/domain/config.ts';
 import type { BulbId } from '../../src/domain/types/ids.ts';
@@ -42,15 +42,17 @@ function sentOff(beliefs: Beliefs, now: Instant): { beliefs: Beliefs; sends: Sen
   return { beliefs: after, sends };
 }
 
-test('a send the bulb never answered on its own topic is a failed send, retried at once', () => {
+test('a send the bulb never answered on its own topic is a failed send, retried on the backoff', () => {
   // Break: silence past the report wait counts as an answer, the stale off shows the target, and the bulb stays lit.
   const { beliefs, sends } = sentOff(backOn(NO_BELIEFS, [bulbB1]), at(0));
   assert.equal(sends.length, 1, 'the back-on bulb is sent its off');
   const heard = { [bulbB1]: at(-30) };
   assert.equal(unheard(beliefs, heard, at(5)).bulbs[bulbB1]?.kind, 'sent', 'within the wait: still waited for');
   const failed = unheard(beliefs, heard, waited(0));
-  assert.deepEqual(failed.bulbs[bulbB1], { kind: 'retrying', shows: undefined, attempts: 1, retryAt: waited(0) });
-  assert.equal(nextPlan(TARGET, config, STALE_OFF, failed, waited(0)).sends.length, 1, 'sent again although its report shows off');
+  const due = toInstant(waited(0) + RETRY_FIRST);
+  assert.deepEqual(failed.bulbs[bulbB1], { kind: 'retrying', shows: undefined, attempts: 1, retryAt: due });
+  assert.equal(nextPlan(TARGET, config, STALE_OFF, failed, waited(0)).sends.length, 0, 'not before its retry');
+  assert.equal(nextPlan(TARGET, config, STALE_OFF, failed, due).sends.length, 1, 'sent again although its report shows off');
 });
 
 test('a send the bulb answered on its own topic is believed', () => {
@@ -75,6 +77,7 @@ test('a bulb silent on every send is parked on the fifth, not sent forever', () 
     beliefs = sentOff(beliefs, at(now)).beliefs;
     now += MANUAL_FADE + SETTLE_MARGIN + REPORT_WAIT + 61;
     beliefs = unheard(beliefs, heard, at(now));
+    now += 61;
   }
   assert.equal(beliefs.bulbs[bulbB1]?.kind, 'parked');
 });
