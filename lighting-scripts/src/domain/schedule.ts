@@ -53,8 +53,8 @@ export type BlockPosition = {
  * evening, or after midnight when their time is before noon. Day takes its
  * weekend time on Saturday and Sunday mornings; cosy and night take theirs on
  * Friday and Saturday evenings, so a night past midnight into Saturday is
- * Friday's. A block fades into the next over the next block's fade, ending at
- * its start; a fade of zero minutes, or into the block already current, is no fade.
+ * Friday's. A block fades into the next over the next block's fade, from its start instant on,
+ * ending at the next start; a fade of zero minutes, or into the block already current, is no fade.
  */
 export function blockPosition(config: Config, room: RoomId | undefined, now: Instant): BlockPosition {
   const today = localParts(now, config.timezone);
@@ -76,7 +76,7 @@ export function blockPosition(config: Config, room: RoomId | undefined, now: Ins
   const left = nextStart === undefined ? undefined : nextStart - now;
   const stepEnd = stepEndOf(now, stepOffset(config, room));
   const aim = nextStart === undefined ? stepEnd : instantOrThrow(Math.min(stepEnd, nextStart));
-  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left < nextFade && next !== started
+  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left <= nextFade && next !== started
     ? { into: next, progress: progressOrThrow(Math.max(0, 1 - (nextStart - aim) / nextFade)), until: aim }
     : undefined;
   return {

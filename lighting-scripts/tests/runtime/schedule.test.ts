@@ -449,3 +449,11 @@ test('a fade shorter than its room\'s offset keeps its whole length', () => {
   const house = config(blocks => { blocks.day.fade = toMinutes(1); }, { [roomA]: plainRoom, [roomB]: plainRoom });
   assert.deepEqual(blockPosition(house, roomB, t('2026-11-23T06:59:30Z')).fade, { into: 'day', progress: 1, until: t('2026-11-23T07:00:00Z') });
 });
+
+test("a look at a fade's start instant is inside the fade, and asks for the step's end", () => {
+  // Review r3 (pre-existing). Break: at the fade's start exactly there is no fade, and no next fade start either, so
+  // the next look is asked for at the block's start and the room skips its fade. The host's wake can land on it.
+  const house = config();
+  assert.deepEqual(blockPosition(house, undefined, t('2026-11-23T06:40:00Z')).fade, { into: 'day', progress: 0.25, until: t('2026-11-23T06:45:00Z') });
+  assert.ok(scheduleChanges(house, t('2026-11-23T06:40:00Z')).includes(t('2026-11-23T06:45:00Z')));
+});
