@@ -316,8 +316,8 @@ function clamp(value: number, low: number, high: number): number {
  * and room power over whether a lit lamp is on.
  *
  * Rules that replace the old plumbing:
- * 1. A lamp's transition is a scheduled fade over 60 s while its stage is
- *    moving, and manual otherwise.
+ * 1. A lamp's transition is a scheduled fade over what is left of its step
+ *    (to the step's end) while its stage is moving, and manual otherwise.
  * 2. A lit light with no colour takes its room's colour for the block it is
  *    in. With none there, it takes the colour of the newest earlier block that
  *    has one for the lamp. With none in any block it has no colour, and each

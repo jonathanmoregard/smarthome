@@ -558,7 +558,7 @@ test('the synthetic house with its overlays has a light for every lamp and a pow
 test("nextChange is the room's next fade step during a fade, else the next fade start, wake time or reset", () => {
   // Break: a fade is not stepped at its room's step ends, or a start, a wake or a reset falling due is missed.
   const plain = house();
-  assert.equal(nextChange(plain, at('12:00:30')), at('16:45:00'));
+  assert.equal(nextChange(plain, at('12:00:30')), at('16:46:40'), "room A's first step into its 16:45 fade");
   assert.equal(nextChange(plain, at('16:50:10')), at('16:51:40'), "room A's step end");
   const waking = house(m => { m.config.rooms[roomB]!.wakeLight = { at: at('06:00:00', 22), fade: toMinutes(30) }; });
   assert.equal(nextChange(waking, at('23:00:00')), at('06:00:00', 22));
