@@ -24,6 +24,8 @@ let
         | age -r "$recipient" -o "$out/zigbee2mqtt-network-key.age"
       printf '%s\n' 'lighting-port-test-token' \
         | age -r "$recipient" -o "$out/lighting-port-ha-token.age"
+      printf '%s' '{"AccountTag":"00000000000000000000000000000000","TunnelSecret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","TunnelID":"00000000-0000-0000-0000-000000000000"}' \
+        | age -r "$recipient" -o "$out/cloudflared-home-assistant.age"
     '';
   mqttUsernameAssertion = username:
     let
@@ -148,6 +150,8 @@ pkgsSystem.testers.runNixOSTest {
         lib.mkForce "${zigbeeTestAgenix}/zigbee2mqtt-network-key.age";
       age.secrets.lighting-port-ha-token.file =
         lib.mkForce "${zigbeeTestAgenix}/lighting-port-ha-token.age";
+      age.secrets.cloudflared-home-assistant.file =
+        lib.mkForce "${zigbeeTestAgenix}/cloudflared-home-assistant.age";
 
       # Keep the real timer loaded and active, but out of this run's window.
       # Production fires at OnBootSec=3min, inside the ~9 minutes this VM takes,

@@ -9,6 +9,30 @@ let
   lanInterface = config.homeServer.homeAssistantLanInterface;
   lanEnabled = lanInterface != null;
 
+  tunnel = config.homeServer.homeAssistantTunnel;
+
+  # What the Internet may reach through the tunnel: the claude.ai connector's
+  # OAuth sign-in (discovery, the authorize page and the files it loads, the
+  # login flow, the token endpoint) and the MCP endpoint. Everything else,
+  # the REST and WebSocket APIs included, gets the tunnel's 404, so the
+  # connector's token can do no more than the scripts exposed to Assist.
+  # Go regexp, matched unanchored against the URL path.
+  publicPaths =
+    "^/(auth/|\\.well-known/|api/mcp/assist$|frontend_latest/|frontend_es5/|static/|manifest\\.json$)";
+
+  tunnelConfig = pkgs.writeText "cloudflared-home-assistant.json" (builtins.toJSON {
+    tunnel = tunnel.id;
+    credentials-file = "/run/credentials/cloudflared-home-assistant.service/credentials.json";
+    ingress = [
+      {
+        inherit (tunnel) hostname;
+        path = publicPaths;
+        service = "http://127.0.0.1:8123";
+      }
+      { service = "http_status:404"; }
+    ];
+  });
+
   # Wraps a group of cards in one framed card; the lighting-schedule
   # dashboard uses it to box each room. Not in nixpkgs; the release is a
   # single plain JS file, so there is nothing to build.
@@ -55,13 +79,40 @@ in
       Wired LAN interface on which Home Assistant's plain-HTTP port is
       reachable, so household phones keep working when Tailscale does not.
       Null keeps Home Assistant's port loopback-only, reachable solely
-      through Tailscale Serve and Funnel. Never name `tailscale0` here: the tailnet is served
-      over TLS by Tailscale Serve, and opening plain HTTP there would undo
-      that.
+      through Tailscale Serve and the Cloudflare Tunnel. Never name
+      `tailscale0` here: the tailnet is served over TLS by Tailscale Serve,
+      and opening plain HTTP there would undo that.
     '';
   };
 
-  config = {
+  options.homeServer.homeAssistantTunnel = lib.mkOption {
+    type = lib.types.nullOr (lib.types.submodule {
+      options = {
+        id = lib.mkOption {
+          type = lib.types.str;
+          description = "Tunnel UUID, from `cloudflared tunnel create`.";
+        };
+        hostname = lib.mkOption {
+          type = lib.types.str;
+          example = "ha.example.com";
+          description = "Public hostname routed to the tunnel.";
+        };
+        credentialsFile = lib.mkOption {
+          type = lib.types.path;
+          description = "Runtime path of the tunnel's credentials JSON.";
+        };
+      };
+    });
+    default = null;
+    description = ''
+      Cloudflare Tunnel that publishes the claude.ai connector's paths of
+      Home Assistant on the Internet. Null publishes nothing.
+      docs/home-server/home-assistant.md.
+    '';
+  };
+
+  config = lib.mkMerge [
+  {
     services.home-assistant = {
       enable = true;
       configDir = stateDir;
@@ -72,7 +123,7 @@ in
         "mobile_app"
         "backup"
         # Model Context Protocol server, the claude.ai connector's way in
-        # through Funnel. docs/home-server/home-assistant.md.
+        # through the Cloudflare Tunnel. docs/home-server/home-assistant.md.
         "mcp_server"
         # Onboarding creates config entries for these; without their Python
         # deps they fail with ModuleNotFoundError (gtts, radios).
@@ -113,7 +164,8 @@ in
         homeassistant.time_zone = null;
 
         # Without a LAN interface this is loopback only, and the sole ways in
-        # are Tailscale Serve and Funnel below, which terminate TLS.
+        # are Tailscale Serve and the Cloudflare Tunnel below, both of which
+        # proxy from loopback.
         #
         # With one, only the IPv4 wildcard widens; IPv6 stays on loopback. A
         # per-interface firewall rule does not restrict the source address, and
@@ -152,8 +204,7 @@ in
     # for `<node>.<tailnet>.ts.net`. Serve listens on tailscale0:443 only. Port
     # 8123 is opened on the wired LAN alone, so plain HTTP never reaches the
     # tailnet. Needs "HTTPS Certificates" enabled once in the Tailscale admin
-    # console. Funnel traffic needs no port here: tailscaled receives it from
-    # Tailscale's relays and proxies it to 127.0.0.1:8123 itself.
+    # console. The Cloudflare Tunnel needs no port: cloudflared dials out.
     networking.firewall.interfaces = lib.mkMerge [
       { tailscale0.allowedTCPPorts = [ 443 ]; }
       (lib.mkIf lanEnabled { ${lanInterface}.allowedTCPPorts = [ 8123 ]; })
@@ -214,7 +265,7 @@ in
       ];
 
     systemd.services.tailscale-serve-home-assistant = lib.mkIf config.services.tailscale.enable {
-      description = "Serve Home Assistant over HTTPS on the tailnet and publish it via Funnel";
+      description = "Serve Home Assistant over HTTPS on the tailnet";
       wantedBy = [ "multi-user.target" ];
       after = [ "tailscaled.service" "home-assistant.service" ];
       wants = [ "tailscaled.service" ];
@@ -233,17 +284,38 @@ in
           echo "tailscale serve not ready (node not enrolled or HTTPS certificates disabled?); retrying in 30s" >&2
           sleep 30
         done
-        # Then publish the same 443 handler on the Internet, because claude.ai
-        # connectors call from Anthropic's cloud and accept only a public
-        # HTTPS endpoint. In the same script, after Serve, because `tailscale
-        # serve` on 443 withdraws Funnel there: two units would race. A
-        # tailnet policy without the `funnel` node attribute leaves tailnet
-        # Serve working while this retries.
-        until timeout 30 tailscale funnel --bg --yes --https=443 http://127.0.0.1:8123; do
-          echo "tailscale funnel not ready (no funnel node attribute in the tailnet policy?); retrying in 60s" >&2
-          sleep 60
+      '';
+    };
+  }
+
+  (lib.mkIf (tunnel != null) {
+    # Its own unit rather than services.cloudflared: switch-to-configuration
+    # counts a unit waiting to auto-restart as failed, and cloudflared exits
+    # on errors such as bad credentials, so a deploy would roll back. The
+    # retry stays inside the unit instead, like the Serve unit above.
+    environment.etc."cloudflared/home-assistant.json".source = tunnelConfig;
+
+    systemd.services.cloudflared-home-assistant = {
+      description = "Publish the claude.ai connector's paths of Home Assistant via Cloudflare Tunnel";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network-online.target" "home-assistant.service" ];
+      wants = [ "network-online.target" ];
+      serviceConfig = {
+        Type = "simple";
+        DynamicUser = true;
+        LoadCredential = [ "credentials.json:${tunnel.credentialsFile}" ];
+        Restart = "always";
+        RestartSec = 30;
+      };
+      unitConfig.StartLimitIntervalSec = 0;
+      script = ''
+        while true; do
+          ${lib.getExe pkgs.cloudflared} tunnel --config=${tunnelConfig} --no-autoupdate run \
+            || echo "cloudflared exited ($?); retrying in 30s" >&2
+          sleep 30
         done
       '';
     };
-  };
+  })
+  ];
 }

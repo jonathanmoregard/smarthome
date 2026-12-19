@@ -24,6 +24,8 @@ let
       | age -r "$recipient" -o "$out/zigbee2mqtt-network-key.age"
     printf '%s\n' 'lighting-port-test-token' \
       | age -r "$recipient" -o "$out/lighting-port-ha-token.age"
+    printf '%s' '{"AccountTag":"00000000000000000000000000000000","TunnelSecret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","TunnelID":"00000000-0000-0000-0000-000000000000"}' \
+      | age -r "$recipient" -o "$out/cloudflared-home-assistant.age"
   '';
 
   hydratorSeam = pkgs.writeShellApplication {
@@ -114,6 +116,9 @@ in
       # failed unit.
       age.secrets.lighting-port-ha-token.file =
         mkForce "${testAgenix}/lighting-port-ha-token.age";
+      # Like the lighting port, the tunnel cannot reach Cloudflare here.
+      age.secrets.cloudflared-home-assistant.file =
+        mkForce "${testAgenix}/cloudflared-home-assistant.age";
       age.secrets.home-server-cd-secret = {
         file = "${testAgenix}/home-server-cd-secret.age";
         owner = "root";

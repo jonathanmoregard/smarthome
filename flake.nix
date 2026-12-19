@@ -34,6 +34,14 @@
         )
       );
       pairZigbee = pkgs.callPackage ./nix/pair-zigbee.nix { };
+      # OpenTofu with the Cloudflare provider pinned by nixpkgs-system, so a
+      # provider bump arrives with the OS bump and its checks.
+      tofu = pkgsSystem.opentofu.withPlugins (p: [ p.cloudflare_cloudflare ]);
+      cloudflareApply = pkgsSystem.writeShellApplication {
+        name = "cloudflare-apply";
+        runtimeInputs = [ tofu pkgsSystem.git ];
+        text = builtins.readFile ./cloudflare/apply.sh;
+      };
     in
     {
       packages.${system} = {
@@ -45,6 +53,11 @@
           type = "app";
           program = pkgs.lib.getExe pairZigbee;
           meta.description = pairZigbee.meta.description;
+        };
+        cloudflare-apply = {
+          type = "app";
+          program = pkgsSystem.lib.getExe cloudflareApply;
+          meta.description = "Apply the Cloudflare edge rules in cloudflare/";
         };
       };
 
@@ -138,6 +151,14 @@
           inherit pkgs;
           script = ./nixos/modules/zigbee2mqtt-watchdog.sh;
           driver = ./nixos/tests/zigbee2mqtt-watchdog.sh;
+        };
+        cloudflare = pkgsSystem.runCommand "cloudflare-validate" { } ''
+          HOME=$TMPDIR ${pkgsSystem.bash}/bin/bash ${./cloudflare/validate.sh} \
+            ${tofu}/bin/tofu ${./cloudflare} && touch $out
+        '';
+        ha-tunnel-ingress = import ./nixos/tests/ha-tunnel-ingress.nix {
+          inherit pkgsSystem;
+          host = self.nixosConfigurations.home-server;
         };
         hydrator = import ./nixos/tests/hydrator.nix {
           inherit pkgs;

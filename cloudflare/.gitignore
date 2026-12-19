@@ -1,0 +1,4 @@
+# Provider install and lock: the provider comes from Nix, pinned by the flake.
+/.terraform/
+/.terraform.lock.hcl
+/terraform.tfstate.backup
