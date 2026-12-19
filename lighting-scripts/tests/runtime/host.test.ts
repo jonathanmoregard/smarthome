@@ -321,7 +321,7 @@ test("a plug event with the power the last look saw runs no turn", async () => {
 test("our own switching's landing closes the send and sends nothing", async () => {
   // Owner Q6. Break: our landing, seen against the last look (off), is taken for the plug's own button and held; or
   // the send stays open after the plug shows it.
-  const { ha, host, journal, timers, reports } = await plugHost('22:13:00', 'off');
+  const { ha, host, journal, timers, reports } = await plugHost('22:10:40', 'off');
   assert.deepEqual(plugSwitched(ha).map(call => call.service), ['homeassistant.turn_on'], "control: the cosy fade's range wants the plug on");
   assert.equal(loadBeliefs(journal.saved.at(-1)).switches[toSwitchId(PLUG_A)]?.kind, 'open', 'control: our send is open');
   const turns = timers.set.length, calls = ha.calls.length;
@@ -336,7 +336,7 @@ test("a plug sent on, seen on, then seen off: the off is its own button", async 
   // Owner Q6; replaces the press read from Home Assistant's `last_changed` between our send and the next look. Break:
   // the off is read against our send (still open, or the look before it), taken for the plug not yet switched, and
   // the on is sent again.
-  const { ha, host, reports } = await plugHost('22:13:00', 'off');
+  const { ha, host, reports } = await plugHost('22:10:40', 'off');
   await reports(plugState('on'));
   assert.deepEqual(plugHolds(ha), [], 'control: our landing is no press');
   await reports(plugState('off'));

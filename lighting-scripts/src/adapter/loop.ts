@@ -414,15 +414,15 @@ function sharedLighting(lighting: LightingState, config: Config, share: Share): 
 
 /**
  * How long after a person's or a control's change its sends go out at once: past a send held for MIN_GAP. The window
- * is the house's, so a minute's tick inside it sends every fading lamp's step at once too; kept short, that is rare,
- * and the step is one minute's worth of the fade.
+ * is the house's, so a room's step falling inside it sends that room's fading lamps' step at once too; kept short,
+ * that is rare (the rooms step apart), though the step is five minutes' worth of the fade.
  */
 const ACTED_WINDOW = 2;
 
 /**
  * The target with a running fade's step sent at once while a person's or a control's change is fresh: a remote press,
- * a dashboard change or a room switched on during the evening fade otherwise went out over the step's 60 s and took a
- * minute to land (2026-12-03). The next minute's step fades again from there.
+ * a dashboard change or a room switched on during the evening fade otherwise went out over the rest of the step and
+ * took that long to land (2026-12-03). The next step fades again from there.
  */
 function actedNow(lighting: LightingState, actedAt: Instant | undefined, now: Instant): LightingState {
   if (actedAt === undefined || now - actedAt >= ACTED_WINDOW) return lighting;

@@ -373,48 +373,48 @@ test('a switch we just switched is not a button press', () => {
   assert.equal(house.turn('12:02:00', { kind: 'tick' }).state.model.overlays.switches[plugA], undefined);
 });
 
-test('live 2026-12-02: looks inside a fade\'s minute send its lamps nothing; the next minute\'s tick sends the next step', () => {
-  // Break: each look inside a minute (a bulb's report, a wake, a retry) finds the fade a little further on and sends
+test('live 2026-12-02: looks inside a fade\'s step send its lamps nothing; the step\'s end sends the next step', () => {
+  // Break: each look inside a step (a bulb's report, a wake, a retry) finds the fade a little further on and sends
   // it again, about one group broadcast a second per fading lamp, until the coordinator refuses broadcasts (BUSY)
-  // and a remote's press waits behind them.
+  // and a remote's press waits behind them. Room A steps 100 s past the five-minute grid: 16:56:40, 17:01:40, ...
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
-  house.turn('16:55:00', { kind: 'tick' });
-  for (const time of ['16:55:01', '16:55:02', '16:55:10', '16:55:30', '16:55:59']) {
+  house.turn('16:56:40', { kind: 'tick' });
+  for (const time of ['16:56:41', '16:56:42', '16:57:00', '16:59:30', '17:01:39']) {
     assert.deepEqual(publishedTo(house.turn(time, { kind: 'wake' }), bulbA3), [], `nothing at ${time}`);
   }
-  assert.equal(publishedTo(house.turn('16:56:00', { kind: 'tick' }), bulbA3).length, 1, 'the next tick sends the next step');
+  assert.equal(publishedTo(house.turn('17:01:40', { kind: 'tick' }), bulbA3).length, 1, "the step's end sends the next step");
 });
 
-test('a remote press inside a fade\'s minute goes out in that turn', () => {
+test('a remote press inside a fade\'s step goes out in that turn', () => {
   // Break: a press during a fade waits for the fade's next step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
-  house.turn('16:55:00', { kind: 'tick' });
+  house.turn('16:56:40', { kind: 'tick' });
   const before = lightOrThrow(house, bulbA3);
-  const turn = house.turn('16:55:02', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  const turn = house.turn('16:56:42', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
   assert.equal(publishedTo(turn, bulbA3).length, 1);
   const after = lightOrThrow(house, bulbA3);
   assert.ok(before.power === 'on' && after.power === 'on' && after.level > before.level, 'the press brightened the lamp');
-  assert.deepEqual(transitionsOf(publishedTo(turn, bulbA3)), [0.2], 'the press shows at once, not over the fade\'s 60 s');
-  const next = house.turn('16:56:00', { kind: 'tick' });
-  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
+  assert.deepEqual(transitionsOf(publishedTo(turn, bulbA3)), [0.2], 'the press shows at once, not over the fade\'s step');
+  const next = house.turn('17:01:40', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [300], 'the next step fades again, over its five minutes');
 });
 
-test('a press held past the minute still shows at once', () => {
-  // Review r1. Break: a press held for MIN_GAP into the next minute goes out over the fade's 60 s.
+test('a press held past the step still shows at once', () => {
+  // Review r1. Break: a press held for MIN_GAP into the next step goes out over the fade's step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
-  house.turn('16:55:00', { kind: 'tick' });
-  house.turn('16:55:59.200', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
-  const held = house.turn('16:55:59.800', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  house.turn('16:51:40', { kind: 'tick' });
+  house.turn('16:56:39.200', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
+  const held = house.turn('16:56:39.800', bridged('ls_remote_command', { command: 'up', area: roomA, source: 'remote-a' }));
   assert.deepEqual(publishedTo(held, bulbA3), [], 'the second press waits out the gap');
-  const tick = house.turn('16:56:00.200', { kind: 'tick' });
+  const tick = house.turn('16:56:40.200', { kind: 'tick' });
   assert.deepEqual(transitionsOf(publishedTo(tick, bulbA3)), [0.2]);
 });
 
 test('a room switched on during a fade comes on at once', () => {
-  // Review r1. Break: the room's lamps come on over the fade's 60 s.
+  // Review r1. Break: the room's lamps come on over the fade's step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:54:00', { kind: 'tick' });
@@ -422,8 +422,8 @@ test('a room switched on during a fade comes on at once', () => {
   house.turn('16:55:00', { kind: 'tick' });
   const on = house.turn('16:55:02', bridged('ls_remote_command', { command: 'toggle', area: roomA, source: 'remote-a' }));
   assert.deepEqual(transitionsOf(publishedTo(on, bulbA3)), [0.2]);
-  const next = house.turn('16:56:00', { kind: 'tick' });
-  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [60], 'the next step fades again');
+  const next = house.turn('16:56:40', { kind: 'tick' });
+  assert.deepEqual(transitionsOf(publishedTo(next, bulbA3)), [300], 'the next step fades again, over its five minutes');
 });
 
 test("a block light's save during a fade shows at once", () => {

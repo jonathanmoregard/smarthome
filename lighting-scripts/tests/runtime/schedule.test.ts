@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { BlockSchedule, Config, Room, RoomBlock } from '../../src/domain/config.ts';
 import type { EffectName } from '../../src/domain/effect.ts';
-import { blockLight, blockPosition, sceneBetween, scheduledStage, wakeStage } from '../../src/domain/schedule.ts';
+import { blockLight, blockPosition, FADE_STEP, sceneBetween, scheduleChanges, scheduledStage, wakeStage } from '../../src/domain/schedule.ts';
 import type { RoomId } from '../../src/domain/types/ids.ts';
 import type { Colour, SceneLight } from '../../src/domain/types/light.ts';
 import type { Instant } from '../../src/domain/types/time.ts';
@@ -92,7 +92,8 @@ test('the fade begins its minutes before the start', () => {
   const house = config(blocks => { blocks.day.fade = toMinutes(20); });
   const inFade = blockPosition(house, undefined, t('2026-11-23T06:50:00Z'));
   assert.equal(inFade.current, 'night');
-  assert.deepEqual(inFade.fade, { into: 'day', progress: toProgress(0.5) });
+  // 06:50 is half way; its step runs to 06:55 and aims at three quarters.
+  assert.deepEqual(inFade.fade, { into: 'day', progress: toProgress(0.75), until: t('2026-11-23T06:55:00Z') });
   assert.equal(inFade.lastFadeStart, t('2026-11-23T06:40:00Z'));
   const before = blockPosition(house, undefined, t('2026-11-23T06:39:00Z'));
   assert.equal(before.fade, undefined);
@@ -126,7 +127,7 @@ test('with no start in reach the default block holds, since no start', () => {
   const position = blockPosition(house, undefined, t('2026-11-23T12:00:00Z'));
   assert.deepEqual(position, {
     current: 'night', currentSince: undefined, fade: undefined, lastFadeStart: undefined, nextFadeStart: undefined, nextStart: undefined,
-    justStarted: false,
+    justStarted: false, stepEnd: t('2026-11-23T12:05:00Z'),
   });
 });
 
@@ -144,8 +145,10 @@ test('a room without its own timing follows the house', () => {
   } } };
   const roomB = toRoomId('room-b');
   const house = config(() => {}, { [roomA]: plainRoom, [roomB]: ownCosy });
+  // It keeps the house's blocks and fades, at its own step offset.
+  const timing = ({ fade, stepEnd: _, ...rest }: ReturnType<typeof blockPosition>) => ({ ...rest, fading: fade?.into });
   for (const iso of ['2026-11-23T06:50:00Z', '2026-11-23T17:45:00Z', '2026-11-21T08:00:00Z']) {
-    assert.deepEqual(blockPosition(house, roomA, t(iso)), blockPosition(house, undefined, t(iso)), iso);
+    assert.deepEqual(timing(blockPosition(house, roomA, t(iso))), timing(blockPosition(house, undefined, t(iso))), iso);
   }
   // A room with its own cosy timing is in cosy while the house is still fading towards it.
   assert.deepEqual(pick(blockPosition(house, roomB, t('2026-11-23T17:45:00Z'))), { current: 'cosy', since: t('2026-11-23T17:30:00Z') });
@@ -179,17 +182,19 @@ test('the wake light fades night into day from the wake time', () => {
   const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
   const house = config(() => {}, { [roomA]: waking });
   const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
-  const fade = (progress: number) => ({ from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true });
+  const fade = (progress: number, until: string) =>
+    ({ from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true, until: t(until) });
   assert.equal(stage('2026-11-23T05:59:00Z'), undefined);
-  assert.deepEqual(stage('2026-11-23T06:00:00Z'), fade(0));
-  assert.deepEqual(stage('2026-11-23T06:15:00Z'), fade(0.5));
-  // A fade moves in whole-minute steps (live 2026-12-02): inside a minute it shows that minute's step, so a look
-  // inside the minute sends the lamps nothing new. Break: progress read at the instant of each look.
-  assert.deepEqual(stage('2026-11-23T06:00:59Z'), fade(0));
-  assert.deepEqual(stage('2026-11-23T06:15:30Z'), fade(0.5));
-  // Carried from off-on-fade.test.ts: from an off night the lamp comes on at level 1 in the day colour and ramps like a sunrise.
-  assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:00:00Z')), lit(1, kelvin(4500)));
-  assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:15:00Z')), lit(120, kelvin(4500)));
+  // Room A steps at 05:57:30, 06:02:30, ...: each step aims at where the fade is at its end.
+  assert.deepEqual(stage('2026-11-23T06:00:00Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
+  assert.deepEqual(stage('2026-11-23T06:15:00Z'), fade(1050 / 1800, '2026-11-23T06:17:30Z'));
+  // A fade moves in steps (live 2026-12-02): inside a step it shows that step's light, so a look inside the step
+  // sends the lamps nothing new. Break: progress read at the instant of each look.
+  assert.deepEqual(stage('2026-11-23T06:00:59Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
+  assert.deepEqual(stage('2026-11-23T06:15:30Z'), fade(1050 / 1800, '2026-11-23T06:17:30Z'));
+  // Carried from off-on-fade.test.ts: from an off night the lamp comes on low in the day colour and ramps like a sunrise.
+  assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:00:00Z')), sceneBetween(OFF, DAY, toProgress(150 / 1800)));
+  assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:15:00Z')), sceneBetween(OFF, DAY, toProgress(1050 / 1800)));
 });
 
 test('after the wake fade the room holds day until the day block', () => {
@@ -197,7 +202,7 @@ test('after the wake fade the room holds day until the day block', () => {
   const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
   const house = config(() => {}, { [roomA]: waking });
   const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
-  const held = { from: { kind: 'block', block: 'day' }, into: { kind: 'block', block: 'day' }, progress: 0, moving: false };
+  const held = { from: { kind: 'block', block: 'day' }, into: { kind: 'block', block: 'day' }, progress: 0, moving: false, until: undefined };
   assert.deepEqual(stage('2026-11-23T06:35:00Z'), held);
   // Still held while the house fades into day (06:40 to 07:00).
   assert.deepEqual(stage('2026-11-23T06:50:00Z'), held);
@@ -225,8 +230,8 @@ test('a fade from an off block ramps up in the lit end\'s colour', () => {
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.05)), lit(13, kelvin(4500)));
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.5)), lit(120, kelvin(4500)));
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.95)), lit(228, kelvin(4500)));
-  // The same through the schedule: night (off) fades into day from 06:40.
-  assert.deepEqual(scheduledLight(config(), undefined, t('2026-11-23T06:41:00Z')), lit(13, kelvin(4500)));
+  // The same through the schedule: night (off) fades into day from 06:40, its first step aimed at 06:45, a quarter in.
+  assert.deepEqual(scheduledLight(config(), undefined, t('2026-11-23T06:41:00Z')), sceneBetween(OFF, DAY, toProgress(0.25)));
   assert.deepEqual(scheduledLight(config(), undefined, t('2026-11-23T07:30:00Z')), DAY);
 });
 
@@ -234,7 +239,8 @@ test('a fade into an off block dims towards 1 and stays lit until the block star
   // Carried from off-on-fade.test.ts.
   assert.deepEqual(sceneBetween(COSY, OFF, toProgress(0.5)), lit(45, kelvin(2500)));
   assert.deepEqual(sceneBetween(COSY, OFF, toProgress(1 - 1 / 1200)), lit(1, kelvin(2500)));
-  assert.deepEqual(scheduledLight(config(), undefined, t('2026-11-23T22:50:00Z')), lit(45, kelvin(2500)));
+  // 22:50's step aims at 22:55, three quarters of the way into night.
+  assert.deepEqual(scheduledLight(config(), undefined, t('2026-11-23T22:50:00Z')), sceneBetween(COSY, OFF, toProgress(0.75)));
   assert.deepEqual(sceneBetween(OFF, OFF, toProgress(0.5)), OFF);
 });
 
@@ -278,7 +284,10 @@ test("the bedtime alarm moves that evening's night to ten minutes after it", () 
   const house = config(() => {}, {}, 'UTC', t('2026-11-23T22:20:00Z'));
   assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
   const fading = blockPosition(house, roomA, t('2026-11-23T22:20:00Z'));
-  assert.deepEqual(fading.fade, { into: 'night', progress: 0.5 }, 'the 20 minute fade ends at bedtime');
+  // Room A steps at 22:17:30 and 22:22:30: 22:20's step aims at 22:22:30, and the last step ends at bedtime.
+  assert.deepEqual(fading.fade, { into: 'night', progress: 1 - 450 / 1200, until: t('2026-11-23T22:22:30Z') }, 'the 20 minute fade toward bedtime');
+  assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T22:28:00Z')).fade, { into: 'night', progress: 1, until: t('2026-11-23T22:30:00Z') },
+    'the 20 minute fade ends at bedtime');
   assert.equal(blockPosition(house, roomA, t('2026-11-23T22:09:00Z')).fade, undefined, 'cosy holds until the fade starts');
 });
 
@@ -318,7 +327,8 @@ test('the bedtime alarm moves its room\'s own night timing too, with its own fad
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: own } } };
   const house = config(() => {}, rooms, 'UTC', t('2026-11-23T22:20:00Z'));
   assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
-  assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T22:25:00Z')).fade, { into: 'night', progress: 0.5 }, "the room's 10 minute fade");
+  assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T22:25:00Z')).fade, { into: 'night', progress: 0.75, until: t('2026-11-23T22:27:30Z') },
+    "the room's 10 minute fade, its step aimed at 22:27:30");
   assert.equal(blockPosition(house, roomA, t('2026-11-23T22:19:00Z')).fade, undefined);
 });
 
@@ -374,4 +384,53 @@ test('a block with no start that day reads nothing of its fade', () => {
   // even for a block that does not start that day, which the merge base skipped.
   const house = config(blocks => { blocks.night.weekdayStart = undefined; blocks.night.weekendStart = undefined; blocks.night.fade = toMinutes(1e308); });
   assert.equal(blockPosition(house, undefined, t('2026-11-23T23:30:00Z')).current, 'cosy');
+});
+
+// Fade steps (owner, 2026-12-19): each group send is a Zigbee broadcast, and the coordinator refuses broadcasts past a
+// few in its window (status=BUSY), so a fade moves in five-minute steps the bulbs run themselves, each room at its own
+// offset so no two rooms step together, and each step aims at where the fade is at the step's end.
+
+test('a fade moves in five-minute steps, each aimed at its end', () => {
+  // Break: steps of another length, a step read at its start (the bulbs lag a step), or progress read at the look.
+  const house = config();
+  // The house steps on the five-minute grid: 06:40 to 06:45 is the first step of the 06:40 to 07:00 fade into day.
+  assert.equal(FADE_STEP, 300);
+  assert.deepEqual(blockPosition(house, undefined, t('2026-11-23T06:40:01Z')).fade, { into: 'day', progress: 0.25, until: t('2026-11-23T06:45:00Z') });
+  assert.deepEqual(blockPosition(house, undefined, t('2026-11-23T06:44:59Z')).fade, { into: 'day', progress: 0.25, until: t('2026-11-23T06:45:00Z') });
+  assert.deepEqual(blockPosition(house, undefined, t('2026-11-23T06:45:00Z')).fade, { into: 'day', progress: 0.5, until: t('2026-11-23T06:50:00Z') });
+});
+
+test('each room steps at its own offset', () => {
+  // Break: every room steps together, so a step is one burst of broadcasts across the house.
+  const house = config(() => {}, { [roomA]: plainRoom, [roomB]: plainRoom });
+  // The house, room A and room B step a third of a step apart: on the grid, 100 s after it and 200 s after it.
+  const at = (room: RoomId | undefined) => blockPosition(house, room, t('2026-11-23T06:41:00Z')).fade;
+  assert.deepEqual(at(undefined), { into: 'day', progress: 0.25, until: t('2026-11-23T06:45:00Z') });
+  assert.deepEqual(at(roomA), { into: 'day', progress: 1 - 1100 / 1200, until: t('2026-11-23T06:41:40Z') });
+  assert.deepEqual(at(roomB), { into: 'day', progress: 1 - 1000 / 1200, until: t('2026-11-23T06:43:20Z') });
+  // The room's look for its next step comes at its own step's end.
+  assert.ok(scheduleChanges(house, t('2026-11-23T06:41:00Z')).includes(t('2026-11-23T06:41:40Z')));
+  assert.ok(scheduleChanges(house, t('2026-11-23T06:41:00Z')).includes(t('2026-11-23T06:43:20Z')));
+});
+
+test("a fade's last step ends at the block's start", () => {
+  // Break: the last step overshoots the start, or stops short of the next block's light.
+  const house = config(() => {}, { [roomA]: plainRoom });
+  // Room A's step from 06:57:30 would end at 07:02:30, past day's start: it ends at 07:00 instead, at the day light.
+  assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T06:58:00Z')).fade, { into: 'day', progress: 1, until: t('2026-11-23T07:00:00Z') });
+});
+
+test('the wake fade moves in its room\'s steps, aimed at their ends', () => {
+  // Break: the wake fade keeps one-minute steps, or its last step runs past the wake fade's end.
+  const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
+  const house = config(() => {}, { [roomA]: waking });
+  const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
+  const fade = (progress: number, until: string) =>
+    ({ from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true, until: t(until) });
+  // Room A steps 150 s after the grid (the house and room A, half a step apart): 05:57:30, 06:02:30, ...
+  assert.deepEqual(stage('2026-11-23T06:00:00Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
+  assert.deepEqual(stage('2026-11-23T06:02:29Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
+  assert.deepEqual(stage('2026-11-23T06:02:30Z'), fade(450 / 1800, '2026-11-23T06:07:30Z'));
+  assert.deepEqual(stage('2026-11-23T06:28:00Z'), fade(1, '2026-11-23T06:30:00Z'));
+  assert.ok(scheduleChanges(house, t('2026-11-23T06:00:00Z')).includes(t('2026-11-23T06:02:30Z')));
 });
