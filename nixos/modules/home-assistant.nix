@@ -71,6 +71,9 @@ in
         "mqtt"
         "mobile_app"
         "backup"
+        # Model Context Protocol server, the claude.ai connector's way in
+        # through Funnel. docs/home-server/home-assistant.md.
+        "mcp_server"
         # Onboarding creates config entries for these; without their Python
         # deps they fail with ModuleNotFoundError (gtts, radios).
         "analytics"
@@ -109,8 +112,8 @@ in
         # NixOS module defaults time_zone to time.timeZone; null drops it.
         homeassistant.time_zone = null;
 
-        # Without a LAN interface this is loopback only, and the sole way in is
-        # Tailscale Serve below, which terminates TLS.
+        # Without a LAN interface this is loopback only, and the sole ways in
+        # are Tailscale Serve and Funnel below, which terminate TLS.
         #
         # With one, only the IPv4 wildcard widens; IPv6 stays on loopback. A
         # per-interface firewall rule does not restrict the source address, and
@@ -149,7 +152,8 @@ in
     # for `<node>.<tailnet>.ts.net`. Serve listens on tailscale0:443 only. Port
     # 8123 is opened on the wired LAN alone, so plain HTTP never reaches the
     # tailnet. Needs "HTTPS Certificates" enabled once in the Tailscale admin
-    # console.
+    # console. Funnel traffic needs no port here: tailscaled receives it from
+    # Tailscale's relays and proxies it to 127.0.0.1:8123 itself.
     networking.firewall.interfaces = lib.mkMerge [
       { tailscale0.allowedTCPPorts = [ 443 ]; }
       (lib.mkIf lanEnabled { ${lanInterface}.allowedTCPPorts = [ 8123 ]; })
@@ -228,6 +232,32 @@ in
           && timeout 30 tailscale serve --bg --yes --https=443 http://127.0.0.1:8123; do
           echo "tailscale serve not ready (node not enrolled or HTTPS certificates disabled?); retrying in 30s" >&2
           sleep 30
+        done
+      '';
+    };
+
+    # Publishes the same 443 handler on the Internet, because claude.ai
+    # connectors call from Anthropic's cloud and accept only a public HTTPS
+    # endpoint. A separate unit so a tailnet policy without the `funnel`
+    # node attribute leaves tailnet Serve working while this one retries.
+    # Removing this unit does not withdraw Funnel: tailscaled persists it.
+    # Withdraw with `tailscale funnel --https=443 off`.
+    systemd.services.tailscale-funnel-home-assistant = lib.mkIf config.services.tailscale.enable {
+      description = "Publish Home Assistant on the Internet through Tailscale Funnel";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "tailscale-serve-home-assistant.service" ];
+      wants = [ "tailscale-serve-home-assistant.service" ];
+      path = [ config.services.tailscale.package ];
+      # Same retry-in-script shape as the Serve unit, for the same reason.
+      serviceConfig = {
+        Type = "simple";
+        RemainAfterExit = true;
+      };
+      script = ''
+        until tailscale status --json | grep -q '"BackendState": "Running"' \
+          && timeout 30 tailscale funnel --bg --yes --https=443 http://127.0.0.1:8123; do
+          echo "tailscale funnel not ready (no funnel node attribute in the tailnet policy?); retrying in 60s" >&2
+          sleep 60
         done
       '';
     };

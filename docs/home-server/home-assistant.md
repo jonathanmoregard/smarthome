@@ -28,10 +28,41 @@ Keeping the passphrase inside the household is the actual control; this
 router cannot create an isolated guest SSID, so a visitor who is given the
 passphrase is inside this boundary until it is changed.
 
-From anywhere else, over the tailnet: <https://home-server.tailbebb40.ts.net>.
-Tailscale Serve terminates TLS with a certificate Tailscale issues for that
-name, so browsers accept a password and `Secure` cookies. Port 443 is open on
-`tailscale0` only and 8123 is never open there. Do not enable Funnel.
+From anywhere else: <https://home-server.tailbebb40.ts.net>. Tailscale Serve
+terminates TLS for that name on the tailnet, with a certificate Tailscale
+issues, so browsers accept a password and `Secure` cookies. Port 443 is open on
+`tailscale0` only and 8123 is never open there.
+
+The same URL is also public on the Internet through Tailscale Funnel
+(`tailscale-funnel-home-assistant.service`), because claude.ai connectors call
+from Anthropic's cloud and accept only a public HTTPS endpoint (see
+[Claude connector](#claude-connector)). That puts Home Assistant's login page
+in front of anyone who has the URL, so three things carry the security:
+
+- every account has a long password and two-factor authentication
+  (Profile → Multi-factor authentication modules → Authenticator app);
+- Home Assistant stays current: a public instance needs security releases
+  promptly, which here means bumping `nixpkgs-system`;
+- the connector's own account is non-admin and sees only the scripts exposed
+  to Assist.
+
+Login banning (`http.ip_ban_enabled`) stays off. Bans are permanent, and the
+connector's OAuth discovery starts with an unauthenticated 401 from
+Anthropic's rotating addresses, so it could ban the connector itself.
+
+Withdraw Funnel with `sudo tailscale funnel --https=443 off`, then re-run
+`sudo systemctl restart tailscale-serve-home-assistant`. Removing the unit from
+Nix alone does not withdraw it: tailscaled keeps the configuration. One-time,
+in the tailnet policy, give the node the `funnel` attribute:
+
+```json
+"nodeAttrs": [
+  { "target": ["100.87.199.107"], "attr": ["funnel"] }
+]
+```
+
+Until then the Funnel unit retries every 60 s while tailnet Serve keeps
+working.
 
 Be precise about what keeps 8123 off the tailnet, because the two address
 families are protected differently. Home Assistant binds the IPv4 wildcard,
@@ -43,7 +74,7 @@ IPv6 prefix cannot carry plain 8123 out with it. IPv4 reaches the Internet
 only through NAT, which no router here forwards inbound.
 
 In the companion app, set the internal URL to the LAN address, the external
-URL to the tailnet one, and the home network SSID, so it switches by itself.
+URL to the `ts.net` one, and the home network SSID, so it switches by itself.
 
 One-time, in the Tailscale admin console: DNS, then enable **HTTPS
 Certificates**. Until then `tailscale-serve-home-assistant.service` fails and
@@ -88,17 +119,36 @@ Revoke by removing the share. Their reachability ends at once.
    `https://home-server.tailbebb40.ts.net`, and the **home network SSID** to
    your wifi. The app then uses the LAN at home and the tailnet elsewhere,
    without being asked.
-3. Install the Tailscale app and sign in, for the away-from-home half.
-   Housemates accept the node share in their own Tailscale account instead.
+3. Tailscale on the phone is optional. Funnel makes the external URL public,
+   so the app reaches it from mobile data without a VPN session.
 4. The mobile browser works at either URL, under the same conditions.
 
-At home the app does not need Tailscale at all; that is the point of the LAN
-path, and it is what keeps the house working when a phone's VPN session
-drops. Away from home Tailscale is required. On Android, Tailscale sessions
-are routinely killed by battery management — on Samsung set the app's battery
-use to Unrestricted and add it to "Never sleeping apps", or the away-from-home
-half will keep failing. The `mobile_app` integration is already enabled in
-Nix.
+At home the app uses the LAN path. Away from home it uses Funnel, so Android
+battery management killing a Tailscale session no longer breaks it. The
+`mobile_app` integration is already enabled in Nix.
+
+## Claude connector
+
+The Claude apps (claude.ai, desktop, mobile) reach Home Assistant's built-in
+MCP server through Funnel, and through it the phone: the Assist-exposed
+scripts send companion-app commands to the phone (Do Not Disturb, alarms via a
+Tasker profile). Set it up once:
+
+1. Create a dedicated person and user, `claude`, **not** an administrator,
+   with a long password and two-factor authentication.
+2. Settings → Voice assistants → Expose: turn **Expose new entities** off and
+   expose only the scripts meant for Claude. Exposure is global for Assist, so
+   anything exposed here is visible to every Assist client.
+3. Settings → Devices & services → Add integration → Model Context Protocol
+   Server, with the Assist API.
+4. In Claude: Customize → Connectors → Add custom connector, URL
+   `https://home-server.tailbebb40.ts.net/api/mcp/assist`, and choose Claude's
+   published identity for OAuth. Sign in as `claude` in a private window.
+5. In the connector's permissions, set the alarm-deleting tool to **Always
+   ask**, and keep this connector out of chats that also use web or
+   email connectors.
+
+Revoke by deleting the `claude` user.
 
 ## First-time setup
 
