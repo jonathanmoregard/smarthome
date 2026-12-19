@@ -36,7 +36,6 @@ export type BlockPosition = {
   fade: { into: Block; progress: Progress; until: Instant } | undefined;
   /** The last fade start at or before the instant, which the next-block reset measures against; undefined when none in reach. */
   lastFadeStart: Instant | undefined;
-  /** When the room's next fade starts moving: its first step at or after the fade's start (see {@link movesFrom}). */
   nextFadeStart: Instant | undefined;
   nextStart: Instant | undefined;
   /** Within {@link JUST_STARTED} of the current block's start. */
@@ -60,24 +59,24 @@ export type BlockPosition = {
 export function blockPosition(config: Config, room: RoomId | undefined, now: Instant): BlockPosition {
   const today = localParts(now, config.timezone);
   let started: Block | undefined, currentSince: Instant | undefined;
-  let next: Block | undefined, nextStart: Instant | undefined, nextFade = 0, nextMoves: Instant | undefined;
+  let next: Block | undefined, nextStart: Instant | undefined, nextFade = 0;
   let lastFadeStart: Instant | undefined, nextFadeStart: Instant | undefined;
-  const offset = stepOffset(config, room);
   for (const eve of eves(today)) {
     for (const block of BLOCKS) {
       const placed = startOf(config, room, block, eve);
       if (placed === undefined) continue;
       const { start, fade } = placed;
-      const fadeStart = instantOrThrow(start - fade), moves = movesFrom(fadeStart, start, offset);
+      const fadeStart = instantOrThrow(start - fade);
       if (start <= now && (currentSince === undefined || start > currentSince)) { started = block; currentSince = start; }
-      if (start > now && (nextStart === undefined || start < nextStart)) { next = block; nextStart = start; nextFade = fade; nextMoves = moves; }
-      if (moves > now && (nextFadeStart === undefined || moves < nextFadeStart)) nextFadeStart = moves;
+      if (start > now && (nextStart === undefined || start < nextStart)) { next = block; nextStart = start; nextFade = fade; }
+      if (fadeStart > now && (nextFadeStart === undefined || fadeStart < nextFadeStart)) nextFadeStart = fadeStart;
       if (fadeStart <= now && (lastFadeStart === undefined || fadeStart > lastFadeStart)) lastFadeStart = fadeStart;
     }
   }
-  const stepEnd = stepEndOf(now, offset);
+  const left = nextStart === undefined ? undefined : nextStart - now;
+  const stepEnd = stepEndOf(now, stepOffset(config, room));
   const aim = nextStart === undefined ? stepEnd : instantOrThrow(Math.min(stepEnd, nextStart));
-  const fade = next !== undefined && nextStart !== undefined && nextMoves !== undefined && nextFade > 0 && now >= nextMoves && next !== started
+  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left < nextFade && next !== started
     ? { into: next, progress: progressOrThrow(Math.max(0, 1 - (nextStart - aim) / nextFade)), until: aim }
     : undefined;
   return {
@@ -167,16 +166,6 @@ function inBedtimeWindow(local: { year: number; month: number; day: number; hour
   const on = (date: Date) => local.year === date.getUTCFullYear() && local.month === date.getUTCMonth() + 1 && local.day === date.getUTCDate();
   const seconds = (local.hour * 60 + local.minute) * 60 + local.second;
   return (on(eve) && seconds >= BEDTIME_FROM_HOUR * 3600) || (on(morning) && seconds <= BEDTIME_UNTIL_HOUR * 3600);
-}
-
-/**
- * When a fade from `fadeStart` into a block starting at `start` starts moving: at the room's first step at or after
- * its start, so rooms on one timing enter it apart, as they step apart (review r1: every room's first step went out in
- * one turn). A fade over before that step moves from its own start, as no step of the room falls inside it.
- */
-function movesFrom(fadeStart: Instant, start: Instant, offset: number): Instant {
-  const step = instantOrThrow(Math.ceil((fadeStart - offset) / FADE_STEP) * FADE_STEP + offset);
-  return step < start ? step : fadeStart;
 }
 
 /** The end of the step `now` is in, for steps `offset` seconds past the grid. */
