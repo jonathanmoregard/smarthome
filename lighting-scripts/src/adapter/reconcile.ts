@@ -267,6 +267,8 @@ export function holdsKept(before: Beliefs, after: Beliefs, now: Instant): Belief
   for (const [bulb, belief] of entriesOf(before.bulbs)) {
     if (belief.kind !== 'back on' || belief.heldUntil === undefined || now >= belief.heldUntil) continue;
     const next = after.bulbs[bulb];
+    // A later hold, a new announce's, stands.
+    if (next?.kind === 'back on' && next.heldUntil !== undefined && next.heldUntil >= belief.heldUntil) continue;
     if (next === undefined || next.kind === 'back on') kept = backOn(kept, [bulb], belief.heldUntil);
   }
   return kept;

@@ -123,3 +123,14 @@ test('a silent failure is sent again on the backoff, as a failed publish is', ()
   const second = house.state?.beliefs.bulbs[bulbA3];
   assert.deepEqual(second?.kind === 'retrying' ? [second.attempts, second.retryAt] : second, [2, instant('12:01:02')], 'the second 2 s');
 });
+
+test('a second announce within the hold starts it again', () => {
+  // Close-out r2. Break: the first announce's hold is kept over the second's, so the bulb is sent while Zigbee2MQTT may
+  // still republish its cache from the second.
+  const house = new Heard();
+  house.turn('12:00:00', { kind: 'started' });
+  house.turn('12:01:00', { kind: 'bulb announced', bulb: bulbA3 });
+  house.turn('12:01:02', { kind: 'bulb announced', bulb: bulbA3 });
+  assert.deepEqual(publishedTo(house.turn('12:01:03', { kind: 'wake' }), bulbA3), [], 'the second announce\'s hold');
+  assert.equal(publishedTo(house.turn('12:01:05', { kind: 'wake' }), bulbA3).length, 1);
+});

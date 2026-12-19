@@ -170,6 +170,8 @@ export class Host {
   disconnected(): void {
     if (!this.connected) return;
     this.connected = false; this.cancelWake?.(); this.cancelWake = undefined;
+    // Home Assistant's MQTT subscriptions may not outlive it: a bulb is listened to again only once heard again (r2).
+    this.heard = {};
     this.io.log.warn('lighting: Home Assistant is out of reach; sends and wakes are paused until it is back');
   }
 
@@ -199,6 +201,8 @@ export class Host {
   reconnected(mirror: HouseMirror, startedAt: Instant): void {
     this.enqueue(async () => {
       this.mirror = mergedRead(this.mirror, structuredClone(mirror), startedAt);
+      // Home Assistant restarted under a live connection drops our MQTT subscriptions too (r2).
+      this.heard = {};
       if (!this.connected) this.io.log.warn('lighting: Home Assistant is back; every bulb is reconciled again');
       this.connected = true;
       await this.turn({ kind: 'reconnected' });
