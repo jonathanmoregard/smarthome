@@ -170,6 +170,15 @@ pkgsSystem.testers.runNixOSTest {
         OnUnitActiveSec = lib.mkForce "1h";
       };
 
+      # Keep the real timer loaded and active while ensuring a slow runner
+      # never lets it fire mid-test. Transaction behavior has its own VM.
+      systemd.timers.system-deploy.timerConfig = {
+        OnBootSec = lib.mkForce "1h";
+        OnUnitActiveSec = lib.mkForce "1h";
+      };
+      services.system-auto-deploy.testRepository =
+        "file:///var/empty/home-server-services-vm-system-origin.git";
+
       assertions = [
         {
           assertion = !(builtins.hasAttr "buildCoordination" options.services);
