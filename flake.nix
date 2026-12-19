@@ -156,14 +156,19 @@
           HOME=$TMPDIR ${pkgsSystem.bash}/bin/bash ${./cloudflare/validate.sh} \
             ${tofu}/bin/tofu ${./cloudflare} && touch $out
         '';
-        ha-tunnel-ingress = import ./nixos/tests/ha-tunnel-ingress.nix {
-          inherit pkgsSystem;
-          host = self.nixosConfigurations.home-server;
-        };
         hydrator = import ./nixos/tests/hydrator.nix {
           inherit pkgs;
           script = ./nixos/modules/hydrate-release-paths.sh;
         };
-      };
+      }
+      # Withdrawing the tunnel (homeAssistantTunnel = null) drops this check.
+      // pkgsSystem.lib.optionalAttrs
+        (self.nixosConfigurations.home-server.config.homeServer.homeAssistantTunnel != null)
+        {
+          ha-tunnel-ingress = import ./nixos/tests/ha-tunnel-ingress.nix {
+            inherit pkgsSystem;
+            host = self.nixosConfigurations.home-server;
+          };
+        };
     };
 }
