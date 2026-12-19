@@ -29,14 +29,19 @@ export type BlockPosition = {
   current: Block;
   /** When the current block started; undefined when none started in reach, so the current block is the default. */
   currentSince: Instant | undefined;
-  /** Inside the fade before the next block's start: the block faded into and how far the fade has got. */
-  fade: { into: Block; progress: Progress } | undefined;
+  /**
+   * Inside the fade before the next block's start: the block faded into, how far the fade has got at the end of the
+   * room's step (`until`, the instant the step's light is sent to be reached by).
+   */
+  fade: { into: Block; progress: Progress; until: Instant } | undefined;
   /** The last fade start at or before the instant, which the next-block reset measures against; undefined when none in reach. */
   lastFadeStart: Instant | undefined;
   nextFadeStart: Instant | undefined;
   nextStart: Instant | undefined;
   /** Within {@link JUST_STARTED} of the current block's start. */
   justStarted: boolean;
+  /** The end of the room's fade step `now` is in ({@link FADE_STEP}, at the room's offset): what a fade under way aims at. */
+  stepEnd: Instant;
 };
 
 /**
@@ -48,8 +53,8 @@ export type BlockPosition = {
  * evening, or after midnight when their time is before noon. Day takes its
  * weekend time on Saturday and Sunday mornings; cosy and night take theirs on
  * Friday and Saturday evenings, so a night past midnight into Saturday is
- * Friday's. A block fades into the next over the next block's fade, ending at
- * its start; a fade of zero minutes, or into the block already current, is no fade.
+ * Friday's. A block fades into the next over the next block's fade, from its start instant on,
+ * ending at the next start; a fade of zero minutes, or into the block already current, is no fade.
  */
 export function blockPosition(config: Config, room: RoomId | undefined, now: Instant): BlockPosition {
   const today = localParts(now, config.timezone);
@@ -69,8 +74,10 @@ export function blockPosition(config: Config, room: RoomId | undefined, now: Ins
     }
   }
   const left = nextStart === undefined ? undefined : nextStart - now;
-  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left < nextFade && next !== started
-    ? { into: next, progress: progressOrThrow(Math.max(0, 1 - (nextStart - stepOf(now)) / nextFade)) }
+  const stepEnd = stepEndOf(now, stepOffset(config, room));
+  const aim = nextStart === undefined ? stepEnd : instantOrThrow(Math.min(stepEnd, nextStart));
+  const fade = next !== undefined && nextStart !== undefined && left !== undefined && nextFade > 0 && left <= nextFade && next !== started
+    ? { into: next, progress: progressOrThrow(Math.max(0, 1 - (nextStart - aim) / nextFade)), until: aim }
     : undefined;
   return {
     current: started === undefined ? DEFAULT_BLOCK : started,
@@ -80,6 +87,7 @@ export function blockPosition(config: Config, room: RoomId | undefined, now: Ins
     nextFadeStart,
     nextStart,
     justStarted: currentSince !== undefined && now - currentSince < JUST_STARTED,
+    stepEnd,
   };
 }
 
@@ -123,6 +131,12 @@ const BEDTIME_UNTIL_HOUR = 2;
 /** The alarm goes off this long before bedtime, when full night is. */
 const BEDTIME_AFTER_ALARM = 10 * 60;
 
+/** A block's timing for the room: its own where it has one, the house's otherwise. */
+function timingOf(config: Config, room: RoomId | undefined, block: Block): BlockTiming {
+  const placed = roomBlock(config, room, block);
+  return placed !== undefined && placed.timing.follows === 'own' ? placed.timing.own : config.house[block];
+}
+
 /**
  * The room's night start from its bedtime alarm: ten minutes after it, where it falls between 21:00 that evening and
  * 02:00 the morning after, local time. It moves that room's night only, and the night's fade with it, as the wake light
@@ -154,14 +168,26 @@ function inBedtimeWindow(local: { year: number; month: number; day: number; hour
   return (on(eve) && seconds >= BEDTIME_FROM_HOUR * 3600) || (on(morning) && seconds <= BEDTIME_UNTIL_HOUR * 3600);
 }
 
-/** A block's timing for the room: its own where it has one, the house's otherwise. */
-function timingOf(config: Config, room: RoomId | undefined, block: Block): BlockTiming {
-  const placed = roomBlock(config, room, block);
-  return placed !== undefined && placed.timing.follows === 'own' ? placed.timing.own : config.house[block];
+/** The end of the step `now` is in, for steps `offset` seconds past the grid. */
+function stepEndOf(now: Instant, offset: number): Instant {
+  return instantOrThrow(Math.floor((now - offset) / FADE_STEP) * FADE_STEP + offset + FADE_STEP);
+}
+
+/**
+ * When a room's steps fall, as seconds past the five-minute grid: the house and the rooms the config holds, in id
+ * order, spread evenly over a step, so no two step together. A room the config does not hold follows the house.
+ */
+function stepOffset(config: Config, room: RoomId | undefined): number {
+  const rooms = entriesOf(config.rooms).map(([id]) => id).sort();
+  const index = room === undefined ? -1 : rooms.indexOf(room);
+  return (index + 1) * FADE_STEP / (rooms.length + 1);
 }
 
 /** A daily start either side of an instant: the newest at or before it and the first after; none where there is no start. */
 export type DayStarts = { last: Instant | undefined; next: Instant | undefined };
+
+/** How long after its start a block counts as just started. */
+const JUST_STARTED: Seconds = secondsOrThrow(90);
 
 /**
  * The starts of a fixed daily time either side of `now`: the same time on every day, read in the zone
@@ -178,9 +204,6 @@ export function lastTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Ins
   return instantOrThrow(sameDay <= at ? sameDay : localTime(today.year, today.month, today.day - 1, time.hour, time.minute, zone));
 }
 
-/** How long after its start a block counts as just started. */
-const JUST_STARTED: Seconds = secondsOrThrow(90);
-
 /** The first instant after `at` at which the clock in `zone` shows `time`: today's, or else tomorrow's. */
 export function nextTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Instant {
   const today = localParts(at, zone);
@@ -188,13 +211,22 @@ export function nextTimeOfDay(at: Instant, time: TimeOfDay, zone: Timezone): Ins
   return instantOrThrow(sameDay > at ? sameDay : localTime(today.year, today.month, today.day + 1, time.hour, time.minute, zone));
 }
 
-/** The light a lamp moves between and how far it has got: a held block, a fade, or the wake light. */
-export type Stage = { from: StageEnd; into: StageEnd; progress: Progress; moving: boolean };
+/**
+ * The light a lamp moves between and how far it has got: a held block, a fade, or the wake light. A moving stage's
+ * progress is where it is at `until`, the end of its step, which its light is sent to reach.
+ */
+export type Stage = { from: StageEnd; into: StageEnd; progress: Progress; moving: boolean; until: Instant | undefined };
+
+/**
+ * The completed wake's hold: within a day of the wake, and only for a wake hour
+ * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
+ */
+const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
 
 /** A held block: no fade, from and into the same block. */
 export function still(block: Block): Stage {
   const end: StageEnd = { kind: 'block', block };
-  return { from: end, into: end, progress: progressOrThrow(0), moving: false };
+  return { from: end, into: end, progress: progressOrThrow(0), moving: false, until: undefined };
 }
 
 /** The light a stage shows: held, the destination; moving, part way between its ends. A missing light is off. */
@@ -205,12 +237,6 @@ export function stageLight(stage: Stage, lightIn: (block: Block) => SceneLight |
   };
   return stage.moving ? sceneBetween(end(stage.from), end(stage.into), stage.progress) : end(stage.into);
 }
-
-/**
- * The completed wake's hold: within a day of the wake, and only for a wake hour
- * from 4 up to 11 (today's deployed hold, separate from the alarm's 05-12 input).
- */
-const WAKE_HOLD = { within: secondsOrThrow(86400), fromHour: 4, beforeHour: 11 };
 
 /**
  * The light `progress` of the way through a moving stage from one light into
@@ -257,24 +283,34 @@ export function blockAt(end: StageEnd, otherwise: Block): Block {
 }
 
 /**
+ * The length of a fade's step. A fade moves in steps the bulbs run themselves: each step's light is sent once, with a
+ * transition to the step's end, aimed at where the fade is then. Progress read at each look instead moved on with
+ * every look (a bulb's report, a wake, a retry), and each look sent it again: one group broadcast a second per fading
+ * lamp, refused by the coordinator (BUSY, 2026-12-02). A group send is a broadcast, of which the coordinator takes a
+ * few in its window; one-minute steps across the house still filled it at each minute, with a remote's press waiting
+ * behind them (2026-12-16), so a step is five minutes (owner, 2026-12-19).
+ */
+export const FADE_STEP: Seconds = secondsOrThrow(300);
+
+/**
  * When the schedule next moves a light by itself: inside a fade or a wake
- * fade, the next whole minute (which makes a fade a series of one-minute
- * moves, as today); else each room's (and the house's) next fade start and
- * block start, and each wake time and wake end.
+ * fade, the end of the room's step (which makes a fade a series of
+ * {@link FADE_STEP} moves); else each room's (and the house's) next fade start
+ * and block start, and each wake time and wake end.
  */
 export function scheduleChanges(config: Config, now: Instant): Instant[] {
-  const minute = instantOrThrow(Math.floor(now / 60) * 60 + 60);
   const times: Instant[] = [];
   for (const room of [undefined, ...entriesOf(config.rooms).map(([id]) => id)]) {
     const position = blockPosition(config, room, now);
-    if (position.fade !== undefined) times.push(minute);
+    if (position.fade !== undefined) times.push(position.fade.until);
     if (position.nextFadeStart !== undefined) times.push(position.nextFadeStart);
     if (position.nextStart !== undefined) times.push(position.nextStart);
   }
   for (const [id, room] of entriesOf(config.rooms)) {
     const wake = room.wakeLight;
     if (wake === undefined) continue;
-    if (wakeStage(room, blockPosition(config, id, now), now, config.timezone)?.moving === true) times.push(minute);
+    const until = wakeStage(room, blockPosition(config, id, now), now, config.timezone)?.until;
+    if (until !== undefined) times.push(until);
     times.push(wake.at, instantOrThrow(wake.at + wake.fade * 60));
   }
   return times;
@@ -295,25 +331,16 @@ export function wakeStage(room: Room, position: BlockPosition, now: Instant, zon
   const duration = wake.fade * 60;
   const elapsed = now - wake.at;
   if (elapsed >= 0 && elapsed < duration) {
-    const progress = progressOrThrow(Math.max(0, stepOf(now) - wake.at) / duration);
-    return { from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true };
+    const until = instantOrThrow(Math.min(position.stepEnd, wake.at + duration));
+    const progress = progressOrThrow((until - wake.at) / duration);
+    return { from: { kind: 'block', block: 'night' }, into: { kind: 'block', block: 'day' }, progress, moving: true, until };
   }
   const hour = localParts(wake.at, zone).hour;
   const held = elapsed >= duration && elapsed < WAKE_HOLD.within && hour >= WAKE_HOLD.fromHour && hour < WAKE_HOLD.beforeHour;
   if (held && (position.fade === undefined || position.fade.into === 'day')) {
-    return { from: { kind: 'block', block: 'day' }, into: { kind: 'block', block: 'day' }, progress: progressOrThrow(0), moving: false };
+    return still('day');
   }
   return undefined;
-}
-
-/**
- * The start of the minute `now` is in: a fade moves in whole-minute steps, each sent by that minute's tick over the
- * step (`FADE_STEP`, lighting-state.ts), as today's scripts did. Its progress read at `now` instead moves on with
- * every look inside the minute (a bulb's report, a wake, a retry), and each look sent it again: one group broadcast
- * a second per fading lamp, refused by the coordinator (BUSY, 2026-12-02), with a remote's press waiting behind them.
- */
-function stepOf(now: Instant): Instant {
-  return instantOrThrow(Math.floor(now / 60) * 60);
 }
 
 /** An instant as the wall clock in `zone` shows it. */
@@ -344,8 +371,8 @@ export function roomStage(config: Config, room: RoomId | undefined, position: Bl
 export function scheduledStage(position: BlockPosition): Stage {
   const from: StageEnd = { kind: 'block', block: position.current };
   return position.fade === undefined
-    ? { from, into: from, progress: progressOrThrow(0), moving: false }
-    : { from, into: { kind: 'block', block: position.fade.into }, progress: position.fade.progress, moving: true };
+    ? { from, into: from, progress: progressOrThrow(0), moving: false, until: undefined }
+    : { from, into: { kind: 'block', block: position.fade.into }, progress: position.fade.progress, moving: true, until: position.fade.until };
 }
 
 /**

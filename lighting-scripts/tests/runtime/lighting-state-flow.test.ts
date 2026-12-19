@@ -44,7 +44,8 @@ const lit = (brightness: number, colour: Colour | undefined, effect: 'Candle' | 
   ({ power: 'on', brightness: toBrightness(brightness), colour, effect });
 
 const MANUAL = { kind: 'manual' } as const;
-const FADING = { kind: 'scheduled fade', over: toSeconds(60) } as const;
+/** A scheduled fade's move over what is left of its step. Room A steps 100 s past the five-minute grid, room B 200 s. */
+const fading = (over: number) => ({ kind: 'scheduled fade', over: toSeconds(over) }) as const;
 const shows = (level: number, colour: Colour | undefined, effect: OnLight['effect'] = normal, transition: OnLight['transition'] = MANUAL): LampLight =>
   ({ power: 'on', level: toLevel(level), colour, effect, transition });
 const OFF: LampLight = { power: 'off', transition: MANUAL };
@@ -105,9 +106,10 @@ test('a lamp shows its room\'s block light', () => {
 });
 
 test('during a fade it is between the two', () => {
-  // Break: a fade jumps to either end, or its transition is not the scheduled fade's one-minute move.
+  // Break: a fade jumps to either end, or its transition is not the move to its step's end. Room B's step from
+  // 17:43:20 runs to 17:48:20: the lamp is sent where the fade is then, over the 200 s left.
   const model = house();
-  assert.deepEqual(lamp(model, lampB1, at('17:45:00')), shows(170, kelvin(3350), normal, FADING));
+  assert.deepEqual(lamp(model, lampB1, at('17:45:00')), shows(159, kelvin(3206), normal, fading(200)));
 });
 
 test('a fade into the candle moves towards the candle\'s colour, and the candle starts only at the block\'s start', () => {
@@ -116,11 +118,12 @@ test('a fade into the candle moves towards the candle\'s colour, and the candle 
   // or the candle starts before the fade ends.
   const model = house();
   const into = lit(100, WARM_END, 'Candle');
-  // 17:03 is 0.4 of the way through 16:45-17:30; the fade moves in whole-minute steps, so 17:03:30 shows 17:03's step.
-  const step = sceneBetween(lit(220, kelvin(4000)), into, toProgress(0.4));
+  // Room A's step from 17:01:40 aims at 17:06:40, 1300 s into 16:45-17:30; 17:03:30 shows the same step's light.
+  const step = sceneBetween(lit(220, kelvin(4000)), into, toProgress(1300 / 2700));
   assert.ok(step.power === 'on');
-  assert.deepEqual(lamp(model, lampA1, at('17:03:00')), shows(172, step.colour, normal, FADING));
-  assert.deepEqual(lamp(model, lampA1, at('17:03:30')), lamp(model, lampA1, at('17:03:00')));
+  assert.deepEqual(lamp(model, lampA1, at('17:03:00')), shows(162, step.colour, normal, fading(220)));
+  const light = (time: string) => ({ ...lamp(model, lampA1, at(time)), transition: undefined });
+  assert.deepEqual(light('17:03:30'), light('17:03:00'));
   assert.deepEqual(lamp(model, lampA1, at('17:30:00')), shows(100, WARM_END, candle));
 });
 
@@ -495,12 +498,12 @@ test('with the next-block rule on, an overlay set before the last fade start no 
 });
 
 test('during that fade the lamp fades out of the held light', () => {
-  // 0.4 of the way through 16:45-17:30: between the held 50 at 4000 K and the cosy 90 in orange, not between day and cosy.
-  // Break: the lamp jumps to the schedule's fade at the fade start, or stays held to the block start.
+  // The step aimed at 17:06:40, 1300 s into 16:45-17:30: between the held 50 at 4000 K and the cosy 90 in orange, not
+  // between day and cosy. Break: the lamp jumps to the schedule's fade at the fade start, or stays held to the block start.
   const model = house(m => { m.overlays.lamps = [heldAtNoon]; });
-  const between = sceneBetween(lit(50, kelvin(4000)), ROOM_A_COSY, toProgress(0.4));
+  const between = sceneBetween(lit(50, kelvin(4000)), ROOM_A_COSY, toProgress(1300 / 2700));
   if (between.power === 'off') throw new Error('lit');
-  assert.deepEqual(lamp(model, lampA2, at('17:03:00')), shows(66, between.colour, normal, FADING));
+  assert.deepEqual(lamp(model, lampA2, at('17:03:00')), shows(69, between.colour, normal, fading(220)));
   assert.equal(overlaysOn(model, lampA2, at('17:03:00')).fadingOut, true);
 });
 
@@ -513,10 +516,10 @@ test('with the next-block rule off the overlay holds', () => {
 // The wake light.
 
 test('a room\'s lamps follow the wake fade before the day block', () => {
-  // `room-b` wakes at 06:00 on Tuesday over 30 minutes; day starts at 07:00. At 06:15 the wake is half way, ramping up from off.
-  // Break: the wake light is ignored, or reaches another room.
+  // `room-b` wakes at 06:00 on Tuesday over 30 minutes; day starts at 07:00. At 06:15 the wake is half way, ramping up
+  // from off; its step runs to 06:18:20, 1100 s in. Break: the wake light is ignored, or reaches another room.
   const model = house(m => { m.config.rooms[roomB]!.wakeLight = { at: at('06:00:00', 22), fade: toMinutes(30) }; });
-  assert.deepEqual(lamp(model, lampB1, at('06:15:00', 22)), shows(110, kelvin(4000), normal, FADING));
+  assert.deepEqual(lamp(model, lampB1, at('06:15:00', 22)), shows(135, kelvin(4000), normal, fading(200)));
   assert.deepEqual(lamp(model, lampA2, at('06:15:00', 22)), OFF);
 });
 
@@ -552,14 +555,14 @@ test('the synthetic house with its overlays has a light for every lamp and a pow
 
 // nextChange.
 
-test('nextChange is the next fade minute during a fade, else the next fade start, wake time or reset', () => {
-  // Break: a fade is not stepped each minute, or a start, a wake or a reset falling due is missed.
+test("nextChange is the room's next fade step during a fade, else the next fade start, wake time or reset", () => {
+  // Break: a fade is not stepped at its room's step ends, or a start, a wake or a reset falling due is missed.
   const plain = house();
   assert.equal(nextChange(plain, at('12:00:30')), at('16:45:00'));
-  assert.equal(nextChange(plain, at('16:50:10')), at('16:51:00'));
+  assert.equal(nextChange(plain, at('16:50:10')), at('16:51:40'), "room A's step end");
   const waking = house(m => { m.config.rooms[roomB]!.wakeLight = { at: at('06:00:00', 22), fade: toMinutes(30) }; });
   assert.equal(nextChange(waking, at('23:00:00')), at('06:00:00', 22));
-  assert.equal(nextChange(waking, at('06:10:20', 22)), at('06:11:00', 22));
+  assert.equal(nextChange(waking, at('06:10:20', 22)), at('06:13:20', 22), "room B's step end");
   const aged = house(m => { m.overlays.lamps = [heldAtNoon]; });
   assert.equal(nextChange(aged, at('12:00:30')), at('15:00:00'));
   const daily = house(m => { m.config.overlayReset.atSetTime = toTimeOfDay(14, 0); });
