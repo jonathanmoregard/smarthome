@@ -533,7 +533,10 @@ test("a parked bulb's announce, its own power-up, sends it its light with the po
   poweredUp(house);
   assert.deepEqual(publishedTo(house.turn('12:07:00', { kind: 'tick' }), bulbA3), [], 'control: the on-to-on report leaves it parked');
   const announced = house.turn('12:07:30', { kind: 'bulb announced', bulb: bulbA3 });
-  assert.deepEqual(publishedTo(announced, bulbA3).map(publish => publish.payload), [{ brightness: 220, color_temp: 250, transition: 0.2 }]);
+  assert.deepEqual(publishedTo(announced, bulbA3), [], 'held past Zigbee2MQTT\'s republish of its cache');
+  assert.equal(announced.wakeAt, toInstant(Date.parse('2026-09-21T12:07:33Z') / 1000), 'woken at the hold\'s end');
+  const held = house.turn('12:07:33', { kind: 'wake' });
+  assert.deepEqual(publishedTo(held, bulbA3).map(publish => publish.payload), [{ brightness: 220, color_temp: 250, transition: 0.2 }]);
   assert.deepEqual(shows(house, bulbA3), { power: 'on', level: 220, colour: { kind: 'kelvin', kelvin: 4000 }, effect: 'none' });
 });
 

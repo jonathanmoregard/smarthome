@@ -11,6 +11,7 @@ import { isObject } from './parse.ts';
 import type { Catalog } from './catalog.ts';
 import type { Rooms } from './rooms.ts';
 import type { Instant } from '../../domain/types/time.ts';
+import type { BulbId } from '../../domain/types/ids.ts';
 import { parseRooms } from './rooms.ts';
 
 export type HouseView = {
@@ -26,6 +27,11 @@ export type HouseView = {
   /** The turn's clock, as ISO text. */
   now: string;
   catalog: Catalog;
+  /**
+   * When each bulb's own Zigbee2MQTT topic last carried a message, by our clock: the answer to a send, which its
+   * report, maybe a cache, cannot be (`unheard`, reconcile.ts). A bulb not heard this run has none.
+   */
+  heard?: Readonly<Record<BulbId, Instant>>;
   /** An entity's state text; `unknown` for an entity Home Assistant does not have. */
   get(entity: string): string;
   attr(entity: string, key: string): JsonValue | undefined;
@@ -94,11 +100,11 @@ export function houseMirrorOf(read: HouseRead): HouseMirror {
 }
 
 /** The house a turn reads: the mirror, its rooms parsed, the catalog and the turn's clock as ISO text. */
-export function houseView(mirror: HouseMirror, now: Instant, catalog: Catalog): HouseView {
+export function houseView(mirror: HouseMirror, now: Instant, catalog: Catalog, heard: Readonly<Record<BulbId, Instant>> = {}): HouseView {
   const state = mirror.state;
   return {
     state, rooms: parseRooms(mirror.areas), labels: mirror.labels ?? {}, devices: mirror.devices ?? {}, floors: mirror.floors ?? {},
-    entitySources: mirror.entitySources ?? {}, timezone: mirror.timezone, now: isoText(now), catalog,
+    entitySources: mirror.entitySources ?? {}, timezone: mirror.timezone, now: isoText(now), catalog, heard,
     get: entity => state[entity]?.state ?? 'unknown',
     attr: (entity, key) => state[entity]?.attributes[key],
   };

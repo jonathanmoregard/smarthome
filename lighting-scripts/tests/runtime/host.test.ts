@@ -438,7 +438,7 @@ test("a bridge event announcing a bulb is a turn that sends it its light; the br
   // Closeout r2 A3. Break: the announce never reaches a turn, or it is read against a catalog other than the host's,
   // or any bridge event (a join, a garbled payload) runs one.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
-  const { host: opening } = open(ha, new MemoryJournal(), now);
+  const { host: opening, timers } = open(ha, new MemoryJournal(), now);
   const host = await opening;
   host.accept({ kind: 'started' });
   await host.idle();
@@ -449,6 +449,10 @@ test("a bridge event announcing a bulb is a turn that sends it its light; the br
   assert.equal(ha.calls.length, before, 'no turn');
   // The bulb shows its light already: only the announce explains a send to it.
   host.bridgeEvent(JSON.stringify({ type: 'device_announce', data: { friendly_name: 'bulb-a3', ieee_address: '0x0000000000000003' } }));
+  await host.idle();
+  assert.equal(ha.publishesTo('bulb-a3' as BulbId).length, sentBefore, 'held past Zigbee2MQTT\'s republish of its cache (ANNOUNCE_HOLD)');
+  now.time = at('12:00:03');
+  for (const timer of timers.live()) timer.wake();
   await host.idle();
   assert.deepEqual(ha.publishesTo('bulb-a3' as BulbId).slice(sentBefore).map(call => call.data.payload),
     ['{"brightness":220,"color_temp":250,"transition":0.2}']);
@@ -878,4 +882,40 @@ test('review C2: the first start after the deploy, on a journal with no firmware
   const shown = ha.bulbs.shows(bulbA1);
   assert.equal(shown.reach === 'reachable' && shown.light.power === 'on' ? shown.light.effect : undefined, 'candle');
   await host.close();
+});
+
+test('a bulb heard before Home Assistant went away is not taken as listened to after it is back', async () => {
+  // Close-out r2. Break: Home Assistant's MQTT subscriptions do not outlive it, the bulb is never heard again, and every
+  // send to it reads as silent: sent again and again, then parked, while it takes each one.
+  // `answering`: bulb-a1 answers each send on its own topic, as Zigbee2MQTT does once it delivered one.
+  const run = async (answering: boolean): Promise<number> => {
+    const ha = new FakeHa(), now = { time: at('12:00:00') };
+    const { host: opening, timers } = open(ha, new MemoryJournal(), now);
+    let answered = 0;
+    const answer = () => {
+      const sent = ha.publishesTo(bulbA1).length;
+      if (answering && sent > answered) host.bulbReported(bulbA1, reportedOn(CANDLE_BUILD));
+      answered = sent;
+    };
+    const host = await opening;
+    host.accept({ kind: 'started' });
+    await host.idle();
+    host.disconnected();
+    now.time = at('12:00:10');
+    host.reconnected(ha.mirror(), now.time);
+    await host.idle();
+    now.time = at('12:00:12');
+    host.accept(bridged('ls_remote_command', { command: 'toggle', area: 'room-a', source: 'remote-a' }));
+    await host.idle();
+    answer();
+    for (const time of ['12:00:13', '12:00:30', '12:00:31', '12:01:00', '12:01:02', '12:01:30']) {
+      now.time = at(time);
+      for (const timer of timers.live()) timer.wake();
+      await host.idle();
+      answer();
+    }
+    await host.close();
+    return ha.publishesTo(bulbA1).length;
+  };
+  assert.equal(await run(false), await run(true), 'sent as a bulb that answers is: no resend for a silence nobody could hear');
 });

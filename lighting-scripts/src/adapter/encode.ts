@@ -76,13 +76,16 @@ export function publishCall(publish: Publish): ServiceCall {
  * or OFF) with its transition; then each candle's start, a start sent alone included. Nothing after a start carries
  * On or a brightness. A bulb with no topic is sent nothing.
  */
-export function publishes(sends: readonly Send[], topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups): Publish[] {
+export function publishes(sends: readonly Send[], topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups,
+  alone: ReadonlySet<BulbId> = new Set()): Publish[] {
+  // A group with a member in doubt is not used: that member is sent on its own topic, so its answer is its own.
+  const usable = alone.size === 0 ? groups : groups.filter(group => !group.members.some(bulb => alone.has(bulb)));
   const round = (payloadOf: (send: Extract<Send, { kind: 'bulb' | 'start' }>) => BulbPayload | undefined): Publish[] =>
     groupedPublishes(sends.flatMap(send => {
       if (send.kind === 'switch') return [];
       const topic = topics[send.bulb], payload = payloadOf(send);
       return topic === undefined || payload === undefined ? [] : [{ bulb: send.bulb, topic, payload }];
-    }), groups);
+    }), usable);
   return [
     ...round(send => send.kind === 'bulb' && send.stopFirst ? STOP : undefined),
     ...round(send => send.kind === 'bulb' ? lightPayload(send.appearance, send.over) : undefined),

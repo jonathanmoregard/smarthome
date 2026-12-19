@@ -161,8 +161,10 @@ test("a bulb's announce in a room that is not live sends it nothing; in a live r
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   assert.deepEqual(bulbsSent(shared.turn('12:01:00', { kind: 'bulb announced', bulb: id.bulb('bulb-a1') })), []);
-  assert.deepEqual(bulbsSent(shared.turn('12:01:30', { kind: 'bulb announced', bulb: id.bulb('bulb-b1') })), ['zigbee2mqtt/bulb-b1'],
-    'control: the live room\'s bulb is sent its light');
+  assert.deepEqual(bulbsSent(shared.turn('12:01:03', { kind: 'wake' })), [], 'not after its hold either');
+  shared.turn('12:01:30', { kind: 'bulb announced', bulb: id.bulb('bulb-b1') });
+  assert.deepEqual(bulbsSent(shared.turn('12:01:33', { kind: 'wake' })), ['zigbee2mqtt/bulb-b1'],
+    'control: the live room\'s bulb is sent its light, once its hold is over');
 });
 
 test("a room whose port switch is off is not the port's: switching it off hands the room back", () => {
