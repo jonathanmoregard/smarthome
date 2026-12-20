@@ -117,6 +117,9 @@ in
         # Model Context Protocol server, the claude.ai connector's way in
         # through the Cloudflare Tunnel. docs/home-server/home-assistant.md.
         "mcp_server"
+        # Local to-do lists (needs ical): the "Telefonlarm" list records the
+        # phone alarms Claude sets, so it can list and remove them.
+        "local_todo"
         # Onboarding creates config entries for these; without their Python
         # deps they fail with ModuleNotFoundError (gtts, radios).
         "analytics"
