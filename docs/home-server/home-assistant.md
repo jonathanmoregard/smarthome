@@ -2,10 +2,10 @@
 
 Home Assistant (HA) runs on home-server through the NixOS module in
 [`nixos/modules/home-assistant.nix`](../../nixos/modules/home-assistant.nix).
-Nix owns only infrastructure: the service, its built-in integrations, HACS,
+Nix owns only infrastructure: the service, its built-in integrations,
 HTTPS access and the public tunnel. Everything residents may want to change lives in HA's own state
 under `/var/lib/hass` and is changed in the web UI, without a pull request:
-accounts, home name, location and time zone, the MQTT connection, HACS
+accounts, home name, location and time zone, the MQTT connection, custom
 integrations, and the lighting schedule with its helpers, scripts,
 automations and dashboards.
 
@@ -204,12 +204,12 @@ Do these steps once per install, in order.
 2. **MQTT.** Go to Settings → Devices & services → Add integration → MQTT.
    Broker `127.0.0.1`, port `1883`, no username or password. Zigbee2MQTT
    devices then appear on their own through MQTT discovery.
-3. **HACS.** Go to Settings → Devices & services → Add integration → HACS and
-   finish the GitHub device login. Through HACS, install **Variables+History**
-   (`variable`) and restart HA; it provides the override store
-   `sensor.ls_overrides`. A HACS integration's Python requirements must first
-   be added to `extraPackages` in the Nix module, since NixOS cannot
-   pip-install them.
+3. **Marketplace.** HACS is built into Home Assistant as the Marketplace since
+   2026.12. Through it, install
+   **Variables+History** (`variable`), then restart HA; it provides the
+   override store `sensor.ls_overrides`. A custom integration's Python
+   requirements must first be added to `extraPackages` in the Nix module,
+   since NixOS cannot pip-install them.
 4. **Lighting schedule.** The schedule's helpers, scripts, automations and
    dashboards are runtime state in `/var/lib/hass`, restored from HA's backup.
    See [Lighting schedule](#lighting-schedule).
