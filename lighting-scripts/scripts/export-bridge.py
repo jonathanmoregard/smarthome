@@ -31,13 +31,14 @@ COMMAND_SCRIPTS = {
 }
 # HA State/Event objects are not accepted by the template to_json filter directly.
 # Forward the fields consumed by the typed trigger adapters, using HA's own as_dict.
+# The homeassistant start trigger's event is the string "start", which has no as_dict.
 TRIGGER_DATA = """{% set n=namespace(data={}) %}
 {% for key in ['id','platform','entity_id','topic','payload','payload_json'] %}
  {% if trigger[key] is defined %}{% set n.data=dict(n.data,**{key:trigger[key]}) %}{% endif %}
 {% endfor %}
 {% for key in ['to_state','from_state','event'] %}
  {% if trigger[key] is defined %}{% set value=trigger[key] %}
-  {% set n.data=dict(n.data,**{key:(value.as_dict() if value is not none else none)}) %}
+  {% set n.data=dict(n.data,**{key:(value.as_dict() if value is not none and value is not string else value)}) %}
  {% endif %}
 {% endfor %}
 {{ n.data | to_json | from_json }}"""
