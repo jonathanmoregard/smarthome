@@ -205,7 +205,7 @@ Do these steps once per install, in order.
    Broker `127.0.0.1`, port `1883`, no username or password. Zigbee2MQTT
    devices then appear on their own through MQTT discovery.
 3. **Marketplace.** HACS is built into Home Assistant as the Marketplace since
-   2026.12. Through it, install
+   2026.11 (its panel is at `/marketplace`, reached from Settings). Through it, install
    **Variables+History** (`variable`), then restart HA; it provides the
    override store `sensor.ls_overrides`. A custom integration's Python
    requirements must first be added to `extraPackages` in the Nix module,

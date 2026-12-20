@@ -533,8 +533,8 @@ pkgsSystem.testers.runNixOSTest {
     assert "0.0.0.0:8123" in listeners, listeners
     assert "[::1]:8123" in listeners, listeners
     assert "[::]:8123" not in listeners, listeners
-    # HA itself must accept the generated configuration, custom component
-    # included, or a deploy would ship a config it rejects.
+    # HA itself must accept the generated configuration, or a deploy would
+    # ship a config it rejects.
     hass = home_server.succeed(
         "systemctl show home-assistant.service -P ExecStart "
         "| grep -o '/nix/store/[^ ;]*/bin/hass' | head -1"
