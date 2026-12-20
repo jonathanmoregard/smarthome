@@ -57,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Nix
-        uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b # v27
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Evaluate all outputs
         run: nix flake check --no-build -L
 
@@ -73,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Nix
-        uses: cachix/install-nix-action@ba0dd844c9180cbf77aa72a116d6fbc515d0e87b # v27
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       # `nix flake check` enumerates `checks` from the flake itself, so a check
       # cannot be declared and never built. The list this replaced was
       # hand-maintained and had silently drifted: `pair-zigbee` was declared in
