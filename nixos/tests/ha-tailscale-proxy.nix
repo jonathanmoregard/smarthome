@@ -61,7 +61,11 @@ pkgsSystem.testers.runNixOSTest {
 
     # One line per request, carrying which device made it. The client sent
     # every proxied request as 100.84.77.8 with that device's tailnet user.
-    log = server.succeed("journalctl -t ha_tailnet_access -o cat --no-pager")
+    # nginx hands its syslog lines to journald, which stores them
+    # asynchronously; sync before a read that is not retried.
+    log = server.succeed(
+        "journalctl --sync && journalctl -t ha_tailnet_access -o cat --no-pager"
+    )
     print("[diag] device log:\n" + log)
     entries = [json.loads(line) for line in log.splitlines() if line.strip()]
     assert entries, log
@@ -78,13 +82,38 @@ pkgsSystem.testers.runNixOSTest {
         assert e["time"], e
     assert any(e["path"] == "/api/websocket" for e in entries), entries
     assert all("?" not in e["path"] for e in entries), entries
-    assert any(e["path"] == "/api/webhook/REDACTED" for e in entries), entries
+    for route in ["webhook", "hls", "tts_proxy", "hassio_ingress", "reolink/hls"]:
+        assert any(e["path"] == f"/api/{route}/REDACTED" for e in entries), route
+
+    # With Home Assistant down, nginx writes an error line per request on top
+    # of the device log; that line must not carry the secrets either.
+    server.succeed("systemctl stop home-assistant.service")
+    for path in [
+        "/api/webhook/WEBHOOKCANARY3318?code=QUERYCANARY4471",
+        "/api/hls/HLSCANARY5521/playlist.m3u8",
+    ]:
+        status = server.succeed(
+            "curl -s -o /dev/null -w '%{http_code}' "
+            "-H 'X-Forwarded-For: 100.84.77.8' "
+            f"'http://127.0.0.1:${proxyPort}{path}'"
+        )
+        assert status == "502", status
+    server.succeed("systemctl start home-assistant.service")
 
     # No canary anywhere the proxy writes: its device log, its error log in
     # the journal, or a file log.
-    proxy_journal = server.succeed("journalctl -u nginx.service -o cat --no-pager")
+    proxy_journal = server.succeed(
+        "journalctl --sync && journalctl -u nginx.service -o cat --no-pager"
+    )
+    print("[diag] nginx journal:\n" + proxy_journal)
+    assert "502" in server.succeed(
+        "journalctl -t ha_tailnet_access -o cat --no-pager"
+    ), "the HA-down requests never reached the proxy"
     files = server.succeed("cat /var/log/nginx/* 2>/dev/null || true")
-    for canary in ["QUERYCANARY4471", "AUTHCANARY9902", "WEBHOOKCANARY3318"]:
+    for canary in [
+        "QUERYCANARY4471", "AUTHCANARY9902", "WEBHOOKCANARY3318", "HLSCANARY5521",
+        "TTSCANARY6630", "INGRESSCANARY7714", "REOLINKCANARY8825",
+    ]:
         assert canary not in proxy_journal, canary
         assert canary not in files, canary
 

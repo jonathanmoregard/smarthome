@@ -27,6 +27,14 @@ RESIDENT = {"username": "resident", "password": "resident-test-password-1"}
 QUERY_CANARY = "QUERYCANARY4471"
 AUTH_CANARY = "AUTHCANARY9902"
 WEBHOOK_CANARY = "WEBHOOKCANARY3318"
+# Home Assistant routes whose path segment is a bearer token.
+PATH_CANARIES = [
+    f"/api/webhook/{WEBHOOK_CANARY}",
+    "/api/hls/HLSCANARY5521/playlist.m3u8",
+    "/api/tts_proxy/TTSCANARY6630",
+    "/api/hassio_ingress/INGRESSCANARY7714/",
+    "/api/reolink/hls/entry/REOLINKCANARY8825/x.m3u8",
+]
 
 # What Tailscale Serve adds: its own X-Forwarded-* set plus the identity of
 # the tailnet user behind the device.
@@ -214,17 +222,16 @@ async def main(proxy_port: str, ha_port: str) -> int:
         check("WebSocket auth on the tunnel path is refused", kind == "auth_invalid", kind)
 
         # Secrets the device log must leave out: a query string (Home
-        # Assistant carries auth codes there), an Authorization header and a
-        # webhook ID, which is a bearer credential in the path.
+        # Assistant carries auth codes there), an Authorization header and the
+        # bearer tokens Home Assistant routes carry in the path.
         async with session.get(
             f"{proxy}/api/?code={QUERY_CANARY}",
             headers={**TAILSCALE_SERVE, "Authorization": f"Bearer {AUTH_CANARY}"},
         ) as resp:
             check("canary request answered", resp.status == 401, resp.status)
-        async with session.post(
-            f"{proxy}/api/webhook/{WEBHOOK_CANARY}", headers=TAILSCALE_SERVE, json={}
-        ) as resp:
-            check("webhook canary answered", resp.status < 500, resp.status)
+        for path in PATH_CANARIES:
+            async with session.post(f"{proxy}{path}", headers=TAILSCALE_SERVE) as resp:
+                check(f"path canary answered: {path}", resp.status < 500, resp.status)
 
     return 0 if all(result["ok"] for result in results) else 1
 
