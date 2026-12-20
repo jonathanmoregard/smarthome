@@ -9,7 +9,7 @@ import type { EntityState } from '../../src/adapter/ha-client.ts';
 import type { AdapterState, Kept, Settled, Turn } from '../../src/adapter/loop.ts';
 import { afterOutputs, handleInput } from '../../src/adapter/loop.ts';
 import type { RoomsGiven } from '../../src/adapter/live-rooms.ts';
-import { NO_BELIEFS, REPORT_WAIT } from '../../src/adapter/reconcile.ts';
+import { NO_BELIEFS, REAPPLY_LIMIT, REPORT_WAIT } from '../../src/adapter/reconcile.ts';
 import type { BulbId, RoomId } from '../../src/domain/types/ids.ts';
 import type { Level } from '../../src/domain/types/light.ts';
 import type { Instant, Seconds } from '../../src/domain/types/time.ts';
@@ -97,33 +97,36 @@ test('the turn is woken when a heard bulb\'s send settles, to ask it', () => {
   assert.ok(off.wakeAt !== undefined && off.wakeAt <= instant('12:00:15'), `woken at the settle, not ${String(off.wakeAt)}`);
 });
 
-test('a bulb that answers otherwise than it was sent is sent again on its own topic, not taken for a power-up', () => {
+test('a bulb that answers otherwise than it was sent is put back on its own topic, not taken for a power-up', () => {
   // The window lamp, 2026-12-20 20:52:59: sent off, echoed off, lit white. Break: the answer is not read, so the bulb
-  // stays lit; or it is taken for the bulb coming back on, which forgets its failures.
+  // stays lit; or it is taken for the bulb coming back on, which forgets its put-backs and escapes the flap limit.
   const house = switchedOff();
   house.turn(instant('12:00:16'), { kind: 'wake' });
   house.litWhite(bulbA3);
   house.heard = { [bulbA3]: instant('12:00:16.300') };
   const read = house.turn(instant('12:00:17'), { kind: 'wake' });
-  const failed = beliefOf(house, bulbA3);
-  assert.deepEqual(failed?.kind === 'retrying' ? [failed.attempts, failed.retryAt] : failed?.kind, [1, instant('12:00:18')],
-    'the send failed, retried after the backoff');
-  assert.deepEqual(publishedTo(read, bulbA3), []);
-  const again = house.turn(instant('12:00:18'), { kind: 'wake' });
-  assert.deepEqual(publishedTo(again, bulbA3).map(publish => 'state' in publish.payload ? publish.payload.state : undefined), ['OFF'],
-    'sent off again, on its own topic');
+  assert.deepEqual(publishedTo(read, bulbA3).map(publish => 'state' in publish.payload ? publish.payload.state : undefined), ['OFF'],
+    'put back off, on its own topic');
+  const putBack = beliefOf(house, bulbA3);
+  assert.deepEqual(putBack?.kind === 'sent' ? putBack.reapplies : putBack?.kind, [instant('12:00:17')], 'counted as a put-back');
   const shown = house.bulbs.shows(bulbA3);
   assert.equal(shown.reach === 'reachable' ? shown.light.power : shown.reach, 'off');
 });
 
-test('a bulb that answers what it was sent is read, and asked no more', () => {
-  // Break: a right answer fails the send, or leaves the bulb asked, so its next report is taken for an answer.
+test('a bulb that answers what it was sent is read once its wait is over, and asked no more', () => {
+  // Break: a right answer fails the send, or leaves the bulb asked, so its next report is taken for an answer; or the
+  // send is read at its first report, which may still be the echo, so a reading that comes after it is no answer.
   const house = switchedOff();
   house.turn(instant('12:00:16'), { kind: 'wake' });
   house.heard = { [bulbA3]: instant('12:00:16.300') };
   house.turn(instant('12:00:17'), { kind: 'wake' });
+  const waiting = beliefOf(house, bulbA3);
+  assert.ok(waiting?.kind === 'sent' && waiting.readBack.kind === 'asked', 'its reports are its answer until the wait is over');
+  const done = house.turn(toInstant(waiting.readBack.at + REPORT_WAIT), { kind: 'wake' });
   const read = beliefOf(house, bulbA3);
   assert.deepEqual(read?.kind === 'sent' ? read.readBack : read?.kind, { kind: 'read' });
+  const later = house.turn(toInstant(waiting.readBack.at + REPORT_WAIT + 60), { kind: 'tick' });
+  assert.deepEqual([asksTo(done, bulbA3), asksTo(later, bulbA3)], [[], []], 'asked no more');
 });
 
 test('a bulb that answers nothing to its ask fails the send, retried on the backoff', () => {
@@ -138,8 +141,8 @@ test('a bulb that answers nothing to its ask fails the send, retried on the back
   assert.deepEqual(failed?.kind === 'retrying' ? failed.attempts : failed?.kind, 1);
 });
 
-test('a bulb that answers on to every off is parked at the fifth failure, not sent off for ever', () => {
-  // Break: each answer is taken for the bulb coming back on, which forgets its failures, so it is sent off for ever.
+test('a bulb that answers on to every off is parked by the flap limit, not sent off for ever', () => {
+  // Break: each answer is taken for the bulb coming back on, which forgets its put-backs, so it is sent off for ever.
   const house = switchedOff();
   let at = instant('12:00:16'), offs = 1;
   for (let step = 0; step < 80 && beliefOf(house, bulbA3)?.kind !== 'parked'; step++) {
@@ -149,7 +152,7 @@ test('a bulb that answers on to every off is parked at the fifth failure, not se
     at = toInstant(Math.max(at + 0.5, turn.wakeAt ?? at + 60));
   }
   assert.equal(beliefOf(house, bulbA3)?.kind, 'parked');
-  assert.equal(offs, 5, 'the room\'s off and four retries');
+  assert.equal(offs, 1 + REAPPLY_LIMIT, 'the room\'s off and a put-back for each the flap limit allows');
   const later = house.turn(toInstant(at + 120), { kind: 'tick' });
   assert.deepEqual([publishedTo(later, bulbA3), asksTo(later, bulbA3)], [[], []], 'left alone once parked');
 });

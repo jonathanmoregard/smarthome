@@ -1,22 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { Catalog } from '../../src/adapter/codecs/catalog.ts';
+import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import type { HaInput } from '../../src/adapter/codecs/inputs.ts';
 import { toBulbId, toEntityId, toInstant, toKelvin, toLevel, toMqttTopic, toRoomId } from '../../src/adapter/codecs/ids.ts';
 import { portSwitch } from '../../src/adapter/codecs/rooms.ts';
 import type { Ask, Output, Publish } from '../../src/adapter/encode.ts';
 import type { EntityState } from '../../src/adapter/ha-client.ts';
 import type { AdapterState, Kept, Settled, Turn } from '../../src/adapter/loop.ts';
-import { afterOutputs, handleInput } from '../../src/adapter/loop.ts';
+import { afterOutputs, catalogChanged, handleInput } from '../../src/adapter/loop.ts';
 import type { RoomsGiven } from '../../src/adapter/live-rooms.ts';
 import type { Beliefs } from '../../src/adapter/reconcile.ts';
-import { ASK_GAP, ASKS_PER_TURN, NO_BELIEFS } from '../../src/adapter/reconcile.ts';
+import { ASK_GAP, ASKS_PER_TURN, NO_BELIEFS, REAPPLY_LIMIT } from '../../src/adapter/reconcile.ts';
 import type { BulbId, RoomId } from '../../src/domain/types/ids.ts';
 import type { Level } from '../../src/domain/types/light.ts';
 import type { Instant, Seconds } from '../../src/domain/types/time.ts';
 import type { FakeBulbs } from './fake-bulbs.ts';
 import { lit } from './fake-bulbs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
-import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
+import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 
 /**
  * Close-out review of the read-back (2026-12-20): each test is named after its finding and asserts the behaviour the
@@ -108,9 +110,9 @@ test('finding 1: a candle send a lit candle bulb never received is sent again, t
   assert.ok(resent > 0, `the lost candle is sent again within the minute; belief: ${JSON.stringify(beliefOf(house, bulbA1))}`);
 });
 
-test('finding 2: a bulb that answers on to every off is parked at the fifth failure when Home Assistant reports its lamp on', () => {
+test('finding 2: a bulb that answers on to every off is parked by the flap limit when Home Assistant reports its lamp on', () => {
   // Break: the answer that lights the lamp fires Home Assistant's lamp_on, whose turn forgets the asked bulb and its
-  // failures (it was sent off, so our send did not light it), and the bulb is sent off for ever.
+  // put-backs (it was sent off, so our send did not light it), and the bulb is sent off for ever.
   const house = new House();
   house.heard = { [bulbA3]: instant('11:59:00') };
   house.turn(instant('12:00:00'), { kind: 'started' });
@@ -126,7 +128,7 @@ test('finding 2: a bulb that answers on to every off is parked at the fifth fail
     at = toInstant(Math.max(at + 0.5, turn.wakeAt ?? at + 60));
   }
   assert.equal(beliefOf(house, bulbA3)?.kind, 'parked', `sent off ${offs} times, never parked`);
-  assert.equal(offs, 5, 'the room\'s off and four retries');
+  assert.equal(offs, 1 + REAPPLY_LIMIT, 'the room\'s off and a put-back for each the flap limit allows');
 });
 
 test('finding 3: a heard bulb of a room handed back does not wake the port every second', () => {
@@ -202,4 +204,109 @@ test('finding 5c: a heard bulb of a room the turn does not drive is not asked', 
   house.portSwitched(roomB, 'off');
   const settled = house.turn(instant('12:00:06'), { kind: 'wake' });
   assert.deepEqual(asks(settled).map(ask => ask.bulb), [bulbA3], 'the driven room\'s bulb only');
+});
+
+/**
+ * A heard bulb that goes off on its own `delays[n]` after its n-th on-send, the delays taken in turn, for up to 20
+ * minutes, its n-th ask unanswered where `silent(n)`: whether it was parked, how many times it was lit, and its last
+ * belief.
+ */
+function flapping(delays: readonly Seconds[], silent: (ask: number) => boolean = () => false):
+  { parked: boolean; ons: number; at: Instant; belief: string } {
+  const house = new House();
+  house.heard = { [bulbA3]: instant('11:59:00') };
+  let at = instant('12:00:00'), turn = house.turn(at, { kind: 'started' });
+  let ons = 0, asks = 0, offAt: Instant | undefined;
+  while (at < instant('12:20:00') && beliefOf(house, bulbA3)?.kind !== 'parked') {
+    if (publishedTo(turn, bulbA3).length > 0) {
+      // Zigbee2MQTT echoes the send; the bulb goes off on its own a while after each on.
+      house.heard = { [bulbA3]: toInstant(at + 0.1) };
+      const shown = house.bulbs.shows(bulbA3);
+      if (shown.reach === 'reachable' && shown.light.power === 'on') {
+        offAt = toInstant(at + (delays[ons % delays.length] ?? 8));
+        ons++;
+      }
+    }
+    // Zigbee2MQTT answers the /get with what the bulb shows then, unless this ask is one the bulb never answers.
+    if (asksTo(turn, bulbA3).length > 0) {
+      if (!silent(asks)) house.heard = { [bulbA3]: toInstant(at + 0.3) };
+      asks++;
+    }
+    const next = nextAt(at, turn);
+    if (offAt !== undefined && offAt <= next) {
+      house.bulbs.set(bulbA3, { reach: 'reachable', light: { power: 'off' } });
+      writeBack(house.bulbs, house.states);
+      house.heard = { [bulbA3]: offAt };
+      offAt = undefined;
+    }
+    at = next;
+    turn = house.turn(at, { kind: 'wake' });
+  }
+  return { parked: beliefOf(house, bulbA3)?.kind === 'parked', ons, at, belief: JSON.stringify(beliefOf(house, bulbA3)) };
+}
+
+test('round 2 finding 1: a heard bulb that goes off 8 s and 30 s after its on-sends in turn is parked', () => {
+  // Break: an off inside the asked window fails the send, which drops its put-backs; the next off, past the read,
+  // is a put-back, which drops its failures; so neither the failure count nor the flap limit is ever reached.
+  const run = flapping([8 as Seconds, 30 as Seconds]);
+  assert.ok(run.parked, `lit ${run.ons} times by ${clock(run.at)}, never parked; belief: ${run.belief}`);
+});
+
+test('round 2 finding 1: a heard bulb that goes off within its asked window four times, then later, is parked', () => {
+  // Break: the four offs in the asked window are failed sends, and the fifth, past the read, a put-back that clears
+  // them; a round lasts so long that the flap window never holds its limit of put-backs, so it is never parked.
+  const run = flapping([8 as Seconds, 8 as Seconds, 8 as Seconds, 8 as Seconds, 45 as Seconds]);
+  assert.ok(run.parked, `lit ${run.ons} times by ${clock(run.at)}, never parked; belief: ${run.belief}`);
+});
+
+/** A house whose catalog may be reloaded without some bulbs' topics (`dropped`), read on every turn after. */
+class ReloadedHouse extends House {
+  catalog: Catalog | undefined;
+
+  /** The catalog is reloaded without `bulbs`' topics; the next turn reads the config again, as the host has it. */
+  dropTopics(...bulbs: BulbId[]): void {
+    const topics = Object.fromEntries(Object.entries(CATALOG.topics as Record<string, string>).filter(([bulb]) => !bulbs.includes(bulb as BulbId)));
+    this.catalog = parseCatalog({ ...CATALOG, topics });
+    if (this.state !== undefined) this.state = (catalogChanged({ kind: 'running', state: this.state }) as Extract<Kept, { kind: 'running' }>).state;
+  }
+
+  override turn(at: Instant, input: HaInput, kept?: Kept): Turn & Settled {
+    const read = houseView(this.states, `2026-09-21T${clock(at)}Z`);
+    const view = { ...read, catalog: this.catalog ?? read.catalog, heard: this.heard };
+    const starting: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
+    const turn = handleInput(kept ?? (this.state === undefined ? starting : { kind: 'running', state: this.state }), view, input, this.given);
+    this.bulbs.apply(turn.outputs.flatMap((output: Output) => output.kind === 'publish' ? [output.publish] : []), this.lost);
+    writeBack(this.bulbs, this.states);
+    const settled = afterOutputs(turn, turn.outputs.map(() => false));
+    this.state = settled.state;
+    return { ...turn, ...settled };
+  }
+}
+
+test('a heard bulb that keeps going off, every other ask of it unanswered, is parked by the flap limit', () => {
+  // Variant of round 2 finding 1: an unanswered ask fails the send, and a failed send that forgot the put-backs before
+  // it would reset the flap count each time, so a bulb on a weak link that keeps going off would never be parked.
+  const run = flapping([30 as Seconds], ask => ask % 2 === 1);
+  assert.ok(run.parked, `lit ${run.ons} times by ${clock(run.at)}, never parked; belief: ${run.belief}`);
+});
+
+test('round 2 finding 2: a heard bulb whose topic a catalog reload dropped after its echo does not wake the port every second', () => {
+  // Break: the ask step skips a bulb with no topic, but the next ask's wake still counts it, so its settled, unasked
+  // send asks for a wake a second on, every turn, without end.
+  const house = new ReloadedHouse();
+  house.heard = { [bulbA3]: instant('11:59:00') };
+  const start = house.turn(instant('12:00:00'), { kind: 'started' });
+  assert.equal(publishedTo(start, bulbA3).length, 1, 'control: the start sends bulb-a3 its light');
+  house.heard = { [bulbA3]: instant('12:00:01') };
+  house.dropTopics(bulbA3);
+  let at = instant('12:00:02'), last: (Turn & Settled) | undefined, asked = 0;
+  for (let step = 0; step < 40; step++) {
+    last = house.turn(at, { kind: 'wake' });
+    asked += asksTo(last, bulbA3).length;
+    at = nextAt(at, last);
+  }
+  assert.ok(last !== undefined);
+  assert.equal(asked, 0, 'control: a bulb with no topic is never asked');
+  const after = last.wakeAt === undefined ? undefined : last.wakeAt - last.now;
+  assert.ok(after === undefined || after > ASK_GAP, `the 40th turn, at ${clock(last.now)}, asks to be woken ${String(after)} s on`);
 });

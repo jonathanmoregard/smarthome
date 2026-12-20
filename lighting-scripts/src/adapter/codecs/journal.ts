@@ -129,7 +129,7 @@ function beliefOf(entry: JsonValue): Belief {
         ...fields.failures === undefined ? {} : { failures: attemptsOf(fields.failures) }, ...fields.quiet === true ? { quiet: true as const } : {} };
     case 'retrying':
       return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), attempts: attemptsOf(fields.attempts),
-        retryAt: instantOf(fields.retryAt) };
+        retryAt: instantOf(fields.retryAt), reapplies: fields.reapplies === undefined ? [] : listOf(fields.reapplies).map(instantOf) };
     case 'parked':
       return { kind: 'parked', lastSent: appearanceOf(fields.lastSent) };
     case 'back on':

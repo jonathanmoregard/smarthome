@@ -557,7 +557,7 @@ test('the turn asks to be woken for a retry due before the next change', () => {
   const retryAt = toInstant(Date.parse('2026-09-21T12:01:05Z') / 1000);
   const state = house.state!;
   house.state = { ...state, beliefs: { ...state.beliefs, bulbs: { ...state.beliefs.bulbs,
-    [bulbA3]: { kind: 'retrying', shows: undefined, attempts: 1, retryAt } } } };
+    [bulbA3]: { kind: 'retrying', shows: undefined, attempts: 1, retryAt, reapplies: [] } } } };
   assert.equal(house.turn('12:01:00', { kind: 'tick' }).wakeAt, retryAt);
 });
 
@@ -571,7 +571,7 @@ test("a failed publish is retried after its backoff, and the turn asks to be wok
   const failing = (output: Output) => output.kind === 'publish' && output.publish.topic === `zigbee2mqtt/${bulbA3}`;
   const turn = house.turn('12:01:00', { kind: 'tick' }, failing);
   const retryAt = toInstant(Date.parse('2026-09-21T12:01:01Z') / 1000);
-  assert.deepEqual(turn.state.beliefs.bulbs[bulbA3], { kind: 'retrying', shows: undefined, attempts: 1, retryAt });
+  assert.deepEqual(turn.state.beliefs.bulbs[bulbA3], { kind: 'retrying', shows: undefined, attempts: 1, retryAt, reapplies: [] });
   assert.equal(turn.wakeAt, retryAt);
 });
 

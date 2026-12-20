@@ -193,15 +193,25 @@ function dashboardCall(write: DashboardWrite): ServiceCall {
 export type Ask = { bulb: BulbId; topic: MqttTopic; payload: { state: '' } | { state: ''; brightness: '' } };
 
 /**
- * The ask for a bulb reached on `topic`, believed to show `shows`: on the `/get` beside its `/set`, which Zigbee2MQTT
- * takes by the same friendly name or address; none for a topic outside Zigbee2MQTT's.
+ * The ask for a bulb reached on `topic`, believed to show `shows`, on its {@link askTopic}; none for a topic outside
+ * Zigbee2MQTT's.
  */
 export function askOf(bulb: BulbId, topic: MqttTopic, shows: BulbAppearance): Ask | undefined {
+  const get = askTopic(topic);
+  if (get === undefined) return undefined;
+  const level = shows.power === 'on' && shows.firmwareEffect === 'none';
+  return { bulb, topic: get, payload: level ? { state: '', brightness: '' } : { state: '' } };
+}
+
+/**
+ * Where a bulb reached on the command topic `topic` is asked its state: the `/get` beside its `/set`, which
+ * Zigbee2MQTT takes by the same friendly name or address; none for a topic outside Zigbee2MQTT's, which cannot be asked.
+ */
+export function askTopic(topic: MqttTopic): MqttTopic | undefined {
   const base = `${ZIGBEE2MQTT_BASE}/`, command = '/set';
   if (!topic.startsWith(base)) return undefined;
   const device = topic.endsWith(command) ? topic.slice(0, -command.length) : topic;
-  const level = shows.power === 'on' && shows.firmwareEffect === 'none';
-  return { bulb, topic: toMqttTopic(`${device}/get`), payload: level ? { state: '', brightness: '' } : { state: '' } };
+  return toMqttTopic(`${device}/get`);
 }
 
 /** An MQTT message as Home Assistant's `mqtt.publish` call, at QoS 0; a dashboard control's state is retained. */

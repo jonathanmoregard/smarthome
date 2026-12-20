@@ -11,9 +11,10 @@
  * set is the echo of the command the bulb acknowledged, not a reading of the
  * bulb, so a send that did not take confirms itself (2026-12-20, the living
  * room's window lamp: echoed off over another command's fade, lit white). Once
- * a send to a bulb heard this run settles, the bulb is asked its state (its
- * `/get`, {@link asksDue}): an answer that shows the send reads it, one that
- * shows otherwise, or none, fails it ({@link answersRead}). The candle is not reported,
+ * a send to a bulb heard this run was echoed and has settled, the bulb is asked
+ * its state (its `/get`, {@link asksDue}), so Zigbee2MQTT reads it and its
+ * report is a reading: one that shows otherwise is put back, as any report is,
+ * and no answer at all fails the send ({@link answersRead}). The candle is not reported,
  * so it is known from the belief only, and a bulb believed to run it is
  * checked against its report for its power only. With no belief (a restart,
  * a forgotten or a failed send) the report is all there is: a bulb that shows
@@ -193,9 +194,11 @@ export type Outcome = 'sent' | 'failed' | 'start failed';
  *    times within the flap window it was sent that same light again because it reported something else.
  *    `reportedWhenSent` is its report as the send went out: while its report is still that, the bulb has not
  *    answered, and is waited for until {@link REPORT_WAIT} past settling. `readBack` is whether the bulb was asked
- *    its state once the send settled, and what it answered.
+ *    its state once the send settled, and whether it answered.
  * 2. `retrying`: its last `attempts` sends failed, and it is sent again from `retryAt`. `shows` is the light it is
- *    known to show when only the candle's start failed; otherwise what it shows is not known.
+ *    known to show when only the candle's start failed; otherwise what it shows is not known. `reapplies` are the
+ *    put-backs before the failure, kept: a bulb that keeps going off, on a link that loses some of its asks, would
+ *    otherwise have its flap count reset by each unanswered ask and never be parked.
  * 3. `parked`: given up on, after too many failed sends or put-backs: sent nothing until it comes back on from out
  *    of reach or by its announce, or its light changes from `lastSent`.
  * 4. `back on`: it came back on, and is owed its light with the short fade; one that announced itself is sent from
@@ -212,15 +215,15 @@ export type Belief =
     failures?: Attempts;
     /** The candle's start alone: Zigbee2MQTT publishes no state for an effect, so its silence says nothing. */
     quiet?: true }
-  | { kind: 'retrying'; shows: LitAppearance | undefined; attempts: Attempts; retryAt: Instant }
+  | { kind: 'retrying'; shows: LitAppearance | undefined; attempts: Attempts; retryAt: Instant; reapplies: readonly Instant[] }
   | { kind: 'parked'; lastSent: BulbAppearance }
   | { kind: 'back on'; heldUntil?: Instant };
 
 /**
  * Whether a bulb was asked its state and is owed its answer: what it reports meanwhile is that answer, read by
- * {@link answersRead} alone. Every other reader of reports passes it over: a change Home Assistant reports
- * ({@link reportedChanged}) or a power-up ({@link unexplained}) would forget the failures the answer adds to, so a bulb
- * that answers on to every off would be sent off for ever, never parked.
+ * {@link answersRead} and the put-back alone. Every other reader of reports passes it over: a change Home Assistant
+ * reports ({@link reportedChanged}) or a power-up ({@link unexplained}) would forget the belief and its put-backs, so a
+ * bulb that answers on to every off would be sent off for ever, never parked.
  */
 export function awaitingAnswer(belief: Belief | undefined): boolean {
   return belief?.kind === 'sent' && belief.readBack.kind === 'asked';
@@ -230,12 +233,12 @@ export function awaitingAnswer(belief: Belief | undefined): boolean {
 function failedSend(belief: Extract<Belief, { kind: 'sent' }>, now: Instant): Belief {
   const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
   return attempts === undefined ? { kind: 'parked', lastSent: belief.shows }
-    : { kind: 'retrying', shows: undefined, attempts, retryAt: retryAt(now, attempts) };
+    : { kind: 'retrying', shows: undefined, attempts, retryAt: retryAt(now, attempts), reapplies: belief.reapplies };
 }
 
 /**
  * A settled send's read-back: `unasked`, the bulb not yet asked its state; `asked` at `at`, whatever it reports from
- * then on being its answer; `read`, it answered showing what it was sent.
+ * then on being its answer; `read`, it answered within {@link REPORT_WAIT} of the ask.
  */
 export type ReadBack = { kind: 'unasked' } | { kind: 'asked'; at: Instant } | { kind: 'read' };
 
@@ -408,6 +411,32 @@ export function nextRetry(beliefs: Beliefs, now: Instant): Instant | undefined {
 }
 
 /**
+ * The beliefs with each ask's wait over by now ({@link REPORT_WAIT} past the ask): a bulb heard since its ask answered,
+ * and is read; one that answered nothing failed its send, as a silent send does: retried on its own topic after the
+ * backoff, the fifth failure in a row parking it. What the answer shows is no verdict of the read-back's: the ask made
+ * Zigbee2MQTT read the bulb, so its report is a reading, judged like any report: one that shows otherwise than the bulb
+ * was sent is put back ({@link nextPlan}), and the flap limit parks a bulb that keeps showing otherwise. Two judges of
+ * one disagreeing report, each with its own count, would reset each other's and never park it. Until the wait is over,
+ * what the bulb reports is its answer, not its light changing ({@link awaitingAnswer}). A bulb asked but not heard this
+ * run (a restart, or Home Assistant back, resets what is heard) may not be listened to: its answer would be lost, so
+ * it is unasked, and asked again once heard.
+ */
+export function answersRead(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, now: Instant): Beliefs {
+  const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
+  for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
+    if (belief.kind !== 'sent' || belief.readBack.kind !== 'asked') continue;
+    const last = heard[bulb];
+    if (last === undefined) {
+      bulbs[bulb] = { ...belief, readBack: { kind: 'unasked' } };
+      continue;
+    }
+    if (now < belief.readBack.at + REPORT_WAIT) continue;
+    bulbs[bulb] = last >= belief.readBack.at ? { ...belief, readBack: { kind: 'read' } } : failedSend(belief, now);
+  }
+  return { ...beliefs, bulbs };
+}
+
+/**
  * A switch we sent `power`, first at `sentAt`, not yet seen to show it: `open`, sent `attempts` times and sent again
  * from `retryAt`; or `parked`, after {@link MAX_ATTEMPTS} sends it did not show, sent nothing more until its target
  * moves or Home Assistant is back. Only Home Assistant's report of the target ends it ({@link switchesSeen}).
@@ -466,32 +495,6 @@ export function landedLate(sent: Superseded | undefined, power: Power, now: Inst
  * held send is not made, so nothing is believed of it; the loop looks again when it is due.
  */
 export type Plan = { sends: Send[]; heldUntil: Instant | undefined };
-
-/**
- * The beliefs with each answer to an ask read: a bulb asked and heard since, whose report shows what it was sent, is
- * read; one whose report shows otherwise (or that is out of reach), or that answered nothing by {@link REPORT_WAIT}
- * after the ask, failed its send, as a silent one does: retried on its own topic after the backoff, the fifth failure
- * in a row parking it. Its report is its answer, not its light changing ({@link awaitingAnswer}). A bulb asked but not
- * heard this run (a restart, or Home Assistant back, resets what is heard) may not be listened to: its answer would be
- * lost, so it is unasked, and asked again once heard.
- */
-export function answersRead(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, observed: Observed, now: Instant): Beliefs {
-  const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
-  for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
-    if (belief.kind !== 'sent' || belief.readBack.kind !== 'asked') continue;
-    const last = heard[bulb];
-    if (last === undefined) {
-      bulbs[bulb] = { ...belief, readBack: { kind: 'unasked' } };
-      continue;
-    }
-    const answered = last >= belief.readBack.at;
-    if (!answered && now < belief.readBack.at + REPORT_WAIT) continue;
-    const seen = observed.bulbs[bulb];
-    const shows = answered && seen !== undefined && seen.reach === 'reachable' && reportsSettled(seen.light, belief.shows);
-    bulbs[bulb] = shows ? { ...belief, readBack: { kind: 'read' } } : failedSend(belief, now);
-  }
-  return { ...beliefs, bulbs };
-}
 
 /**
  * The beliefs once Home Assistant reported `bulbs` changed (a lamp switched on names its bulbs): each is sent its
@@ -678,8 +681,9 @@ export function afterSend(beliefs: Beliefs, send: Send, outcome: Outcome, now: I
 }
 
 function bulbAfter(before: Belief | undefined, send: Extract<Send, { kind: 'bulb' | 'start' }>, outcome: Outcome, now: Instant): Belief {
+  const kept = before?.kind === 'sent' || before?.kind === 'retrying' ? before.reapplies : [];
   if (outcome === 'sent') {
-    const recent = before?.kind === 'sent' ? before.reapplies.filter(at => now - at < REAPPLY_WINDOW) : [];
+    const recent = kept.filter(at => now - at < REAPPLY_WINDOW);
     const putBack = before?.kind === 'sent' && sameAppearance(before.shows, send.appearance);
     const reapplies = putBack ? [...recent, now] : recent;
     if (reapplies.length >= REAPPLY_LIMIT) return { kind: 'parked', lastSent: send.appearance };
@@ -691,7 +695,7 @@ function bulbAfter(before: Belief | undefined, send: Extract<Send, { kind: 'bulb
   if (attempts === undefined) return { kind: 'parked', lastSent: send.appearance };
   const known = outcome === 'start failed' || send.kind === 'start';
   return { kind: 'retrying', shows: known && send.appearance.power === 'on' ? { ...send.appearance, firmwareEffect: 'none' } : undefined,
-    attempts, retryAt: retryAt(now, attempts) };
+    attempts, retryAt: retryAt(now, attempts), reapplies: kept };
 }
 
 function settlesAt(now: Instant, over: Seconds): Instant {

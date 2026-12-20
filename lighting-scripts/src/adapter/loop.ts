@@ -32,7 +32,7 @@ import { noPortSwitch, ownPart, shareOf } from './live-rooms.ts';
 import type { RoomsGiven } from './live-rooms.ts';
 import type { JournalRecord } from './codecs/journal.ts';
 import { decodeRangeDefaults } from './codecs/range-defaults.ts';
-import { askOf, carries, outcomeOf, publishes } from './encode.ts';
+import { askOf, askTopic, carries, outcomeOf, publishes } from './encode.ts';
 import type { Output } from './encode.ts';
 import { messages, PLANTS_ALL_OFF, plantsAllOffMessages, storeSaveIn, unexplainedMessages } from './codecs/inputs.ts';
 import { uiRowsOf } from './codecs/catalog.ts';
@@ -343,8 +343,8 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // A send the bulb never answered on its own topic failed, whatever its report, maybe a cache, shows (2026-12-19).
   const beforeSilence = beliefs;
   beliefs = unheard(beliefs, reported.heard ?? {}, now);
-  // A bulb asked its state answered, or failed to: what it reports since the ask is its reading (2026-12-20).
-  beliefs = answersRead(beliefs, reported.heard ?? {}, observed, now);
+  // A bulb asked its state answered, or failed to: what it reports since the ask is a reading, put back if it shows otherwise (2026-12-20).
+  beliefs = answersRead(beliefs, reported.heard ?? {}, now);
   const silenced = newlyParked(beforeSilence, beliefs);
   beliefs = holdsKept(startBeliefs, beliefs, now);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
@@ -379,8 +379,12 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     }
   }
   // A settled send to a bulb the turn drives is read back: the bulb is asked its state, and a later turn reads its answer.
+  // Askable: driven, heard this run, and with a topic it can be asked on; the asks and the wake read this one set.
   const driven = new Set(entriesOf(shared.lamps).flatMap(([lamp]) => model.config.lamps[lamp]?.bulbs.map(({ bulb }) => bulb) ?? []));
-  const askable: Readonly<Record<BulbId, Instant>> = Object.fromEntries(entriesOf(reported.heard ?? {}).filter(([bulb]) => driven.has(bulb)));
+  const askable: Readonly<Record<BulbId, Instant>> = Object.fromEntries(entriesOf(reported.heard ?? {}).filter(([bulb]) => {
+    const topic = topics[bulb];
+    return driven.has(bulb) && topic !== undefined && askTopic(topic) !== undefined;
+  }));
   const sendingTo = new Set(sends.flatMap(send => send.kind === 'switch' ? [] : [send.bulb])), asking: { bulb: BulbId; output: number }[] = [];
   for (const bulb of asksDue(beliefs, askable, sendingTo, now)) {
     const topic = topics[bulb], belief = beliefs.bulbs[bulb];

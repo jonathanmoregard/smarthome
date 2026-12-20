@@ -50,7 +50,7 @@ test('a send the bulb never answered on its own topic is a failed send, retried 
   assert.equal(unheard(beliefs, heard, at(5)).bulbs[bulbB1]?.kind, 'sent', 'within the wait: still waited for');
   const failed = unheard(beliefs, heard, waited(0));
   const due = toInstant(waited(0) + RETRY_FIRST);
-  assert.deepEqual(failed.bulbs[bulbB1], { kind: 'retrying', shows: undefined, attempts: 1, retryAt: due });
+  assert.deepEqual(failed.bulbs[bulbB1], { kind: 'retrying', shows: undefined, attempts: 1, retryAt: due, reapplies: [] });
   assert.equal(nextPlan(TARGET, config, STALE_OFF, failed, waited(0)).sends.length, 0, 'not before its retry');
   assert.equal(nextPlan(TARGET, config, STALE_OFF, failed, due).sends.length, 1, 'sent again although its report shows off');
 });
