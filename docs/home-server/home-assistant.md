@@ -237,6 +237,10 @@ Anthropic's rotating addresses, so it could ban the connector itself.
       Assist, so anything exposed here is visible to every Assist client.
    4. Settings → Devices & services → Add integration → Model Context
       Protocol Server, with the Assist API.
+   5. Settings → Devices & services → Add integration → Local To-do, named
+      **Telefonlarm**. The phone-alarm scripts record each alarm they set
+      there, so Claude can list alarms and remove them by name. Keep the
+      list unexposed: only the scripts touch it.
 4. **Claude.** Customize → Connectors → Add custom connector, URL
    `https://<hostname>/api/mcp/assist`, and choose Claude's published
    identity for OAuth. Sign in as `claude` in a private window. In the
