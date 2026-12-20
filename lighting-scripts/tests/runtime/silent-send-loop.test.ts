@@ -101,10 +101,10 @@ test('the journal keeps the silent failures and the announce hold', () => {
   // r1 A4/B4. Break: a restart drops them: the count starts again, and a held bulb is sent at once.
   const beliefs: Beliefs = { switches: {}, bulbs: {
     [bulbA3]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'), reapplies: [],
-      reportedWhenSent: { power: 'off' }, failures: 3 },
+      reportedWhenSent: { power: 'off' }, readBack: { kind: 'unasked' }, failures: 3 },
     ['bulb-a2' as BulbId]: { kind: 'back on', heldUntil: instant('12:00:03') },
     ['bulb-a1' as BulbId]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'), reapplies: [],
-      reportedWhenSent: { power: 'off' }, quiet: true },
+      reportedWhenSent: { power: 'off' }, readBack: { kind: 'unasked' }, quiet: true },
   } };
   const record = { beliefs, share: { kind: 'house' } as const, firmware: SYNTHETIC_FIRMWARE };
   assert.deepEqual(loadJournal(saveJournal(record)).beliefs, beliefs);

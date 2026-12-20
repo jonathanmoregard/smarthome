@@ -7,7 +7,13 @@
  *
  * A bulb is sent its target when the target differs from what it is believed
  * to show (what it was last sent), or, once that send has settled, from what
- * it is observed to show, within the tolerances. The candle is not reported,
+ * it is observed to show, within the tolerances. Zigbee2MQTT's state after a
+ * set is the echo of the command the bulb acknowledged, not a reading of the
+ * bulb, so a send that did not take confirms itself (2026-12-20, the living
+ * room's window lamp: echoed off over another command's fade, lit white). Once
+ * a send to a bulb heard this run settles, the bulb is asked its state (its
+ * `/get`, {@link asksDue}): an answer that shows the send reads it, one that
+ * shows otherwise, or none, fails it ({@link answersRead}). The candle is not reported,
  * so it is known from the belief only, and a bulb believed to run it is
  * checked against its report for its power only. With no belief (a restart,
  * a forgotten or a failed send) the report is all there is: a bulb that shows
@@ -186,7 +192,8 @@ export type Outcome = 'sent' | 'failed' | 'start failed';
  * 1. `sent`: it was sent `shows` at `sentAt`, and its report should show it from `settlesAt`. `reapplies` are the
  *    times within the flap window it was sent that same light again because it reported something else.
  *    `reportedWhenSent` is its report as the send went out: while its report is still that, the bulb has not
- *    answered, and is waited for until {@link REPORT_WAIT} past settling.
+ *    answered, and is waited for until {@link REPORT_WAIT} past settling. `readBack` is whether the bulb was asked
+ *    its state once the send settled, and what it answered.
  * 2. `retrying`: its last `attempts` sends failed, and it is sent again from `retryAt`. `shows` is the light it is
  *    known to show when only the candle's start failed; otherwise what it shows is not known.
  * 3. `parked`: given up on, after too many failed sends or put-backs: sent nothing until it comes back on from out
@@ -200,6 +207,7 @@ export type Outcome = 'sent' | 'failed' | 'start failed';
  */
 export type Belief =
   | { kind: 'sent'; shows: BulbAppearance; sentAt: Instant; settlesAt: Instant; reapplies: readonly Instant[]; reportedWhenSent: ObservedLight;
+    readBack: ReadBack;
     /** The failed sends in a row before this one, which a silent answer to it adds to; none when absent. */
     failures?: Attempts;
     /** The candle's start alone: Zigbee2MQTT publishes no state for an effect, so its silence says nothing. */
@@ -207,6 +215,19 @@ export type Belief =
   | { kind: 'retrying'; shows: LitAppearance | undefined; attempts: Attempts; retryAt: Instant }
   | { kind: 'parked'; lastSent: BulbAppearance }
   | { kind: 'back on'; heldUntil?: Instant };
+
+/** A send failed: retried after the backoff, by the failures in a row before it; past the last attempt, parked. */
+function failedSend(belief: Extract<Belief, { kind: 'sent' }>, now: Instant): Belief {
+  const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
+  return attempts === undefined ? { kind: 'parked', lastSent: belief.shows }
+    : { kind: 'retrying', shows: undefined, attempts, retryAt: retryAt(now, attempts) };
+}
+
+/**
+ * A settled send's read-back: `unasked`, the bulb not yet asked its state; `asked` at `at`, whatever it reports from
+ * then on being its answer; `read`, it answered showing what it was sent.
+ */
+export type ReadBack = { kind: 'unasked' } | { kind: 'asked'; at: Instant } | { kind: 'read' };
 
 /** The failed sends in a row so far: fewer than {@link MAX_ATTEMPTS}, whose failure parks the bulb. */
 export type Attempts = 1 | 2 | 3 | 4;
@@ -251,11 +272,54 @@ export function unheard(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant
     const last = heard[bulb];
     if (belief.kind !== 'sent' || belief.quiet === true || last === undefined || last >= belief.sentAt) continue;
     if (now < belief.settlesAt + REPORT_WAIT) continue;
-    const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
-    bulbs[bulb] = attempts === undefined ? { kind: 'parked', lastSent: belief.shows }
-      : { kind: 'retrying', shows: undefined, attempts, retryAt: retryAt(now, attempts) };
+    bulbs[bulb] = failedSend(belief, now);
   }
   return { ...beliefs, bulbs };
+}
+
+/**
+ * The bulbs to ask their state now: each whose send settled unasked, heard this run (`listened`; a bulb not heard may
+ * not be listened to, and its answer would be lost), and not sent anew this turn (`sending`); the longest settled
+ * first, at most {@link ASKS_PER_TURN}.
+ */
+export function asksDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, sending: ReadonlySet<BulbId>, now: Instant): BulbId[] {
+  return settledUnasked(beliefs, listened, now).filter(bulb => !sending.has(bulb)).slice(0, ASKS_PER_TURN);
+}
+
+/** The most bulbs asked their state in one turn: a room settling at once asks over a few turns, not in a burst. */
+export const ASKS_PER_TURN = 3;
+/** The wait before the next turn's asks, when a turn had more due than it asked. */
+export const ASK_GAP: Seconds = secondsOrThrow(1);
+
+/** The bulbs heard this run whose send settled unasked by `now`, the longest settled first. */
+function settledUnasked(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): BulbId[] {
+  return unasked(beliefs, listened).filter(([, settles]) => settles <= now).sort(([, a], [, b]) => a - b).map(([bulb]) => bulb);
+}
+
+/** The bulbs heard this run whose send is not yet asked, with when it settles. */
+function unasked(beliefs: Beliefs, listened: ReadonlySet<BulbId>): [BulbId, Instant][] {
+  return entriesOf(beliefs.bulbs).flatMap(([bulb, belief]): [BulbId, Instant][] =>
+    belief.kind === 'sent' && belief.readBack.kind === 'unasked' && listened.has(bulb) ? [[bulb, belief.settlesAt]] : []);
+}
+
+/** The beliefs with `bulbs` asked their state at `now`: what each reports from then on is its answer. */
+export function askedAt(beliefs: Beliefs, bulbs: readonly BulbId[], now: Instant): Beliefs {
+  const asked: Record<BulbId, Belief> = { ...beliefs.bulbs };
+  for (const bulb of bulbs) {
+    const belief = asked[bulb];
+    if (belief?.kind === 'sent') asked[bulb] = { ...belief, readBack: { kind: 'asked', at: now } };
+  }
+  return { ...beliefs, bulbs: asked };
+}
+
+/**
+ * When the next ask is due: {@link ASK_GAP} from now when a settled send is still unasked (the turn asked its most),
+ * else when the first unasked send to a bulb heard this run settles.
+ */
+export function nextAskDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): Instant | undefined {
+  const settles = unasked(beliefs, listened).map(([, at]) => at);
+  if (settles.length === 0) return undefined;
+  return settles.some(at => at <= now) ? instantOrThrow(now + ASK_GAP) : instantOrThrow(Math.min(...settles));
 }
 
 /**
@@ -286,11 +350,16 @@ export function backOn(beliefs: Beliefs, bulbs: readonly BulbId[], heldUntil?: I
 
 /**
  * When the first send to a bulb heard this run (`listened`) is owed its answer: {@link REPORT_WAIT} past settling, the
- * turn that finds it silent ({@link unheard}). The candle's start alone is owed none.
+ * turn that finds it silent ({@link unheard}), or past its ask ({@link answersRead}). The candle's start alone is owed
+ * no answer to the send, only to its ask.
  */
 export function nextAnswerDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): Instant | undefined {
-  const due = entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => belief.kind === 'sent' && belief.quiet !== true && listened.has(bulb)
-    && belief.settlesAt + REPORT_WAIT > now ? [belief.settlesAt + REPORT_WAIT] : []);
+  const due = entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
+    if (belief.kind !== 'sent' || !listened.has(bulb)) return [];
+    const send = belief.quiet !== true && belief.settlesAt + REPORT_WAIT > now ? [belief.settlesAt + REPORT_WAIT] : [];
+    const ask = belief.readBack.kind === 'asked' && belief.readBack.at + REPORT_WAIT > now ? [belief.readBack.at + REPORT_WAIT] : [];
+    return [...send, ...ask];
+  });
   return due.length === 0 ? undefined : instantOrThrow(Math.min(...due));
 }
 
@@ -380,6 +449,25 @@ export function landedLate(sent: Superseded | undefined, power: Power, now: Inst
  * held send is not made, so nothing is believed of it; the loop looks again when it is due.
  */
 export type Plan = { sends: Send[]; heldUntil: Instant | undefined };
+
+/**
+ * The beliefs with each answer to an ask read: a bulb asked and heard since, whose report shows what it was sent, is
+ * read; one whose report shows otherwise (or that is out of reach), or that answered nothing by {@link REPORT_WAIT}
+ * after the ask, failed its send, as a silent one does: retried on its own topic after the backoff, the fifth failure
+ * in a row parking it. Its report is its answer, not its light changing: {@link unexplained} does not take it for one.
+ */
+export function answersRead(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, observed: Observed, now: Instant): Beliefs {
+  const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
+  for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
+    if (belief.kind !== 'sent' || belief.readBack.kind !== 'asked') continue;
+    const last = heard[bulb], answered = last !== undefined && last >= belief.readBack.at;
+    if (!answered && now < belief.readBack.at + REPORT_WAIT) continue;
+    const seen = observed.bulbs[bulb];
+    const shows = answered && seen !== undefined && seen.reach === 'reachable' && reportsSettled(seen.light, belief.shows);
+    bulbs[bulb] = shows ? { ...belief, readBack: { kind: 'read' } } : failedSend(belief, now);
+  }
+  return { ...beliefs, bulbs };
+}
 
 /**
  * The beliefs once Home Assistant reported `bulbs` changed (a lamp switched on names its bulbs): each is sent its
@@ -572,7 +660,7 @@ function bulbAfter(before: Belief | undefined, send: Extract<Send, { kind: 'bulb
     if (reapplies.length >= REAPPLY_LIMIT) return { kind: 'parked', lastSent: send.appearance };
     const failures = before?.kind === 'retrying' ? before.attempts : undefined;
     return { kind: 'sent', shows: send.appearance, sentAt: now, settlesAt: settlesAt(now, overOf(send)), reapplies, reportedWhenSent: send.reported,
-      ...failures === undefined ? {} : { failures }, ...send.kind === 'start' ? { quiet: true as const } : {} };
+      readBack: { kind: 'unasked' }, ...failures === undefined ? {} : { failures }, ...send.kind === 'start' ? { quiet: true as const } : {} };
   }
   const attempts = NEXT_ATTEMPT[before?.kind === 'retrying' ? before.attempts : 0];
   if (attempts === undefined) return { kind: 'parked', lastSent: send.appearance };
@@ -593,7 +681,9 @@ export function retryAt(now: Instant, failures: number): Instant {
 /**
  * What changed between two observations that nothing we sent explains. A switch that changed to a power no send of
  * ours still waiting to be seen asked for is the plug's own button (see {@link switchPressed}). A bulb that came on from out of reach, or from
- * off where no send of ours lit it, came back on.
+ * off where no send of ours lit it, came back on; but not one asked its state, from off: its report is its answer
+ * ({@link answersRead}), and taking it for a power-up would forget the failures it adds to, so a bulb that answers on
+ * to every off would be sent off for ever.
  */
 export function unexplained(before: Observed, after: Observed, beliefs: Beliefs): Unexplained[] {
   const found: Unexplained[] = [];
@@ -606,7 +696,8 @@ export function unexplained(before: Observed, after: Observed, beliefs: Beliefs)
   for (const [bulb, now] of entriesOf(after.bulbs)) {
     const was = before.bulbs[bulb];
     if (was === undefined || now.reach === 'unreachable' || now.light.power === 'off' || ours.has(bulb)) continue;
-    if (was.reach === 'unreachable' || was.light.power === 'off') found.push({ kind: 'bulb back on', bulb });
+    const belief = beliefs.bulbs[bulb], asked = belief?.kind === 'sent' && belief.readBack.kind === 'asked';
+    if (was.reach === 'unreachable' || (was.light.power === 'off' && !asked)) found.push({ kind: 'bulb back on', bulb });
   }
   return found;
 }

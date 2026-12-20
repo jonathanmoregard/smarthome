@@ -70,16 +70,16 @@ function superseded(change: SensorKeyChange, shown: EntityState | undefined, que
 /**
  * What an output leaves in Home Assistant once taken, as the entity it writes reports it: the sensor its revision and
  * its attributes merged over the stored ones, a remote helper its value as text or its timer's run, a store its text,
- * a block selector its option, the mode mirror and the all-off control their power. A bulb's publish, a switch's
- * power (only the switch's own report moves it) and an MQTT message to the dashboard leave nothing: what they reach
- * reports back.
+ * a block selector its option, the mode mirror and the all-off control their power. A bulb's publish or ask, a
+ * switch's power (only the switch's own report moves it) and an MQTT message to the dashboard leave nothing: what they
+ * reach reports back.
  */
 export type Left = { entity: string; state: string; attributes: JsonObject | undefined };
 
 export function leftBy(output: Output): Left | undefined {
   const text = (entity: string, state: string): Left => ({ entity, state, attributes: undefined });
   switch (output.kind) {
-    case 'publish': case 'switch': return undefined;
+    case 'publish': case 'ask': case 'switch': return undefined;
     case 'sensor': return { entity: output.write.entity, state: output.write.revision, attributes: output.write.attributes };
     case 'helper': {
       const value = output.write.value;

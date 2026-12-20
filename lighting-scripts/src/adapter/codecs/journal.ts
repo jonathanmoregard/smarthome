@@ -9,7 +9,7 @@
  * each bulb. An entry that does not read is no belief for that bulb or switch;
  * the rest are kept.
  */
-import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, SwitchSent } from '../reconcile.ts';
+import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, ReadBack, SwitchSent } from '../reconcile.ts';
 import { NO_BELIEFS } from '../reconcile.ts';
 import type { BulbAppearance } from '../../domain/effect.ts';
 import type { BulbId, SwitchId } from '../../domain/types/ids.ts';
@@ -125,6 +125,7 @@ function beliefOf(entry: JsonValue): Belief {
     case 'sent':
       return { kind: 'sent', shows: appearanceOf(fields.shows), sentAt: instantOf(fields.sentAt), settlesAt: instantOf(fields.settlesAt),
         reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent),
+        readBack: fields.readBack === undefined ? { kind: 'unasked' } : readBackOf(fields.readBack),
         ...fields.failures === undefined ? {} : { failures: attemptsOf(fields.failures) }, ...fields.quiet === true ? { quiet: true as const } : {} };
     case 'retrying':
       return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), attempts: attemptsOf(fields.attempts),
@@ -157,6 +158,17 @@ function litOf(value: JsonValue | undefined): LitAppearance {
 }
 
 /** A bulb's report as a send went out; an entry saved before it was kept has none, and is no belief. */
+/** A send's read-back; a journal written before read-backs were kept has none, and its sends are not yet asked. */
+function readBackOf(value: JsonValue): ReadBack {
+  const fields = fieldsOf(value);
+  switch (fields.kind) {
+    case 'unasked': return { kind: 'unasked' };
+    case 'asked': return { kind: 'asked', at: instantOf(fields.at) };
+    case 'read': return { kind: 'read' };
+    default: throw new ParseError(`journal: not a read-back kind: ${JSON.stringify(fields.kind) ?? 'none'}`);
+  }
+}
+
 function reportOf(value: JsonValue | undefined): ObservedLight {
   const fields = fieldsOf(value);
   if (fields.power === 'off') return { power: 'off' };
