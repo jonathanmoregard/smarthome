@@ -166,3 +166,13 @@ test('a bridge forwards the automation\'s own variables, so the port reads the d
   const remote = await read('lighting_studio_remote_center.json') as { actions: Array<{ event_data: { args: Record<string, string> } }> };
   assert.equal(Object.hasOwn(remote.actions[0]?.event_data.args ?? {}, 'sources'), false);
 });
+
+test('a bridge calls as_dict only on trigger values that are not strings, since the homeassistant start trigger\'s event is "start"', async () => {
+  // Break: TRIGGER_DATA calls value.as_dict() on every to_state, from_state and event, so a string event raises once on
+  // every HA restart in the three automations triggered by `homeassistant` start.
+  const { run, read } = await exportRollout();
+  assert.equal(run.status, 0, run.stderr);
+  const engine = await read('lighting_schedule_engine.json') as { actions: Array<{ event_data: { args: Record<string, string> } }> };
+  const trigger = engine.actions[0]?.event_data.args.trigger ?? '';
+  assert.match(trigger, /value\.as_dict\(\) if value is not none and value is not string else value/);
+});
