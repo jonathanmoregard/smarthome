@@ -34,6 +34,7 @@ PATH_CANARIES = [
     "/api/tts_proxy/TTSCANARY6630",
     "/api/hassio_ingress/INGRESSCANARY7714/",
     "/api/reolink/hls/entry/REOLINKCANARY8825/x.m3u8",
+    "/api/image/serve/IMAGECANARY9036/512x512",
 ]
 
 # What Tailscale Serve adds: its own X-Forwarded-* set plus the identity of

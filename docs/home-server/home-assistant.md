@@ -93,12 +93,13 @@ Two consequences:
    ```
 
    Query strings (Home Assistant puts auth codes there) and the
-   `Authorization` header are never logged. Routes that carry a token in
-   the path (`/api/webhook/`, `/api/hls/`, `/api/tts_proxy/`,
-   `/api/hassio_ingress/`, `/api/reolink/hls/`) are logged up to the token,
-   then `REDACTED`. nginx's own error log is kept to `crit`, because its
-   upstream-error lines quote the whole request; a request that failed
-   while Home Assistant was down shows as a 502 in the device log.
+   `Authorization` header are never logged, and the path stops after two
+   segments (`/api/webhook`, `/api/services`, `/auth/token`): Home
+   Assistant routes carry webhook IDs, stream, TTS and image tokens from
+   the third segment on. nginx's own runtime error log is off, because
+   every error line quotes the whole request; a request that failed while
+   Home Assistant was down shows as a 502 in the device log, and a proxy
+   that fails to start still says why in `journalctl -u nginx`.
 2. Webhooks that Home Assistant restricts to the local network now answer
    tailnet devices as well.
 

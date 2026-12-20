@@ -260,18 +260,19 @@ in
     # still sees https and the tailnet hostname.
     services.nginx = {
       enable = true;
-      # An upstream error line quotes the full request, query string and
-      # path tokens included. The device log already records the 502.
-      logError = "stderr crit";
+      # nginx error lines, whatever their level, quote the full request,
+      # query string and path tokens included. Startup and config failures
+      # still reach the journal on stderr; at runtime the device log's
+      # status codes stand in.
+      logError = "/dev/null";
       # The device log: one JSON line per request with the address and
       # tailnet user Serve reported. No query string (Home Assistant puts
-      # auth codes there), no Authorization header, and the routes whose path
-      # carries a bearer token (webhook IDs, stream and TTS tokens) cut
-      # at the token.
+      # auth codes there), no Authorization header, and only the first two
+      # path segments: Home Assistant routes carry tokens and capability IDs
+      # (webhook IDs, stream, TTS and image tokens) from the third on.
       commonHttpConfig = ''
         map $uri $ha_tailnet_path {
-          "~^/api/(webhook|hls|tts_proxy|hassio_ingress|reolink/hls)/" /api/$1/REDACTED;
-          default $uri;
+          "~^(/[^/]*(/[^/]*)?)" $1;
         }
         log_format ha_tailnet escape=json '{"time":"$time_iso8601","device":"$http_x_forwarded_for","login":"$http_tailscale_user_login","name":"$http_tailscale_user_name","method":"$request_method","path":"$ha_tailnet_path","status":"$status"}';
       '';
