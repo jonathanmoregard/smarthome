@@ -174,6 +174,11 @@ export type Turn = {
   silenced: readonly BulbId[];
   /** The bulbs whose own topic was heard this run: each send to one is owed its answer (`nextAnswerDue`, reconcile.ts). */
   listened: readonly BulbId[];
+  /**
+   * When each bulb the turn drives was last heard this run: the bulbs that may be asked their state (`asksDue`,
+   * reconcile.ts), this turn and at the wake it asks for, one set for both.
+   */
+  askable: Readonly<Record<BulbId, Instant>>;
   /** The bulbs the turn asks their state (`asksDue`, reconcile.ts), each with its ask's output's place. */
   asking: readonly { bulb: BulbId; output: number }[];
   /** The outbox's writes the turn makes, each with its output's place. */
@@ -219,7 +224,7 @@ export function afterOutputs(turn: Turn, failed: readonly boolean[]): Settled {
   beliefs = askedAt(beliefs, turn.asking.flatMap(({ bulb, output }) => output < failed.length ? [bulb] : []), turn.now);
   const listened = new Set(turn.listened);
   const wakeAt = [turn.nextChange, turn.heldUntil, nextRetry(beliefs, turn.now), nextTry(outbox, turn.now),
-    nextAnswerDue(beliefs, listened, turn.now), nextAskDue(beliefs, listened, turn.now)].reduce<Instant | undefined>((first, at) =>
+    nextAnswerDue(beliefs, listened, turn.now), nextAskDue(beliefs, turn.askable, turn.now)].reduce<Instant | undefined>((first, at) =>
     at === undefined || (first !== undefined && first <= at) ? first : at, undefined);
   const parked = [...turn.silenced, ...newlyParked(turn.state.beliefs, beliefs)];
   // A bulb given up on is most often switched off at the wall: said once, for the host's info log (owner, 2026-11-20).
@@ -375,8 +380,9 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   }
   // A settled send to a bulb the turn drives is read back: the bulb is asked its state, and a later turn reads its answer.
   const driven = new Set(entriesOf(shared.lamps).flatMap(([lamp]) => model.config.lamps[lamp]?.bulbs.map(({ bulb }) => bulb) ?? []));
+  const askable: Readonly<Record<BulbId, Instant>> = Object.fromEntries(entriesOf(reported.heard ?? {}).filter(([bulb]) => driven.has(bulb)));
   const sendingTo = new Set(sends.flatMap(send => send.kind === 'switch' ? [] : [send.bulb])), asking: { bulb: BulbId; output: number }[] = [];
-  for (const bulb of asksDue(beliefs, new Set(listened.filter(heard => driven.has(heard))), sendingTo, now)) {
+  for (const bulb of asksDue(beliefs, askable, sendingTo, now)) {
     const topic = topics[bulb], belief = beliefs.bulbs[bulb];
     const ask = topic === undefined || belief?.kind !== 'sent' ? undefined : askOf(bulb, topic, belief.shows);
     if (ask === undefined) continue;
@@ -389,7 +395,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   };
   return {
     state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing, silenced, listened,
-    asking,
+    askable, asking,
   };
 }
 

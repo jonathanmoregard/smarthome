@@ -216,6 +216,16 @@ export type Belief =
   | { kind: 'parked'; lastSent: BulbAppearance }
   | { kind: 'back on'; heldUntil?: Instant };
 
+/**
+ * Whether a bulb was asked its state and is owed its answer: what it reports meanwhile is that answer, read by
+ * {@link answersRead} alone. Every other reader of reports passes it over: a change Home Assistant reports
+ * ({@link reportedChanged}) or a power-up ({@link unexplained}) would forget the failures the answer adds to, so a bulb
+ * that answers on to every off would be sent off for ever, never parked.
+ */
+export function awaitingAnswer(belief: Belief | undefined): boolean {
+  return belief?.kind === 'sent' && belief.readBack.kind === 'asked';
+}
+
 /** A send failed: retried after the backoff, by the failures in a row before it; past the last attempt, parked. */
 function failedSend(belief: Extract<Belief, { kind: 'sent' }>, now: Instant): Belief {
   const attempts = NEXT_ATTEMPT[belief.failures ?? 0];
@@ -278,12 +288,14 @@ export function unheard(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant
 }
 
 /**
- * The bulbs to ask their state now: each whose send settled unasked, heard this run (`listened`; a bulb not heard may
- * not be listened to, and its answer would be lost), and not sent anew this turn (`sending`); the longest settled
- * first, at most {@link ASKS_PER_TURN}.
+ * The bulbs to ask their state now: each whose send settled unasked and was answered on its own topic, and not sent
+ * anew this turn (`sending`); the longest settled first, at most {@link ASKS_PER_TURN}. `askable` is when each bulb the
+ * turn drives was last heard this run: a bulb not heard may not be listened to, and its answer would be lost. A send is
+ * asked only once heard since it (its echo), or at once for the candle's start alone, which has none: the echo is what
+ * {@link unheard} waits for, so an ask's answer never stands in for it.
  */
-export function asksDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, sending: ReadonlySet<BulbId>, now: Instant): BulbId[] {
-  return settledUnasked(beliefs, listened, now).filter(bulb => !sending.has(bulb)).slice(0, ASKS_PER_TURN);
+export function asksDue(beliefs: Beliefs, askable: Readonly<Record<BulbId, Instant>>, sending: ReadonlySet<BulbId>, now: Instant): BulbId[] {
+  return settledUnasked(beliefs, askable, now).filter(bulb => !sending.has(bulb)).slice(0, ASKS_PER_TURN);
 }
 
 /** The most bulbs asked their state in one turn: a room settling at once asks over a few turns, not in a burst. */
@@ -291,15 +303,19 @@ export const ASKS_PER_TURN = 3;
 /** The wait before the next turn's asks, when a turn had more due than it asked. */
 export const ASK_GAP: Seconds = secondsOrThrow(1);
 
-/** The bulbs heard this run whose send settled unasked by `now`, the longest settled first. */
-function settledUnasked(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): BulbId[] {
-  return unasked(beliefs, listened).filter(([, settles]) => settles <= now).sort(([, a], [, b]) => a - b).map(([bulb]) => bulb);
+/** The askable bulbs whose send settled unasked by `now` and was echoed, the longest settled first. */
+function settledUnasked(beliefs: Beliefs, askable: Readonly<Record<BulbId, Instant>>, now: Instant): BulbId[] {
+  return unasked(beliefs, askable).filter(send => send.settlesAt <= now && send.echoed)
+    .sort((a, b) => a.settlesAt - b.settlesAt).map(({ bulb }) => bulb);
 }
 
-/** The bulbs heard this run whose send is not yet asked, with when it settles. */
-function unasked(beliefs: Beliefs, listened: ReadonlySet<BulbId>): [BulbId, Instant][] {
-  return entriesOf(beliefs.bulbs).flatMap(([bulb, belief]): [BulbId, Instant][] =>
-    belief.kind === 'sent' && belief.readBack.kind === 'unasked' && listened.has(bulb) ? [[bulb, belief.settlesAt]] : []);
+/** The askable bulbs whose send is not yet asked: when it settles, and whether it was echoed (see {@link asksDue}). */
+function unasked(beliefs: Beliefs, askable: Readonly<Record<BulbId, Instant>>): { bulb: BulbId; settlesAt: Instant; echoed: boolean }[] {
+  return entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
+    const last = askable[bulb];
+    if (belief.kind !== 'sent' || belief.readBack.kind !== 'unasked' || last === undefined) return [];
+    return [{ bulb, settlesAt: belief.settlesAt, echoed: belief.quiet === true || last >= belief.sentAt }];
+  });
 }
 
 /** The beliefs with `bulbs` asked their state at `now`: what each reports from then on is its answer. */
@@ -313,13 +329,14 @@ export function askedAt(beliefs: Beliefs, bulbs: readonly BulbId[], now: Instant
 }
 
 /**
- * When the next ask is due: {@link ASK_GAP} from now when a settled send is still unasked (the turn asked its most),
- * else when the first unasked send to a bulb heard this run settles.
+ * When the next ask is due: {@link ASK_GAP} from now when a settled, echoed send is still unasked (the turn asked its
+ * most), else when the first unasked send to an askable bulb settles. A settled send not echoed waits for no ask:
+ * {@link unheard} fails it at its report wait, which {@link nextAnswerDue} wakes for, or a later turn asks it.
  */
-export function nextAskDue(beliefs: Beliefs, listened: ReadonlySet<BulbId>, now: Instant): Instant | undefined {
-  const settles = unasked(beliefs, listened).map(([, at]) => at);
-  if (settles.length === 0) return undefined;
-  return settles.some(at => at <= now) ? instantOrThrow(now + ASK_GAP) : instantOrThrow(Math.min(...settles));
+export function nextAskDue(beliefs: Beliefs, askable: Readonly<Record<BulbId, Instant>>, now: Instant): Instant | undefined {
+  const due = unasked(beliefs, askable).flatMap(send => send.settlesAt > now ? [send.settlesAt]
+    : send.echoed ? [instantOrThrow(now + ASK_GAP)] : []);
+  return due.length === 0 ? undefined : instantOrThrow(Math.min(...due));
 }
 
 /**
@@ -454,13 +471,20 @@ export type Plan = { sends: Send[]; heldUntil: Instant | undefined };
  * The beliefs with each answer to an ask read: a bulb asked and heard since, whose report shows what it was sent, is
  * read; one whose report shows otherwise (or that is out of reach), or that answered nothing by {@link REPORT_WAIT}
  * after the ask, failed its send, as a silent one does: retried on its own topic after the backoff, the fifth failure
- * in a row parking it. Its report is its answer, not its light changing: {@link unexplained} does not take it for one.
+ * in a row parking it. Its report is its answer, not its light changing ({@link awaitingAnswer}). A bulb asked but not
+ * heard this run (a restart, or Home Assistant back, resets what is heard) may not be listened to: its answer would be
+ * lost, so it is unasked, and asked again once heard.
  */
 export function answersRead(beliefs: Beliefs, heard: Readonly<Record<BulbId, Instant>>, observed: Observed, now: Instant): Beliefs {
   const bulbs: Record<BulbId, Belief> = { ...beliefs.bulbs };
   for (const [bulb, belief] of entriesOf(beliefs.bulbs)) {
     if (belief.kind !== 'sent' || belief.readBack.kind !== 'asked') continue;
-    const last = heard[bulb], answered = last !== undefined && last >= belief.readBack.at;
+    const last = heard[bulb];
+    if (last === undefined) {
+      bulbs[bulb] = { ...belief, readBack: { kind: 'unasked' } };
+      continue;
+    }
+    const answered = last >= belief.readBack.at;
     if (!answered && now < belief.readBack.at + REPORT_WAIT) continue;
     const seen = observed.bulbs[bulb];
     const shows = answered && seen !== undefined && seen.reach === 'reachable' && reportsSettled(seen.light, belief.shows);
@@ -472,11 +496,12 @@ export function answersRead(beliefs: Beliefs, heard: Readonly<Record<BulbId, Ins
 /**
  * The beliefs once Home Assistant reported `bulbs` changed (a lamp switched on names its bulbs): each is sent its
  * light again, as today's `lamp_on` does, but not a bulb our own put-back lit between `before` and `after`, whose
- * belief and put-backs stay so a bulb that keeps going off still reaches the flap limit.
+ * belief and put-backs stay so a bulb that keeps going off still reaches the flap limit, nor one whose report is the
+ * answer to its ask ({@link awaitingAnswer}).
  */
 export function reportedChanged(beliefs: Beliefs, before: Observed, after: Observed, bulbs: readonly BulbId[]): Beliefs {
   const ours = new Set(litByUs(before, after, beliefs));
-  return forgotten(beliefs, bulbs.filter(bulb => !ours.has(bulb)));
+  return forgotten(beliefs, bulbs.filter(bulb => !ours.has(bulb) && !awaitingAnswer(beliefs.bulbs[bulb])));
 }
 
 /**
@@ -682,8 +707,7 @@ export function retryAt(now: Instant, failures: number): Instant {
  * What changed between two observations that nothing we sent explains. A switch that changed to a power no send of
  * ours still waiting to be seen asked for is the plug's own button (see {@link switchPressed}). A bulb that came on from out of reach, or from
  * off where no send of ours lit it, came back on; but not one asked its state, from off: its report is its answer
- * ({@link answersRead}), and taking it for a power-up would forget the failures it adds to, so a bulb that answers on
- * to every off would be sent off for ever.
+ * ({@link awaitingAnswer}).
  */
 export function unexplained(before: Observed, after: Observed, beliefs: Beliefs): Unexplained[] {
   const found: Unexplained[] = [];
@@ -696,8 +720,7 @@ export function unexplained(before: Observed, after: Observed, beliefs: Beliefs)
   for (const [bulb, now] of entriesOf(after.bulbs)) {
     const was = before.bulbs[bulb];
     if (was === undefined || now.reach === 'unreachable' || now.light.power === 'off' || ours.has(bulb)) continue;
-    const belief = beliefs.bulbs[bulb], asked = belief?.kind === 'sent' && belief.readBack.kind === 'asked';
-    if (was.reach === 'unreachable' || (was.light.power === 'off' && !asked)) found.push({ kind: 'bulb back on', bulb });
+    if (was.reach === 'unreachable' || (was.light.power === 'off' && !awaitingAnswer(beliefs.bulbs[bulb]))) found.push({ kind: 'bulb back on', bulb });
   }
   return found;
 }
