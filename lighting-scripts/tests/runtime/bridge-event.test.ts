@@ -26,6 +26,16 @@ test("a bulb's announce names the bulb whose topic carries its friendly name, wi
   assert.equal(announcedBulb(announce({ friendly_name: 'desk one', ieee_address: '0x0000000000000001' }), commandTopics), 'light.desk_1');
 });
 
+test('an announce names the bulb whose command topic addresses it by IEEE address, though Zigbee2MQTT names it otherwise', () => {
+  // 2026-12-20 20:52, the living room: the house's catalog reaches every bulb by IEEE address, and Zigbee2MQTT announced
+  // the desk ceiling by its own name. Break: only the friendly name is matched, so 5 of 23 bulbs never announce, and
+  // a wall switch turned on neither switches their room on nor sends them their light.
+  const house = parseCatalog({ members: { 'light.desk': ['light.desk_ceiling'] },
+    topics: { 'light.desk_ceiling': 'zigbee2mqtt/0x00000000000000e1/set' } });
+  const payload = '{"data":{"friendly_name":"Desk ceiling","ieee_address":"0x00000000000000e1"},"type":"device_announce"}';
+  assert.equal(announcedBulb(payload, house), 'light.desk_ceiling');
+});
+
 test('an announce of a device the catalog gives no bulb topic names no bulb', () => {
   // Break: an unknown device (a remote, a plug, a bulb of no lamp) becomes an input for a bulb that is not ours.
   assert.equal(announcedBulb(announce({ friendly_name: 'remote-a', ieee_address: '0x00000000000000ff' }), catalog), undefined);
@@ -49,9 +59,12 @@ test('a payload that is not JSON text names no bulb, and raises nothing', () => 
 });
 
 test('an announce of the wrong shape names no bulb', () => {
-  // Break: a payload missing its data, or with a friendly name that is no text, reaches the topic lookup.
+  // Break: a payload missing its data, or with a friendly name or address that is no text, reaches the topic lookup.
+  const address = '0x0000000000000003';
   for (const payload of ['[]', '"device_announce"', '{"type":"device_announce"}', announce(null), announce('bulb-a3'), announce([]),
-    announce({}), announce({ friendly_name: 3 }), announce({ friendly_name: '' }), announce({ friendly_name: null })]) {
+    announce({}), announce({ friendly_name: 3, ieee_address: address }), announce({ friendly_name: '', ieee_address: address }),
+    announce({ friendly_name: null, ieee_address: address }), announce({ friendly_name: 'bulb-a3' }),
+    announce({ friendly_name: 'bulb-a3', ieee_address: 3 })]) {
     assert.equal(announcedBulb(payload, catalog), undefined, payload);
   }
 });
