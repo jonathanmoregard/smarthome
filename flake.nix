@@ -123,6 +123,10 @@
         home-assistant-lan = import ./nixos/tests/home-assistant-lan.nix {
           inherit pkgsSystem;
         };
+        ha-tailscale-proxy = import ./nixos/tests/ha-tailscale-proxy.nix {
+          inherit pkgsSystem;
+          host = self.nixosConfigurations.home-server;
+        };
         lighting-port = import ./nixos/tests/lighting-port.nix {
           inherit agenix pkgsSystem;
         };

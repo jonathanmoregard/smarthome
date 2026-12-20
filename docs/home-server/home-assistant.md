@@ -30,7 +30,9 @@ passphrase is inside this boundary until it is changed.
 
 From anywhere else, over the tailnet: <https://home-server.tailbebb40.ts.net>.
 Tailscale Serve terminates TLS with a certificate Tailscale issues for that
-name, so browsers accept a password and `Secure` cookies. Port 443 is open on
+name, so browsers accept a password and `Secure` cookies. It hands requests
+to the [tailnet proxy](#local-only-accounts-and-the-tailnet-proxy) on
+`127.0.0.1:8124`, which passes them to Home Assistant. Port 443 is open on
 `tailscale0` only and 8123 is never open there. The only public path is the
 Cloudflare Tunnel described in
 [Public endpoint](#public-endpoint-for-the-claude-connector); do not enable
@@ -52,6 +54,55 @@ One-time, in the Tailscale admin console: DNS, then enable **HTTPS
 Certificates**. Until then `tailscale-serve-home-assistant.service` fails and
 retries every 30 s. Check it with
 `systemctl status tailscale-serve-home-assistant`.
+
+### Local-only accounts and the tailnet proxy
+
+Every resident's account has **Can only log in from the local network** on;
+only `claude` (see [below](#public-endpoint-for-the-claude-connector)) does
+not. That makes the Cloudflare Tunnel useless to a resident's password, and
+leaves `claude`, with its two-factor login, the only account that can sign in
+from the Internet.
+
+Home Assistant decides "local" from the client address, and both proxies in
+front of it say where a request came from in `X-Forwarded-For`: cloudflared
+gives the visitor's public address, Tailscale Serve the device's tailnet
+address (`100.x`). Home Assistant does not count `100.64.0.0/10` as local, so
+with Serve pointed straight at it, local-only accounts were refused over the
+tailnet too.
+
+So Serve points at a small nginx proxy on `127.0.0.1:8124` instead. It
+replaces `X-Forwarded-For` with `127.0.0.1`, keeps `X-Forwarded-Proto` and
+`X-Forwarded-Host` from Serve, and passes everything, WebSocket included, on
+to `127.0.0.1:8123`. Home Assistant then counts every tailnet request as
+local. cloudflared does not go through it: it still talks to
+`127.0.0.1:8123` with the visitor's address, so local-only accounts stay
+refused there. The proxy listens on loopback alone and no firewall rule
+mentions its port. `checks.ha-tailscale-proxy` signs a local-only user in
+both ways against a real Home Assistant, and `checks.ha-tunnel-ingress` pins
+the tunnel to port 8123.
+
+Two consequences:
+
+1. Home Assistant's own logs now show tailnet requests as `127.0.0.1`. Which
+   device made a request is in the proxy's log instead, one JSON line per
+   request with the device's tailnet address, its Tailscale user, method,
+   path, status and time:
+
+   ```console
+   journalctl -t ha_tailnet_access
+   ```
+
+   Query strings (Home Assistant puts auth codes there) and the
+   `Authorization` header are never logged, and webhook IDs in the path are
+   written as `REDACTED`.
+2. Webhooks that Home Assistant restricts to the local network now answer
+   tailnet devices as well.
+
+Anything that should count as local from another machine, such as Claude's
+local Home Assistant MCP server, uses the tailnet HTTPS URL above rather
+than the server's `100.x` address and port 8123, which skips the proxy and
+which the firewall closes on the tailnet anyway. At home the LAN URL is
+local as it is.
 
 ## Give a housemate access, isolated from your other machines
 
@@ -129,10 +180,13 @@ Three layers decide what the Internet can reach:
    published outbound ranges; the login flow is rate-limited; Bot Fight Mode
    and "Block AI bots" stay off, since both stop the connector (its
    User-Agent is `Claude-User`).
-3. **Home Assistant's own login**: every account that can sign in has a long
-   password and two-factor authentication (Profile → Multi-factor
-   authentication modules → Authenticator app). Home Assistant cannot
-   require it, so check each account. The public slice still includes the
+3. **Home Assistant's own login**: every account except `claude` is
+   local-only, so through the tunnel only `claude` can sign in (see
+   [Local-only accounts](#local-only-accounts-and-the-tailnet-proxy)).
+   Every account still has a long password and two-factor authentication
+   (Profile → Multi-factor authentication modules → Authenticator app).
+   Home Assistant cannot require either, so check each account, and turn
+   local-only on for each new one. The public slice still includes the
    login page, so Home Assistant must stay current: bump `nixpkgs-system`
    for security releases.
 
@@ -200,7 +254,8 @@ around every layer above.
 Do these steps once per install, in order.
 
 1. **Onboarding.** The first visit asks for an owner account. Create it, then
-   add one account per resident under Settings → People.
+   add one account per resident under Settings → People, each with **Can
+   only log in from the local network** on.
 2. **MQTT.** Go to Settings → Devices & services → Add integration → MQTT.
    Broker `127.0.0.1`, port `1883`, no username or password. Zigbee2MQTT
    devices then appear on their own through MQTT discovery.

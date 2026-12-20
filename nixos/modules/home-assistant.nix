@@ -11,6 +11,14 @@ let
 
   tunnel = config.homeServer.homeAssistantTunnel;
 
+  # Tailscale Serve's target. Home Assistant does not count a tailnet 100.x
+  # address as local, so a "local only" account could not sign in over the
+  # tailnet while Serve handed that address on. This proxy replaces it with
+  # 127.0.0.1 and logs the original per request, so which device made it
+  # stays on record. cloudflared never comes through here: tunnel clients
+  # keep their public address and stay remote.
+  tailnetProxyPort = 8124;
+
   # What the Internet may reach through the tunnel: the claude.ai connector's
   # OAuth sign-in (discovery, the authorize page and the files it loads, the
   # login flow, the token endpoint) and the MCP endpoint. Everything else,
@@ -245,10 +253,50 @@ in
         }
       ];
 
+    # The tailnet proxy, see tailnetProxyPort. Loopback only: whatever reaches
+    # it is taken for local, so it must never listen where the LAN, the
+    # tailnet or the tunnel could reach it. X-Forwarded-Proto and
+    # X-Forwarded-Host from Serve pass through untouched, so Home Assistant
+    # still sees https and the tailnet hostname.
+    services.nginx = {
+      enable = true;
+      # The device log: one JSON line per request with the address and
+      # tailnet user Serve reported. No query string (Home Assistant puts
+      # auth codes there), no Authorization header, and webhook IDs, which
+      # are bearer credentials in the path, redacted.
+      commonHttpConfig = ''
+        map $uri $ha_tailnet_path {
+          ~^/api/webhook/ /api/webhook/REDACTED;
+          default $uri;
+        }
+        log_format ha_tailnet escape=json '{"time":"$time_iso8601","device":"$http_x_forwarded_for","login":"$http_tailscale_user_login","name":"$http_tailscale_user_name","method":"$request_method","path":"$ha_tailnet_path","status":"$status"}';
+      '';
+      virtualHosts.home-assistant-tailnet = {
+        default = true;
+        listen = [ { addr = "127.0.0.1"; port = tailnetProxyPort; } ];
+        extraConfig = ''
+          access_log syslog:server=unix:/run/systemd/journal/dev-log,tag=ha_tailnet_access,nohostname ha_tailnet;
+        '';
+        locations."/" = {
+          proxyPass = "http://127.0.0.1:8123";
+          proxyWebsockets = true;
+          # Sessions stay open for hours and backups upload in one request.
+          extraConfig = ''
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For 127.0.0.1;
+            proxy_read_timeout 1d;
+            proxy_send_timeout 1d;
+            proxy_buffering off;
+            client_max_body_size 0;
+          '';
+        };
+      };
+    };
+
     systemd.services.tailscale-serve-home-assistant = lib.mkIf config.services.tailscale.enable {
       description = "Serve Home Assistant over HTTPS on the tailnet";
       wantedBy = [ "multi-user.target" ];
-      after = [ "tailscaled.service" "home-assistant.service" ];
+      after = [ "tailscaled.service" "home-assistant.service" "nginx.service" ];
       wants = [ "tailscaled.service" ];
       path = [ config.services.tailscale.package ];
       # Type=simple retrying in the script, never Restart=on-failure: a node
@@ -261,7 +309,7 @@ in
       };
       script = ''
         until tailscale status --json | grep -q '"BackendState": "Running"' \
-          && timeout 30 tailscale serve --bg --yes --https=443 http://127.0.0.1:8123; do
+          && timeout 30 tailscale serve --bg --yes --https=443 http://127.0.0.1:${toString tailnetProxyPort}; do
           echo "tailscale serve not ready (node not enrolled or HTTPS certificates disabled?); retrying in 30s" >&2
           sleep 30
         done

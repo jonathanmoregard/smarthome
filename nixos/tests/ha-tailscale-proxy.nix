@@ -1,0 +1,103 @@
+# ha-tailscale-proxy: local-only Home Assistant accounts over the tailnet,
+# and still not over the Cloudflare Tunnel.
+#
+# Tailscale Serve and cloudflared both reach Home Assistant from loopback with
+# the client's address in X-Forwarded-For, and Home Assistant does not count a
+# tailnet 100.x address as local. The tailnet proxy sits between Serve and
+# Home Assistant and replaces that header with 127.0.0.1. This runs the real
+# module and the real Home Assistant, creates a local-only resident, and signs
+# it in both ways, as each proxy delivers the request:
+#
+#   1. to the port Tailscale Serve targets in production, with the device's
+#      100.x address: admitted, for the login flow, REST and WebSocket;
+#   2. straight to Home Assistant with a public address, as cloudflared does:
+#      refused, for all three;
+#   3. straight to Home Assistant with the 100.x address, as Serve did before:
+#      refused, which is the fault the proxy exists for.
+#
+# Then it reads the proxy's device log and its listeners.
+#
+#   nix build --no-link -L .#checks.x86_64-linux.ha-tailscale-proxy
+{
+  pkgsSystem,
+  host,
+}:
+
+let
+  # The port production's Serve unit targets, so a Serve unit repointed at
+  # Home Assistant itself makes check 1 fail rather than pass unnoticed.
+  serveTarget = builtins.match ".*--https=443 http://127\\.0\\.0\\.1:([0-9]+).*"
+    host.config.systemd.services.tailscale-serve-home-assistant.script;
+  proxyPort = builtins.head serveTarget;
+  haPort = toString host.config.services.home-assistant.config.http.server_port;
+  client = pkgsSystem.python3.withPackages (ps: [ ps.aiohttp ]);
+in
+assert serveTarget != null;
+pkgsSystem.testers.runNixOSTest {
+  name = "ha-tailscale-proxy";
+  skipTypeCheck = true;
+
+  nodes.server =
+    { ... }:
+    {
+      imports = [ ../modules/home-assistant.nix ];
+      environment.systemPackages = [ pkgsSystem.curl pkgsSystem.iptables ];
+      virtualisation.memorySize = 2048;
+    };
+
+  testScript = ''
+    import json
+
+    server.wait_for_unit("home-assistant.service")
+    server.wait_until_succeeds(
+        "curl -fsS http://127.0.0.1:${haPort}/api/onboarding", timeout=300
+    )
+    server.wait_for_open_port(${proxyPort})
+
+    out = server.succeed(
+        "${client}/bin/python3 ${./ha-tailscale-proxy.py} ${proxyPort} ${haPort}"
+    )
+    print(out)
+
+    # One line per request, carrying which device made it. The client sent
+    # every proxied request as 100.84.77.8 with that device's tailnet user.
+    log = server.succeed("journalctl -t ha_tailnet_access -o cat --no-pager")
+    print("[diag] device log:\n" + log)
+    entries = [json.loads(line) for line in log.splitlines() if line.strip()]
+    assert entries, log
+    signed_in = [
+        e for e in entries
+        if e["path"] == "/auth/login_flow" and e["method"] == "POST"
+    ]
+    assert signed_in, entries
+    for e in signed_in:
+        assert e["device"] == "100.84.77.8", e
+        assert e["login"] == "resident@example.com", e
+        assert e["name"] == "Test Resident", e
+        assert e["status"] == "200", e
+        assert e["time"], e
+    assert any(e["path"] == "/api/websocket" for e in entries), entries
+    assert all("?" not in e["path"] for e in entries), entries
+    assert any(e["path"] == "/api/webhook/REDACTED" for e in entries), entries
+
+    # No canary anywhere the proxy writes: its device log, its error log in
+    # the journal, or a file log.
+    proxy_journal = server.succeed("journalctl -u nginx.service -o cat --no-pager")
+    files = server.succeed("cat /var/log/nginx/* 2>/dev/null || true")
+    for canary in ["QUERYCANARY4471", "AUTHCANARY9902", "WEBHOOKCANARY3318"]:
+        assert canary not in proxy_journal, canary
+        assert canary not in files, canary
+
+    # Loopback only: never the LAN, the tailnet or a wildcard address.
+    listeners = server.succeed("ss -Hltn 'sport = :${proxyPort}'")
+    print("[diag] proxy listeners:\n" + listeners)
+    local = [line.split()[3] for line in listeners.splitlines() if line.strip()]
+    assert local, listeners
+    for address in local:
+        assert address.startswith("127.") or address.startswith("[::1]:"), address
+
+    # The firewall knows nothing of the proxy port.
+    rules = server.succeed("iptables -S; ip6tables -S")
+    assert ":${proxyPort}" not in rules and " ${proxyPort} " not in rules, rules
+  '';
+}
