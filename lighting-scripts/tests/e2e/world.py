@@ -87,6 +87,8 @@ class UnknownTarget(KeyError):
 
 Z2M_PREFIX = 'zigbee2mqtt/'
 Z2M_SUFFIX = '/set'
+Z2M_GET_SUFFIX = '/get'
+Z2M_GET_KEYS = {'state', 'brightness'}
 PROFILE_LIGHT_PREFIX = 'light.ls_'
 PROFILE_SWITCH_PREFIX = 'switch.ls_'
 BRIDGE_SWITCH_PREFIX = 'switch.zigbee2mqtt_bridge_'
@@ -228,6 +230,9 @@ class World:
         return World(bulbs, groups, switches, {entity: names for entity, names in ha_lights.items() if names})
 
     def _publish(self, topic: str, payload: str, now: float) -> None:
+        if topic.endswith(Z2M_GET_SUFFIX):
+            self._read(topic, payload)
+            return
         if not topic.endswith(Z2M_SUFFIX):
             raise UnknownTarget(topic)
         stem = topic.removeprefix(Z2M_PREFIX).removesuffix(Z2M_SUFFIX)
@@ -238,6 +243,14 @@ class World:
         else:
             raise UnknownTarget(topic)
         self._change(names, _parse_z2m(payload), now)
+
+    def _read(self, topic: str, payload: str) -> None:
+        """A bulb asked its state: Zigbee2MQTT reads it and publishes what it shows, which `ha_states` reports already."""
+        if topic.removeprefix(Z2M_PREFIX).removesuffix(Z2M_GET_SUFFIX) not in self._by_topic:
+            raise UnknownTarget(topic)
+        body = json.loads(payload)
+        if not isinstance(body, dict) or not body or set(body) - Z2M_GET_KEYS or any(value != '' for value in body.values()):
+            raise UnhandledPayload(f'get payload {payload}')
 
     def _service(self, action: str, target: dict, data: dict, now: float, keys: set[str], *,
                  light: bool, switch: bool) -> None:
