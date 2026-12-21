@@ -16,6 +16,7 @@ import type { Instant, Seconds } from '../../src/domain/types/time.ts';
 import type { FakeBulbs } from './fake-bulbs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
+import { parked } from './support/resends.ts';
 
 /**
  * The read-back (2026-12-20, the living room's window lamp): Zigbee2MQTT's state after a set is the echo of the
@@ -99,7 +100,7 @@ test('the turn is woken when a heard bulb\'s send settles, to ask it', () => {
 
 test('a bulb that answers otherwise than it was sent is put back on its own topic, not taken for a power-up', () => {
   // The window lamp, 2026-12-20 20:52:59: sent off, echoed off, lit white. Break: the answer is not read, so the bulb
-  // stays lit; or it is taken for the bulb coming back on, which forgets its put-backs and escapes the flap limit.
+  // stays lit; or the put-back is not counted in its ledger, and escapes the flap limit.
   const house = switchedOff();
   house.turn(instant('12:00:16'), { kind: 'wake' });
   house.litWhite(bulbA3);
@@ -107,8 +108,8 @@ test('a bulb that answers otherwise than it was sent is put back on its own topi
   const read = house.turn(instant('12:00:17'), { kind: 'wake' });
   assert.deepEqual(publishedTo(read, bulbA3).map(publish => 'state' in publish.payload ? publish.payload.state : undefined), ['OFF'],
     'put back off, on its own topic');
-  const putBack = beliefOf(house, bulbA3);
-  assert.deepEqual(putBack?.kind === 'sent' ? putBack.reapplies : putBack?.kind, [instant('12:00:17')], 'counted as a put-back');
+  assert.deepEqual(house.state?.beliefs.resends[bulbA3], { kind: 'counting', light: { power: 'off' }, at: [instant('12:00:17')] },
+    'counted as a repeat');
   const shown = house.bulbs.shows(bulbA3);
   assert.equal(shown.reach === 'reachable' ? shown.light.power : shown.reach, 'off');
 });
@@ -138,23 +139,28 @@ test('a bulb that answers nothing to its ask fails the send, retried on the back
   assert.equal(beliefOf(house, bulbA3)?.kind, 'sent', 'still waited for');
   house.turn(instant('12:00:26'), { kind: 'wake' });
   const failed = beliefOf(house, bulbA3);
-  assert.deepEqual(failed?.kind === 'retrying' ? failed.attempts : failed?.kind, 1);
+  assert.deepEqual(failed?.kind === 'retrying' ? failed.retryAt : failed?.kind, instant('12:00:27'), 'the first backoff');
 });
 
 test('a bulb that answers on to every off is parked by the flap limit, not sent off for ever', () => {
   // Break: each answer is taken for the bulb coming back on, which forgets its put-backs, so it is sent off for ever.
   const house = switchedOff();
   let at = instant('12:00:16'), offs = 1;
-  for (let step = 0; step < 80 && beliefOf(house, bulbA3)?.kind !== 'parked'; step++) {
+  const step = (): number => {
     const turn = house.turn(at, { kind: 'wake' });
+    const asked = asksTo(turn, bulbA3).length;
     if (publishedTo(turn, bulbA3).length > 0) { offs++; house.heard = { [bulbA3]: toInstant(at + 0.1) }; }
-    if (asksTo(turn, bulbA3).length > 0) { house.litWhite(bulbA3); house.heard = { [bulbA3]: toInstant(at + 0.3) }; }
+    if (asked > 0) { house.litWhite(bulbA3); house.heard = { [bulbA3]: toInstant(at + 0.3) }; }
     at = toInstant(Math.max(at + 0.5, turn.wakeAt ?? at + 60));
-  }
-  assert.equal(beliefOf(house, bulbA3)?.kind, 'parked');
+    return asked;
+  };
+  for (let steps = 0; steps < 80 && !parked(house.state?.beliefs, bulbA3); steps++) step();
+  assert.ok(parked(house.state?.beliefs, bulbA3));
   assert.equal(offs, 1 + REAPPLY_LIMIT, 'the room\'s off and a put-back for each the flap limit allows');
-  const later = house.turn(toInstant(at + 120), { kind: 'tick' });
-  assert.deepEqual([publishedTo(later, bulbA3), asksTo(later, bulbA3)], [[], []], 'left alone once parked');
+  const until = toInstant(at + 120);
+  let asked = 0;
+  while (at < until) asked += step();
+  assert.deepEqual([offs, asked], [1 + REAPPLY_LIMIT, 1], 'once parked, the parking send is asked once, and nothing more is sent');
 });
 
 test('a bulb not heard this run is not asked: its answer would be lost', () => {
@@ -178,8 +184,8 @@ test('an ask goes to the /get beside the bulb\'s command topic, for its power, a
 
 test('a journal written before read-backs reads its sends unasked', () => {
   // Break: a restart onto the old journal drops every send it holds, so each bulb is sent what it already shows.
-  const record = { beliefs: { switches: {}, bulbs: { [bulbA3]: { kind: 'sent' as const, shows: { power: 'off' as const },
-    sentAt: toInstant(DAY), settlesAt: toInstant(DAY + 5), reapplies: [], reportedWhenSent: { power: 'off' as const },
+  const record = { beliefs: { switches: {}, resends: {}, bulbs: { [bulbA3]: { kind: 'sent' as const, shows: { power: 'off' as const },
+    sentAt: toInstant(DAY), settlesAt: toInstant(DAY + 5), reportedWhenSent: { power: 'off' as const },
     readBack: { kind: 'unasked' as const } } } }, share: { kind: 'house' } as const, firmware: SYNTHETIC_FIRMWARE };
   const old = saveJournal(record).replace(',"readBack":{"kind":"unasked"}', '');
   assert.ok(!old.includes('readBack'));

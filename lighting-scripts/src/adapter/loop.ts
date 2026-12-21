@@ -41,9 +41,9 @@ import { BRIDGE_SENSOR, decodeObserved, observedSwitch } from './codecs/observed
 import type { EntityState } from './ha-client.ts';
 import type { Observed } from './reconcile.ts';
 import {
-  afterSend, ANNOUNCE_HOLD, answersRead, askedAt, asksDue, backOn, forgotten, holdsKept, inDoubt, nextAnswerDue, nextAskDue, unheard, landedLate,
-  MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, reportedChanged, supersededAfter, switchesForgotten,
-  switchesSeen, unexplained, unparked,
+  afterSend, ANNOUNCE_HOLD, answersRead, askedAt, asksDue, backOn, forgotten, holdsKept, lastSendFailed, nextAnswerDue, nextAskDue, unheard,
+  landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, resending, resendsForgotten, supersededAfter,
+  switchesForgotten, switchesSeen, unexplained, unparked,
 } from './reconcile.ts';
 import type { Beliefs, Outcome, Send, Superseded } from './reconcile.ts';
 import { afterTries, awaitsEcho, dueAt, heldForStore, nextTry, outputOf, queued, settled, targetOf, unparkedWrites, withWaiting } from './outbox.ts';
@@ -170,8 +170,6 @@ export type Turn = {
   errors: readonly string[];
   /** The outputs, by their place, after which the journal is saved: each bulb's publish, so a crash loses no send. */
   journalled: readonly number[];
-  /** The bulbs this turn parked for their silence (`unheard`, reconcile.ts), before any send: each is said once, as a send's park is. */
-  silenced: readonly BulbId[];
   /** The bulbs whose own topic was heard this run: each send to one is owed its answer (`nextAnswerDue`, reconcile.ts). */
   listened: readonly BulbId[];
   /**
@@ -226,14 +224,22 @@ export function afterOutputs(turn: Turn, failed: readonly boolean[]): Settled {
   const wakeAt = [turn.nextChange, turn.heldUntil, nextRetry(beliefs, turn.now), nextTry(outbox, turn.now),
     nextAnswerDue(beliefs, listened, turn.now), nextAskDue(beliefs, turn.askable, turn.now)].reduce<Instant | undefined>((first, at) =>
     at === undefined || (first !== undefined && first <= at) ? first : at, undefined);
-  const parked = [...turn.silenced, ...newlyParked(turn.state.beliefs, beliefs)];
+  const parked = newlyParked(turn.state.beliefs, beliefs);
   // A bulb given up on is most often switched off at the wall: said once, for the host's info log (owner, 2026-11-20).
-  const notes = [...parked.map(bulb => `lighting: ${bulb} is parked: it does not take what it is sent; left until it comes back on or its light changes`),
+  const notes = [...parked.flatMap(bulb => {
+    const ledger = beliefs.resends[bulb];
+    return ledger?.kind === 'parked' ? [`lighting: ${bulb} is parked: it does not take what it is sent; its light is not sent again until ${clockOf(ledger.until)}, unless its power comes back`] : [];
+  }),
     ...newlyParkedSwitches(turn.state.beliefs, beliefs).map(plug =>
       `lighting: ${plug} is parked: Home Assistant did not report it switched after ${MAX_ATTEMPTS} sends; left until its target changes or Home Assistant is back`)];
   const warnings = stopped.map(entry =>
     `lighting: ${targetOf(entry.write)} is parked: Home Assistant refused it ${MAX_ATTEMPTS} times; the lighting follows what Home Assistant holds until it is written anew, changes, or Home Assistant is back`);
   return { state: { ...turn.state, beliefs, outbox, reread: turn.state.reread || stopped.length > 0 }, wakeAt, parked, notes, warnings };
+}
+
+/** An instant as a clock time in the host's log: UTC, to the second. */
+function clockOf(at: Instant): string {
+  return `${new Date(at * 1000).toISOString().slice(11, 19)} UTC`;
 }
 
 /** How a send went, from its outputs that failed: a switch's failed call is a failed send. */
@@ -327,25 +333,28 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
 
   let beliefs = kept.kind === 'running' ? kept.state.beliefs : kept.beliefs;
   const startBeliefs = beliefs, listened = entriesOf(reported.heard ?? {}).map(([bulb]) => bulb);
-  // Home Assistant back, or a start, unparks: a park the journal kept does not outlive a restart.
+  // Home Assistant back, or a start, unparks the switches. A bulb's park ends by its time, the journal keeping it over a
+  // restart; Home Assistant back forgets every bulb's resends, as what was sent while it was away says nothing.
   if (input.kind === 'reconnected' || input.kind === 'started') beliefs = unparked(beliefs);
+  if (input.kind === 'reconnected') beliefs = resendsForgotten(beliefs, entriesOf(beliefs.resends).map(([bulb]) => bulb), now);
   // What the port sent a room before it was handed over says nothing: the old scripts drove it meanwhile.
   beliefs = switchesForgotten(forgotten(beliefs, taken.bulbs), taken.switches);
   const observed = decodeObserved(house.state, model.config);
-  if (input.kind === 'state changed') {
-    const reported = reportedBulbs(input.entities, model.config);
-    beliefs = state === undefined ? forgotten(beliefs, reported) : reportedChanged(beliefs, state.observed, observed, reported);
+  // Home Assistant's word that a send failed is taken for the bulbs the share drives alone.
+  if (input.kind === 'send failed') {
+    const ours = new Set(entriesOf(model.config.lamps).flatMap(([, lamp]) => drives(share, lamp.room) ? lamp.bulbs.map(({ bulb }) => bulb) : []));
+    beliefs = lastSendFailed(beliefs, reportedBulbs(input.entities, model.config).filter(bulb => ours.has(bulb)), now);
   }
-  // A bulb's own announce is its power-up, which a report from on to on hides: back on, parked or not (closeout r2 A3).
-  beliefs = backOn(beliefs, changed.flatMap(change => change.kind === 'bulb back on' ? [change.bulb] : []));
-  // An announce is sent once Zigbee2MQTT's republish of the bulb's cached report is past (ANNOUNCE_HOLD, reconcile.ts).
-  if (input.kind === 'bulb announced') beliefs = backOn(beliefs, [input.bulb], toInstant(now + ANNOUNCE_HOLD));
+  // A bulb back on is sent its light; back from out of reach, its own power came back, and its resends are forgotten.
+  const back = changed.flatMap(change => change.kind === 'bulb back on' ? [change] : []);
+  beliefs = resendsForgotten(backOn(beliefs, back.map(({ bulb }) => bulb)), back.flatMap(({ bulb, from }) => from === 'out of reach' ? [bulb] : []), now);
+  // A bulb's own announce is its power-up, which a report from on to on hides: back on, its resends forgotten (closeout
+  // r2 A3), and sent once Zigbee2MQTT's republish of its cached report is past (ANNOUNCE_HOLD, reconcile.ts).
+  if (input.kind === 'bulb announced') beliefs = resendsForgotten(backOn(beliefs, [input.bulb], toInstant(now + ANNOUNCE_HOLD)), [input.bulb], now);
   // A send the bulb never answered on its own topic failed, whatever its report, maybe a cache, shows (2026-12-19).
-  const beforeSilence = beliefs;
   beliefs = unheard(beliefs, reported.heard ?? {}, now);
   // A bulb asked its state answered, or failed to: what it reports since the ask is a reading, put back if it shows otherwise (2026-12-20).
   beliefs = answersRead(beliefs, reported.heard ?? {}, now);
-  const silenced = newlyParked(beforeSilence, beliefs);
   beliefs = holdsKept(startBeliefs, beliefs, now);
   const superseded = supersededAfter(state === undefined ? {} : state.superseded, beliefs, observed, lighting.switches, now);
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
@@ -368,7 +377,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     ...given.kind === 'listed' && (state === undefined || input.kind === 'started') && portSwitchesMissing(house.state, given.rooms).length > 0
       ? [`lighting: ${noPortSwitch(portSwitchesMissing(house.state, given.rooms))}`] : [],
   ];
-  const sent = publishes(sends, topics, groups, inDoubt(beliefs)), first = outputs.length, sending: Sending[] = [];
+  const sent = publishes(sends, topics, groups, resending(beliefs, sends)), first = outputs.length, sending: Sending[] = [];
   for (const publish of sent) outputs.push({ kind: 'publish', publish });
   for (const send of sends) {
     if (send.kind === 'switch') {
@@ -398,8 +407,8 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     model, beliefs, view, observed, outbox, reread: false, share, topicless, configFrom, overrides: overrides.kind, superseded, firmware, actedAt,
   };
   return {
-    state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing, silenced, listened,
-    askable, asking,
+    state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing, listened, askable,
+    asking,
   };
 }
 

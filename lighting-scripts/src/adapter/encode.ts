@@ -79,7 +79,7 @@ export function publishCall(publish: Publish): ServiceCall {
  */
 export function publishes(sends: readonly Send[], topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups,
   alone: ReadonlySet<BulbId> = new Set()): Publish[] {
-  // A group with a member in doubt is not used: that member is sent on its own topic, so its answer is its own.
+  // A group with a member sent again its last light is not used: that member is sent on its own topic, so its answer is its own.
   const usable = alone.size === 0 ? groups : groups.filter(group => !group.members.some(bulb => alone.has(bulb)));
   const round = (payloadOf: (send: Extract<Send, { kind: 'bulb' | 'start' }>) => BulbPayload | undefined): Publish[] =>
     groupedPublishes(sends.flatMap(send => {

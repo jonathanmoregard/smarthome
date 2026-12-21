@@ -7,7 +7,7 @@ import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
 import type { Observed } from '../../src/adapter/reconcile.ts';
 import {
   afterSend, backOn, EFFECT_START_FADE, forgotten, MANUAL_FADE, MIN_GAP, NO_BELIEFS, nextPlan, newlyParked, newlyParkedSwitches, nextRetry, nextSends, REAPPLY_LIMIT, REAPPLY_WINDOW,
-  reportedChanged, RETRY_FIRST, SETTLE_MARGIN, switchesSeen, unexplained, unparked,
+  resendsForgotten, RETRY_FIRST, SETTLE_MARGIN, switchesSeen, unexplained, unparked,
 } from '../../src/adapter/reconcile.ts';
 import type { Beliefs, Send } from '../../src/adapter/reconcile.ts';
 import type { Config } from '../../src/domain/config.ts';
@@ -19,6 +19,7 @@ import {
   toBulbId, toColourChannel, toInstant, toKelvin, toLampId, toLevel, toMqttTopic, toSeconds, toSwitchId,
 } from '../../src/adapter/codecs/ids.ts';
 import { FakeBulbs, lit } from './fake-bulbs.ts';
+import { parked as isParked } from './support/resends.ts';
 import { syntheticHouse } from './fixtures/synthetic-house.ts';
 import type { LightingState } from '../../src/domain/lighting-state.ts';
 
@@ -248,27 +249,14 @@ test('a lamp with a bulb out of reach does not restart the candle on its live bu
 });
 
 test('a bulb whose belief is forgotten is sent what it does not show, the candle\'s start included', () => {
-  // Break: a lamp switched back on (today's `lamp_on`, which names it) keeps its old belief, so its candle is never restarted.
-  // With no belief, the light it reports is not sent again (M4: a restart re-sends nothing a bulb already shows).
+  // Break: a room handed to the port keeps the belief from before the old scripts drove it, so its candle is never
+  // restarted. With no belief, the light it reports is not sent again (M4: a restart re-sends nothing a bulb already shows).
   const { bulbs, beliefs } = steady();
   bulbs.set(bulbA1, { reach: 'reachable', light: lit(100, WARM) });
   assert.deepEqual(pass(bulbs, EVENING, beliefs, at(60)).sends, []);
   const { sent } = pass(bulbs, EVENING, forgotten(beliefs, [bulbA1]), at(60));
   assert.deepEqual(kinds(sent, bulbA1), ['channel_change']);
   assert.deepEqual(bulbs.shows(bulbA1), { reach: 'reachable', light: lit(100, WARM, 'candle') });
-});
-
-test('a bulb reported changed is forgotten, but not one our own put-back lit', () => {
-  // Amendment 8.2. Break: a bulb Home Assistant reports switched on keeps its old belief (its candle never restarts), or
-  // the report of our own put-back forgets the put-backs, so a bulb that keeps going off is never parked.
-  const { bulbs, beliefs } = steady();
-  bulbs.set(bulbA3, { reach: 'reachable', light: { power: 'off' } });
-  const dark = bulbs.observed();
-  const putBack = pass(bulbs, EVENING, beliefs, at(60)).beliefs;
-  const after = reportedChanged(putBack, dark, bulbs.observed(), [bulbA1, bulbA3]);
-  assert.equal(after.bulbs[bulbA1], undefined);
-  assert.deepEqual(after.bulbs[bulbA3], putBack.bulbs[bulbA3]);
-  assert.deepEqual(after.bulbs[bulbA2], putBack.bulbs[bulbA2]);
 });
 
 test('a disconnected bridge sends the bulbs nothing', () => {
@@ -382,7 +370,7 @@ test('a single bulb power-cycled under a lit lamp gets its light and effect back
   bulbs.restore(bulbA3);
   const back = bulbs.observed();
   const found = unexplained(dark, back, beliefs);
-  assert.deepEqual(found, [{ kind: 'bulb back on', bulb: bulbA1 }, { kind: 'bulb back on', bulb: bulbA3 }]);
+  assert.deepEqual(found, [{ kind: 'bulb back on', bulb: bulbA1, from: 'out of reach' }, { kind: 'bulb back on', bulb: bulbA3, from: 'out of reach' }]);
   const { sends, sent } = pass(bulbs, fading(120), backOn(beliefs, [bulbA1, bulbA3]), at(90));
   const over = Object.fromEntries(sends.flatMap(send => send.kind === 'bulb' ? [[send.bulb, send.over]] : []));
   assert.deepEqual(over, { [bulbA1]: EFFECT_START_FADE, [bulbA2]: 60, [bulbA3]: MANUAL_FADE });
@@ -404,21 +392,21 @@ test('a bulb we switched on is not back on; one switched on from outside is', ()
   assert.deepEqual(unexplained(outside, offAgain, lighting.beliefs), []);
   const offBelief = pass(bulbs, offA3, lighting.beliefs, at(120)).beliefs;
   bulbs.set(bulbA3, { reach: 'reachable', light: { power: 'on', level: toLevel(254), colour: undefined, effect: 'none' } });
-  assert.deepEqual(unexplained(offAgain, bulbs.observed(), offBelief), [{ kind: 'bulb back on', bulb: bulbA3 }]);
+  assert.deepEqual(unexplained(offAgain, bulbs.observed(), offBelief), [{ kind: 'bulb back on', bulb: bulbA3, from: 'off' }]);
 });
 
-test('a dead bulb gets five sends, then silence', () => {
-  // Break: a failing bulb is sent every pass, never given up on, or given up on before its fifth send.
+test('a dead bulb gets its send and six repeats on the backoff, then silence until the park is over, then again', () => {
+  // Break: a failing bulb is sent every pass, never given up on, given up on before its sixth repeat, or for good.
   const bulbs = new FakeBulbs(topics);
   const failing = (publish: Publish) => publish.topic === topics[bulbA3];
   let beliefs = NO_BELIEFS;
   const sentAt: number[] = [];
-  for (const time of [0, 0.5, 1, 2, 3, 5, 7, 10, 15, 20, 31, 60, 600, 3600]) {
+  for (const time of [0, 0.5, 1, 2, 3, 5, 7, 10, 15, 20, 31, 60, 63, 64, 128, 600, 662, 663]) {
     const next = pass(bulbs, EVENING, beliefs, at(time), { failing });
     if (next.sends.some(send => to(send) === bulbA3)) sentAt.push(time);
     beliefs = next.beliefs;
   }
-  assert.deepEqual(sentAt, [0, 1, 3, 7, 15]);
+  assert.deepEqual(sentAt, [0, 1, 3, 7, 15, 31, 63, 63 + REAPPLY_WINDOW]);
 });
 
 test('a parked bulb is logged once', () => {
@@ -435,11 +423,11 @@ test('a parked bulb is logged once', () => {
   assert.deepEqual(parked, [bulbA3]);
 });
 
-/** A3 failing until parked, at 15 s. */
+/** A3 failing until parked, at 63 s. */
 function parkedA3(bulbs: FakeBulbs): Beliefs {
   const failing = (publish: Publish) => publish.topic === topics[bulbA3];
   let beliefs = NO_BELIEFS;
-  for (const time of [0, 1, 3, 7, 15]) beliefs = pass(bulbs, EVENING, beliefs, at(time), { failing }).beliefs;
+  for (const time of [0, 1, 3, 7, 15, 31, 63]) beliefs = pass(bulbs, EVENING, beliefs, at(time), { failing }).beliefs;
   assert.deepEqual(newlyParked(NO_BELIEFS, beliefs), [bulbA3]);
   return beliefs;
 }
@@ -452,8 +440,9 @@ test('a parked bulb is released when it comes back on', () => {
   const dark = bulbs.observed();
   bulbs.restore(bulbA3);
   const found = unexplained(dark, bulbs.observed(), parked);
-  assert.deepEqual(found, [{ kind: 'bulb back on', bulb: bulbA3 }]);
-  const { sends } = pass(bulbs, EVENING, backOn(parked, [bulbA3]), at(60));
+  assert.deepEqual(found, [{ kind: 'bulb back on', bulb: bulbA3, from: 'out of reach' }]);
+  // Back from out of reach, its own power came back: the loop forgets its resends beside taking it back on.
+  const { sends } = pass(bulbs, EVENING, resendsForgotten(backOn(parked, [bulbA3]), [bulbA3], at(120)), at(120));
   assert.deepEqual(sends.map(to), [bulbA3]);
   assert.deepEqual(bulbs.shows(bulbA3), { reach: 'reachable', light: lit(150, kelvin(3003)) });
 });
@@ -462,7 +451,7 @@ test('a parked bulb is released when its light changes', () => {
   // Reconciler spec 3.8. Break: a bulb given up on misses every later block until it is power-cycled.
   const bulbs = new FakeBulbs(topics);
   const parked = parkedA3(bulbs);
-  assert.deepEqual(pass(bulbs, EVENING, parked, at(60)).sends.filter(send => to(send) === bulbA3), []);
+  assert.deepEqual(pass(bulbs, EVENING, parked, at(90)).sends.filter(send => to(send) === bulbA3), []);
   const dimmer: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: on(90, kelvin(3000)) } };
   assert.deepEqual(pass(bulbs, dimmer, parked, at(120)).sends.map(to), [bulbA3]);
   assert.deepEqual(bulbs.shows(bulbA3), { reach: 'reachable', light: lit(90, kelvin(3003)) });
@@ -529,7 +518,7 @@ test('a bulb that never answers is sent its light again once the report wait is 
     beliefs = next.beliefs;
   }
   assert.equal(sent, 1 + REAPPLY_LIMIT, 'the send, then a put-back at each look past the wait until the limit');
-  assert.equal(beliefs.bulbs[bulbA3]?.kind, 'parked');
+  assert.ok(isParked(beliefs, bulbA3));
 });
 
 test('a group failure invalidates every member', () => {
@@ -723,22 +712,24 @@ test('closeout r1 A2: a wall power cycle no look saw as out of reach gets the ca
 
 test('closeout r2 A3: a bulb parked by put-backs whose wall power returns before Home Assistant saw it unavailable gets its light back on its announce', () => {
   // Break: the power-on light comes in as an on-to-on report, which `unexplained` does not read as back on, and a
-  // parked bulb whose target equals `lastSent` is sent nothing, so it keeps the power-on light. The bulb's own
+  // parked bulb whose target is the light its ledger parks is sent nothing, so it keeps the power-on light. The bulb's own
   // Zigbee announce is the loop's `bulb announced` input, which takes it as back on (src/adapter/loop.ts).
   let { bulbs, beliefs } = steady();
   for (let n = 1; n <= REAPPLY_LIMIT; n++) {
     bulbs.set(bulbA3, { reach: 'reachable', light: lit(40, kelvin(3003)) });
     beliefs = pass(bulbs, EVENING, beliefs, at(n * 60)).beliefs;
   }
-  assert.equal(beliefs.bulbs[bulbA3]?.kind, 'parked', 'control: six put-backs park it');
+  assert.ok(isParked(beliefs, bulbA3), 'control: six put-backs park it');
   const before = bulbs.observed();
   bulbs.set(bulbA3, { reach: 'reachable', light: lit(254, undefined) });
   // A flapping bulb stays parked on its reports: an on-to-on report alone is no power-up, and nothing is sent.
   assert.deepEqual(unexplained(before, bulbs.observed(), beliefs), [], 'control: the on-to-on report is not back on');
   const reported = pass(bulbs, EVENING, beliefs, at(REAPPLY_LIMIT * 60 + 30));
   assert.deepEqual(reported.sends.map(to).filter(bulb => bulb === bulbA3), [], 'control: the report alone sends nothing');
-  assert.equal(reported.beliefs.bulbs[bulbA3]?.kind, 'parked', 'control: the report alone leaves it parked');
-  const { sends } = pass(bulbs, EVENING, backOn(reported.beliefs, [bulbA3]), at(REAPPLY_LIMIT * 60 + 60));
+  assert.ok(isParked(reported.beliefs, bulbA3), 'control: the report alone leaves it parked');
+  // The announce forgets its resends beside taking it back on, as the loop does.
+  const { sends } = pass(bulbs, EVENING, resendsForgotten(backOn(reported.beliefs, [bulbA3]), [bulbA3], at(REAPPLY_LIMIT * 60 + 60)),
+    at(REAPPLY_LIMIT * 60 + 60));
   assert.deepEqual(sends.filter(send => to(send) === bulbA3).map(send => send.kind === 'bulb' ? send.over : undefined), [MANUAL_FADE]);
   assert.deepEqual(bulbs.shows(bulbA3), { reach: 'reachable', light: lit(150, kelvin(3003)) });
 });

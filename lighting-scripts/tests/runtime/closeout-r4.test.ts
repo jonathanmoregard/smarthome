@@ -74,7 +74,7 @@ test('closeout r4 A1: our switch-on that lands after the target moved off is not
   assert.deepEqual(switchSends(moved), [], 'control: below the range at 22:11:45 it wants it off, and it still shows off');
   assert.deepEqual(moved.state.beliefs.switches, {}, 'control: the open on was dropped as the target moved off it');
   states['switch.plug_a'] = { state: 'on', attributes: {}, last_changed: '2026-09-21T22:11:47+00:00' };
-  const landed = turn('22:11:50', { kind: 'state changed', entities: [toEntityId('switch.plug_a')] });
+  const landed = turn('22:11:50', { kind: 'wake' });
   assert.deepEqual({ held: landed.state.model.overlays.switches[plugA], sent: switchSends(landed) }, { held: undefined, sent: ['switch.plug_a off'] },
     'our own late on is no press: the plug is not held, and is sent the off its range wants');
 });
@@ -89,7 +89,7 @@ test("closeout r4 A1: a superseded send's late landing is judged by our clock, w
   assert.deepEqual(switchSends(turn('22:10:40', { kind: 'started' })), ['switch.plug_a on'], 'control: the on is sent');
   assert.deepEqual(switchSends(turn('22:11:45', { kind: 'wake' })), [], 'control: the target moved off; the plug still shows off');
   states['switch.plug_a'] = { state: 'on', attributes: {}, last_changed: '2026-09-21T22:10:38+00:00' };
-  const landed = turn('22:11:50', { kind: 'state changed', entities: [toEntityId('switch.plug_a')] });
+  const landed = turn('22:11:50', { kind: 'wake' });
   assert.deepEqual({ held: landed.state.model.overlays.switches[plugA], sent: switchSends(landed) }, { held: undefined, sent: ['switch.plug_a off'] },
     'inside the window by our clock: our own late on, not held, and sent the off');
 });
@@ -106,7 +106,7 @@ test('closeout r4 A1 (ruling): past its window, a change to a superseded send\'s
   assert.deepEqual(switchSends(turn('22:11:45', { kind: 'wake' })), [], 'control: the target moved off; the plug still shows off');
   assert.deepEqual(switchSends(turn('22:12:40', { kind: 'tick' })), [], 'control: a minute on, nothing to send');
   states['switch.plug_a'] = { state: 'on', attributes: {}, last_changed: '2026-09-21T22:12:50+00:00' };
-  const pressed = turn('22:12:52', { kind: 'state changed', entities: [toEntityId('switch.plug_a')] });
+  const pressed = turn('22:12:52', { kind: 'wake' });
   assert.deepEqual({ held: pressed.state.model.overlays.switches[plugA]?.power, sent: switchSends(pressed) }, { held: 'on', sent: [] },
     'a minute past the target move, the plug turning on is its own button: held on, and not sent back off');
 });
