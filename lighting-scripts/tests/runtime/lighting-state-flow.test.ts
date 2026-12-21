@@ -11,7 +11,7 @@ import { blendPositionOrThrow } from '../../src/domain/types/range.ts';
 import type { Instant } from '../../src/domain/types/time.ts';
 import {
   toBrightness, toBulbId, toColourChannel, toDashboardControlId, toInstant, toKelvin, toLampId, toLevel, toMinutes, toProgress,
-  toRemoteId, toRoomId, toSeconds, toStep, toStepCount, toSwitchId, toTimeOfDay,
+  toRemoteId, toRoomId, toStep, toStepCount, toSwitchId, toTimeOfDay,
 } from '../../src/adapter/codecs/ids.ts';
 import { syntheticHouse } from './fixtures/synthetic-house.ts';
 import { MODE_COLOUR } from '../../src/domain/mode.ts';
@@ -44,13 +44,11 @@ const lit = (brightness: number, colour: Colour | undefined, effect: 'Candle' | 
   ({ power: 'on', brightness: toBrightness(brightness), colour, effect });
 
 const MANUAL = { kind: 'manual' } as const;
-/** A scheduled fade's move over what is left of its step. Room A steps 100 s past the five-minute grid, room B 200 s. */
-const fading = (over: number) => ({ kind: 'scheduled fade', over: toSeconds(over) }) as const;
+/** A scheduled fade's move to its step's end. Room A steps 100 s past the five-minute grid, room B 200 s. */
+const fading = (until: Instant) => ({ kind: 'scheduled fade', until }) as const;
 const shows = (level: number, colour: Colour | undefined, effect: OnLight['effect'] = normal, transition: OnLight['transition'] = MANUAL): LampLight =>
   ({ power: 'on', level: toLevel(level), colour, effect, transition });
-const OFF: LampLight = { power: 'off', transition: MANUAL };
-/** Off by its room's power switch: at once, as today's `homeassistant.turn_off`. */
-const SWITCHED_OFF: LampLight = { power: 'off', transition: { kind: 'switch' } };
+const OFF: LampLight = { power: 'off' };
 
 const lampA1 = toLampId('light.lamp_a1'), lampA2 = toLampId('light.lamp_a2'), lampB1 = toLampId('light.lamp_b1');
 const roomA = toRoomId('room-a'), roomB = toRoomId('room-b');
@@ -109,7 +107,7 @@ test('during a fade it is between the two', () => {
   // Break: a fade jumps to either end, or its transition is not the move to its step's end. Room B's step from
   // 17:43:20 runs to 17:48:20: the lamp is sent where the fade is then, over the 200 s left.
   const model = house();
-  assert.deepEqual(lamp(model, lampB1, at('17:45:00')), shows(159, kelvin(3206), normal, fading(200)));
+  assert.deepEqual(lamp(model, lampB1, at('17:45:00')), shows(159, kelvin(3206), normal, fading(at('17:48:20'))));
 });
 
 test('a fade into the candle moves towards the candle\'s colour, and the candle starts only at the block\'s start', () => {
@@ -121,7 +119,7 @@ test('a fade into the candle moves towards the candle\'s colour, and the candle 
   // Room A's step from 17:01:40 aims at 17:06:40, 1300 s into 16:45-17:30; 17:03:30 shows the same step's light.
   const step = sceneBetween(lit(220, kelvin(4000)), into, toProgress(1300 / 2700));
   assert.ok(step.power === 'on');
-  assert.deepEqual(lamp(model, lampA1, at('17:03:00')), shows(162, step.colour, normal, fading(220)));
+  assert.deepEqual(lamp(model, lampA1, at('17:03:00')), shows(162, step.colour, normal, fading(at('17:06:40'))));
   const light = (time: string) => ({ ...lamp(model, lampA1, at(time)), transition: undefined });
   assert.deepEqual(light('17:03:30'), light('17:03:00'));
   assert.deepEqual(lamp(model, lampA1, at('17:30:00')), shows(100, WARM_END, candle));
@@ -418,8 +416,8 @@ test('a room switched off is off whatever its overlays say, switched at once', (
     m.overlays.roomPower[roomA] = 'off';
     m.overlays.lamps = [person(onLamp(lampA2), { brightness: fixed(200, at('12:00:00')) }, at('12:00:00'))];
   });
-  assert.deepEqual(lamp(model, lampA2, at('12:30:00')), SWITCHED_OFF);
-  assert.deepEqual(lamp(model, lampA1, at('12:30:00')), SWITCHED_OFF);
+  assert.deepEqual(lamp(model, lampA2, at('12:30:00')), OFF);
+  assert.deepEqual(lamp(model, lampA1, at('12:30:00')), OFF);
   assert.deepEqual(lamp(model, lampB1, at('12:30:00')), shows(220, kelvin(4000)));
 });
 
@@ -503,7 +501,7 @@ test('during that fade the lamp fades out of the held light', () => {
   const model = house(m => { m.overlays.lamps = [heldAtNoon]; });
   const between = sceneBetween(lit(50, kelvin(4000)), ROOM_A_COSY, toProgress(1300 / 2700));
   if (between.power === 'off') throw new Error('lit');
-  assert.deepEqual(lamp(model, lampA2, at('17:03:00')), shows(69, between.colour, normal, fading(220)));
+  assert.deepEqual(lamp(model, lampA2, at('17:03:00')), shows(69, between.colour, normal, fading(at('17:06:40'))));
   assert.equal(overlaysOn(model, lampA2, at('17:03:00')).fadingOut, true);
 });
 
@@ -519,7 +517,7 @@ test('a room\'s lamps follow the wake fade before the day block', () => {
   // `room-b` wakes at 06:00 on Tuesday over 30 minutes; day starts at 07:00. At 06:15 the wake is half way, ramping up
   // from off; its step runs to 06:18:20, 1100 s in. Break: the wake light is ignored, or reaches another room.
   const model = house(m => { m.config.rooms[roomB]!.wakeLight = { at: at('06:00:00', 22), fade: toMinutes(30) }; });
-  assert.deepEqual(lamp(model, lampB1, at('06:15:00', 22)), shows(135, kelvin(4000), normal, fading(200)));
+  assert.deepEqual(lamp(model, lampB1, at('06:15:00', 22)), shows(135, kelvin(4000), normal, fading(at('06:18:20', 22))));
   assert.deepEqual(lamp(model, lampA2, at('06:15:00', 22)), OFF);
 });
 

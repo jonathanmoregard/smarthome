@@ -18,6 +18,7 @@ import { houseView, syntheticStates, world, writeBack } from './fixtures/house-v
 import { bridged } from './support/inputs.ts';
 import { nextChange } from '../../src/domain/update.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
+import { parked as isParked } from './support/resends.ts';
 
 /**
  * The adapter's loop (M3 Task 3) on the synthetic house: each turn's outputs
@@ -462,7 +463,7 @@ test('a bulb back on from the wall gets its light with the short fade, though it
   house.turn('12:01:00', { kind: 'tick' });
   house.bulbs.restore(bulbA3);
   writeBack(house.bulbs, house.states);
-  const back = house.turn('12:01:30', { kind: 'state changed', entities: [toEntityId('light.lamp_a2')] });
+  const back = house.turn('12:01:30', { kind: 'wake' });
   assert.deepEqual(publishedTo(back, bulbA3).map(publish => publish.payload),
     [{ brightness: 220, color_temp: 250, transition: 0.2 }]);
 });
@@ -484,7 +485,7 @@ test('a bulb put back six times in ten minutes is parked, and the turn says so o
   assert.equal(putBack, 6);
   assert.deepEqual(parked, [bulbA3]);
   // Layer check 8: the line the host logs is the adapter's.
-  assert.deepEqual(notes, [`lighting: ${bulbA3} is parked: it does not take what it is sent; left until it comes back on or its light changes`]);
+  assert.deepEqual(notes, [`lighting: ${bulbA3} is parked: it does not take what it is sent; its light is not sent again until 12:16:00 UTC, unless its power comes back`]);
 });
 
 test("a bulb that flaps its power is parked though each put-back's own on is reported", () => {
@@ -500,7 +501,7 @@ test("a bulb that flaps its power is parked though each put-back's own on is rep
     const turn = house.turn(`12:0${minute}:00`, { kind: 'tick' });
     if (publishedTo(turn, bulbA3).length > 0) putBack++;
     parked.push(...turn.parked);
-    parked.push(...house.turn(`12:0${minute}:30`, { kind: 'state changed', entities: [toEntityId('light.lamp_a2')] }).parked);
+    parked.push(...house.turn(`12:0${minute}:30`, { kind: 'wake' }).parked);
   }
   assert.equal(putBack, 6);
   assert.deepEqual(parked, [bulbA3]);
@@ -515,7 +516,7 @@ function parkedA3(): House {
     writeBack(house.bulbs, house.states);
     house.turn(`12:0${minute}:00`, { kind: 'tick' });
   }
-  assert.equal(house.state?.beliefs.bulbs[bulbA3]?.kind, 'parked', 'control: six put-backs park it');
+  assert.ok(isParked(house.state?.beliefs, bulbA3), 'control: six put-backs park it');
   return house;
 }
 
@@ -540,14 +541,16 @@ test("a parked bulb's announce, its own power-up, sends it its light with the po
   assert.deepEqual(shows(house, bulbA3), { power: 'on', level: 220, colour: { kind: 'kelvin', kelvin: 4000 }, effect: 'none' });
 });
 
-test('a start unparks a bulb the journal held parked, so a park does not outlive a restart', () => {
-  // Break: the journal's park survives the restart, so a bulb whose light was lost while the port was down is sent
-  // nothing until its target moves.
+test('a restart from the journal sends a parked bulb nothing before its park is over', () => {
+  // Break: a start unparks, so a restart (a crash loop, a deploy) lets a flapping bulb be fought again at once.
   const house = parkedA3();
   poweredUp(house);
   const journal: Kept = { kind: 'starting', beliefs: house.state!.beliefs, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
   const turn = handleInput(journal, houseView(house.states, '2026-09-21T12:08:00Z'), { kind: 'started' }, HOUSE);
-  assert.deepEqual(publishedTo(turn, bulbA3).map(publish => publish.payload), [{ brightness: 220, color_temp: 250, transition: 0.2 }]);
+  assert.deepEqual(publishedTo(turn, bulbA3), [], 'parked until 12:16, six put-backs at 12:01 to 12:06');
+  const over = handleInput({ kind: 'running', state: turn.state }, houseView(house.states, '2026-09-21T12:16:00Z'), { kind: 'tick' }, HOUSE);
+  assert.deepEqual(publishedTo(over, bulbA3).map(publish => publish.payload), [{ brightness: 220, color_temp: 250, transition: 0.2 }],
+    'put back once the park is over');
 });
 
 test('the turn asks to be woken for a retry due before the next change', () => {
@@ -557,7 +560,7 @@ test('the turn asks to be woken for a retry due before the next change', () => {
   const retryAt = toInstant(Date.parse('2026-09-21T12:01:05Z') / 1000);
   const state = house.state!;
   house.state = { ...state, beliefs: { ...state.beliefs, bulbs: { ...state.beliefs.bulbs,
-    [bulbA3]: { kind: 'retrying', shows: undefined, attempts: 1, retryAt } } } };
+    [bulbA3]: { kind: 'retrying', shows: undefined, retryAt } } } };
   assert.equal(house.turn('12:01:00', { kind: 'tick' }).wakeAt, retryAt);
 });
 
@@ -570,8 +573,9 @@ test("a failed publish is retried after its backoff, and the turn asks to be wok
   writeBack(house.bulbs, house.states);
   const failing = (output: Output) => output.kind === 'publish' && output.publish.topic === `zigbee2mqtt/${bulbA3}`;
   const turn = house.turn('12:01:00', { kind: 'tick' }, failing);
-  const retryAt = toInstant(Date.parse('2026-09-21T12:01:01Z') / 1000);
-  assert.deepEqual(turn.state.beliefs.bulbs[bulbA3], { kind: 'retrying', shows: undefined, attempts: 1, retryAt });
+  // The put-back repeats the start's light, its first repeat: twice the first wait.
+  const retryAt = toInstant(Date.parse('2026-09-21T12:01:02Z') / 1000);
+  assert.deepEqual(turn.state.beliefs.bulbs[bulbA3], { kind: 'retrying', shows: undefined, retryAt });
   assert.equal(turn.wakeAt, retryAt);
 });
 

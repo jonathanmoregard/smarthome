@@ -15,6 +15,7 @@ import type { Instant } from '../../src/domain/types/time.ts';
 import type { FakeBulbs } from './fake-bulbs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
+import { parked } from './support/resends.ts';
 
 /**
  * The silent-send rule through the loop (close-out r1, 2026-12-19): the heard times reach the turn, a silent send is
@@ -63,12 +64,18 @@ test('the heard times reach the turn: a silent send is sent again on its own top
 });
 
 test('a bulb parked for its silence is said once', () => {
-  // r1 A2. Break: the park happens inside the turn, so the settled turn sees nothing newly parked and says nothing.
+  // r1 A2. Break: the park is not said, or said on every turn it lasts.
   const house = new Heard(lostToA3);
   house.heard = { [bulbA3]: instant('11:59:00') };
-  const notes: string[] = [...house.turn('12:00:00', { kind: 'started' }).notes];
-  for (let minute = 1; minute <= 15; minute++) notes.push(...house.turn(`12:${String(minute).padStart(2, '0')}:00`, { kind: 'tick' }).notes);
-  assert.equal(house.state?.beliefs.bulbs[bulbA3]?.kind, 'parked');
+  let turn = house.turn('12:00:00', { kind: 'started' }), at = instant('12:00:00');
+  const notes: string[] = [...turn.notes];
+  // Each turn at the wake the last asked for, at most a minute on, for less than the park's ten minutes.
+  while (at < instant('12:10:00')) {
+    at = toInstant(Math.max(at + 0.5, Math.min(turn.wakeAt ?? at + 60, at + 60)));
+    turn = house.turn(new Date(at * 1000).toISOString().slice(11, 23), { kind: 'wake' });
+    notes.push(...turn.notes);
+  }
+  assert.ok(parked(house.state?.beliefs, bulbA3));
   assert.equal(notes.filter(note => note.includes(`${bulbA3} is parked`)).length, 1);
 });
 
@@ -92,19 +99,21 @@ test('an announce\'s hold survives a report within it', () => {
   const announced = house.turn('12:01:00', { kind: 'bulb announced', bulb: bulbA3 });
   assert.deepEqual(publishedTo(announced, bulbA3), []);
   writeBack(house.bulbs, house.states);
-  const report = house.turn('12:01:01', { kind: 'state changed', entities: ['light.lamp_a2'] as never });
+  const report = house.turn('12:01:01', { kind: 'wake' });
   assert.deepEqual(publishedTo(report, bulbA3), [], 'still held');
   assert.equal(publishedTo(house.turn(`12:01:0${ANNOUNCE_HOLD}`, { kind: 'wake' }), bulbA3).length, 1, 'sent once the hold is over');
 });
 
 test('the journal keeps the silent failures and the announce hold', () => {
-  // r1 A4/B4. Break: a restart drops them: the count starts again, and a held bulb is sent at once.
+  // r1 A4/B4. Break: a restart drops them: the count of repeats starts again, and a held bulb is sent at once.
   const beliefs: Beliefs = { switches: {}, bulbs: {
-    [bulbA3]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'), reapplies: [],
-      reportedWhenSent: { power: 'off' }, failures: 3 },
+    [bulbA3]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'),
+      reportedWhenSent: { power: 'off' }, readBack: { kind: 'unasked' } },
     ['bulb-a2' as BulbId]: { kind: 'back on', heldUntil: instant('12:00:03') },
-    ['bulb-a1' as BulbId]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'), reapplies: [],
-      reportedWhenSent: { power: 'off' }, quiet: true },
+    ['bulb-a1' as BulbId]: { kind: 'sent', shows: { power: 'off' }, sentAt: instant('12:00:00'), settlesAt: instant('12:00:05'),
+      reportedWhenSent: { power: 'off' }, readBack: { kind: 'unasked' }, quiet: true },
+  }, resends: {
+    [bulbA3]: { kind: 'counting', light: { power: 'off' }, at: [instant('11:59:20'), instant('11:59:40'), instant('12:00:00')] },
   } };
   const record = { beliefs, share: { kind: 'house' } as const, firmware: SYNTHETIC_FIRMWARE };
   assert.deepEqual(loadJournal(saveJournal(record)).beliefs, beliefs);
@@ -117,11 +126,11 @@ test('a silent failure is sent again on the backoff, as a failed publish is', ()
   house.turn('12:00:00', { kind: 'started' });
   house.turn('12:00:30', { kind: 'tick' });
   const first = house.state?.beliefs.bulbs[bulbA3];
-  assert.deepEqual(first?.kind === 'retrying' ? [first.attempts, first.retryAt] : first, [1, instant('12:00:31')], 'the first waits 1 s');
+  assert.deepEqual(first?.kind === 'retrying' ? first.retryAt : first, instant('12:00:31'), 'the first waits 1 s');
   house.turn('12:00:31', { kind: 'wake' });
   house.turn('12:01:00', { kind: 'tick' });
   const second = house.state?.beliefs.bulbs[bulbA3];
-  assert.deepEqual(second?.kind === 'retrying' ? [second.attempts, second.retryAt] : second, [2, instant('12:01:02')], 'the second 2 s');
+  assert.deepEqual(second?.kind === 'retrying' ? second.retryAt : second, instant('12:01:02'), 'the second, a repeat, 2 s');
 });
 
 test('a second announce within the hold starts it again', () => {

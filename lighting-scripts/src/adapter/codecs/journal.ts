@@ -6,10 +6,10 @@
  *
  * Reading recovers, never raises: the journal is a saved file the process
  * writes, and a missing or garbled one is no beliefs, which costs one send to
- * each bulb. An entry that does not read is no belief for that bulb or switch;
- * the rest are kept.
+ * each bulb. An entry that does not read is no belief for that bulb or switch,
+ * or no ledger for that bulb; the rest are kept.
  */
-import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, SwitchSent } from '../reconcile.ts';
+import type { Attempts, Belief, Beliefs, LitAppearance, ObservedLight, ReadBack, Resends, SwitchSent } from '../reconcile.ts';
 import { NO_BELIEFS } from '../reconcile.ts';
 import type { BulbAppearance } from '../../domain/effect.ts';
 import type { BulbId, SwitchId } from '../../domain/types/ids.ts';
@@ -35,7 +35,8 @@ export type JournalRecord = { beliefs: Beliefs; share: Share; firmware: KnownFir
 /** The record as journal text. */
 export function saveJournal(record: JournalRecord): string {
   const share = record.share.kind === 'house' ? record.share : { kind: 'rooms', rooms: [...record.share.rooms].sort() };
-  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share, firmware: record.firmware });
+  return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, resends: record.beliefs.resends, switches: record.beliefs.switches, share,
+    firmware: record.firmware });
 }
 
 /**
@@ -51,28 +52,6 @@ export function loadJournal(text: string | undefined): JournalRecord {
     : document.firmware === undefined ? candleFromBeliefs(beliefs) : firmwareOf(document.firmware);
   return { beliefs, share, firmware };
 }
-
-/**
- * A journal written before firmware was kept (no `firmware` field): each bulb its beliefs show running the candle is a
- * candle bulb, since only a bulb the old catalog marked candle was ever sent the candle. Without this, the first start
- * after the deploy takes those bulbs for stock and stops each running candle until the bulb answers its ask.
- */
-function candleFromBeliefs(beliefs: Beliefs): KnownFirmware {
-  return Object.fromEntries(entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
-    const shows = belief.kind === 'sent' ? belief.shows : belief.kind === 'retrying' ? belief.shows
-      : belief.kind === 'parked' ? belief.lastSent : undefined;
-    return shows !== undefined && shows.power === 'on' && shows.firmwareEffect === 'candle' ? [[bulb, 'candle' as const]] : [];
-  }));
-}
-
-/** Each bulb's firmware the journal kept, `candle` or `stock`; any other entry is left out. */
-function firmwareOf(value: JsonValue | undefined): KnownFirmware {
-  if (!isObject(value)) return NO_FIRMWARE;
-  return Object.fromEntries(Object.entries(value).flatMap(([bulb, firmware]) =>
-    firmware === 'candle' || firmware === 'stock' ? [[toBulbId(bulb), firmware]] : []));
-}
-
-const NO_ROOMS: Share = { kind: 'rooms', rooms: new Set() };
 
 function jsonOf(text: string): JsonValue | undefined {
   try {
@@ -91,6 +70,8 @@ function readable<T>(read: () => T): T | undefined {
     throw error;
   }
 }
+
+const NO_ROOMS: Share = { kind: 'rooms', rooms: new Set() };
 
 function shareOf(value: JsonValue | undefined): Share {
   if (!isObject(value)) throw new ParseError('the share is not an object');
@@ -116,7 +97,7 @@ function beliefsOf(document: JsonValue | undefined): Beliefs {
     const sent = readable(() => switchSentOf(entry));
     if (sent !== undefined) switches[toSwitchId(id)] = sent;
   }
-  return { bulbs, switches };
+  return { bulbs, resends: ledgersOf(document.resends), switches };
 }
 
 function beliefOf(entry: JsonValue): Belief {
@@ -124,13 +105,10 @@ function beliefOf(entry: JsonValue): Belief {
   switch (fields.kind) {
     case 'sent':
       return { kind: 'sent', shows: appearanceOf(fields.shows), sentAt: instantOf(fields.sentAt), settlesAt: instantOf(fields.settlesAt),
-        reapplies: listOf(fields.reapplies).map(instantOf), reportedWhenSent: reportOf(fields.reportedWhenSent),
-        ...fields.failures === undefined ? {} : { failures: attemptsOf(fields.failures) }, ...fields.quiet === true ? { quiet: true as const } : {} };
+        reportedWhenSent: reportOf(fields.reportedWhenSent), readBack: fields.readBack === undefined ? { kind: 'unasked' } : readBackOf(fields.readBack),
+        ...fields.quiet === true ? { quiet: true as const } : {} };
     case 'retrying':
-      return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), attempts: attemptsOf(fields.attempts),
-        retryAt: instantOf(fields.retryAt) };
-    case 'parked':
-      return { kind: 'parked', lastSent: appearanceOf(fields.lastSent) };
+      return { kind: 'retrying', shows: fields.shows === undefined ? undefined : litOf(fields.shows), retryAt: instantOf(fields.retryAt) };
     case 'back on':
       return fields.heldUntil === undefined ? { kind: 'back on' } : { kind: 'back on', heldUntil: instantOf(fields.heldUntil) };
     default:
@@ -156,14 +134,6 @@ function litOf(value: JsonValue | undefined): LitAppearance {
     firmwareEffect };
 }
 
-/** A bulb's report as a send went out; an entry saved before it was kept has none, and is no belief. */
-function reportOf(value: JsonValue | undefined): ObservedLight {
-  const fields = fieldsOf(value);
-  if (fields.power === 'off') return { power: 'off' };
-  if (fields.power !== 'on') throw new ParseError('journal: a report is neither on nor off');
-  return { power: 'on', level: toLevel(numberOf(fields.level)), colour: fields.colour === undefined ? undefined : colourOf(fields.colour) };
-}
-
 function numberOf(value: JsonValue | undefined): number {
   if (typeof value === 'number') return value;
   throw new ParseError('journal: not a number');
@@ -182,14 +152,23 @@ function instantOf(value: JsonValue | undefined): Instant {
   return toInstant(numberOf(value));
 }
 
-function listOf(value: JsonValue | undefined): JsonValue[] {
-  if (Array.isArray(value)) return value;
-  throw new ParseError('journal: not a list');
+function reportOf(value: JsonValue | undefined): ObservedLight {
+  const fields = fieldsOf(value);
+  if (fields.power === 'off') return { power: 'off' };
+  if (fields.power !== 'on') throw new ParseError('journal: a report is neither on nor off');
+  return { power: 'on', level: toLevel(numberOf(fields.level)), colour: fields.colour === undefined ? undefined : colourOf(fields.colour) };
 }
 
-function attemptsOf(value: JsonValue | undefined): Attempts {
-  if (value === 1 || value === 2 || value === 3 || value === 4) return value;
-  throw new ParseError('journal: not a count of failed sends');
+/** A bulb's report as a send went out; an entry saved before it was kept has none, and is no belief. */
+/** A send's read-back; a journal written before read-backs were kept has none, and its sends are not yet asked. */
+function readBackOf(value: JsonValue): ReadBack {
+  const fields = fieldsOf(value);
+  switch (fields.kind) {
+    case 'unasked': return { kind: 'unasked' };
+    case 'asked': return { kind: 'asked', at: instantOf(fields.at) };
+    case 'read': return { kind: 'read' };
+    default: throw new ParseError(`journal: not a read-back kind: ${JSON.stringify(fields.kind) ?? 'none'}`);
+  }
 }
 
 function switchSentOf(entry: JsonValue): SwitchSent {
@@ -204,4 +183,63 @@ function switchSentOf(entry: JsonValue): SwitchSent {
 function powerOf(value: JsonValue | undefined): Power {
   if (value === 'on' || value === 'off') return value;
   throw new ParseError('journal: not a power');
+}
+
+function attemptsOf(value: JsonValue | undefined): Attempts {
+  if (value === 1 || value === 2 || value === 3 || value === 4) return value;
+  throw new ParseError('journal: not a count of failed sends');
+}
+
+/**
+ * Each bulb's resend ledger the journal kept. A journal written before the ledgers were kept has none, so every bulb
+ * starts with none (its old `parked` beliefs no longer read, and are dropped); an entry that does not read is dropped.
+ */
+function ledgersOf(value: JsonValue | undefined): Record<BulbId, Resends> {
+  if (value === undefined || !isObject(value)) return {};
+  const ledgers: Record<BulbId, Resends> = {};
+  for (const [id, entry] of Object.entries(value)) {
+    const ledger = readable(() => resendsOf(entry));
+    if (ledger !== undefined) ledgers[toBulbId(id)] = ledger;
+  }
+  return ledgers;
+}
+
+function resendsOf(entry: JsonValue): Resends {
+  const fields = fieldsOf(entry);
+  if (fields.light === undefined) throw new ParseError('journal: a ledger with no light');
+  const light = appearanceOf(fields.light);
+  switch (fields.kind) {
+    case 'counting':
+      if (fields.at === undefined) throw new ParseError('journal: a counting ledger with no times');
+      return { kind: 'counting', light, at: listOf(fields.at).map(instantOf) };
+    case 'parked':
+      if (fields.until === undefined) throw new ParseError('journal: a park with no end');
+      return { kind: 'parked', light, until: instantOf(fields.until) };
+    default:
+      throw new ParseError(`journal: not a ledger kind: ${JSON.stringify(fields.kind) ?? 'none'}`);
+  }
+}
+
+function listOf(value: JsonValue | undefined): JsonValue[] {
+  if (Array.isArray(value)) return value;
+  throw new ParseError('journal: not a list');
+}
+
+/**
+ * A journal written before firmware was kept (no `firmware` field): each bulb its beliefs show running the candle is a
+ * candle bulb, since only a bulb the old catalog marked candle was ever sent the candle. Without this, the first start
+ * after the deploy takes those bulbs for stock and stops each running candle until the bulb answers its ask.
+ */
+function candleFromBeliefs(beliefs: Beliefs): KnownFirmware {
+  return Object.fromEntries(entriesOf(beliefs.bulbs).flatMap(([bulb, belief]) => {
+    const shows = belief.kind === 'sent' ? belief.shows : belief.kind === 'retrying' ? belief.shows : undefined;
+    return shows !== undefined && shows.power === 'on' && shows.firmwareEffect === 'candle' ? [[bulb, 'candle' as const]] : [];
+  }));
+}
+
+/** Each bulb's firmware the journal kept, `candle` or `stock`; any other entry is left out. */
+function firmwareOf(value: JsonValue | undefined): KnownFirmware {
+  if (!isObject(value)) return NO_FIRMWARE;
+  return Object.fromEntries(Object.entries(value).flatMap(([bulb, firmware]) =>
+    firmware === 'candle' || firmware === 'stock' ? [[toBulbId(bulb), firmware]] : []));
 }

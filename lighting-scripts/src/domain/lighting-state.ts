@@ -45,7 +45,7 @@ import type { RangeDefaults, RangeRules, RoomLight } from './switches.ts';
 import type { LampId, LampOrRoom, RoomId, SwitchId } from './types/ids.ts';
 import { entriesOf } from './types/ids.ts';
 import type { Brightness, Colour, LampLight, Level, Power, RGB, SceneLight, Transition } from './types/light.ts';
-import { brightnessOrThrow, levelOrThrow, secondsOrThrow } from './types/range.ts';
+import { brightnessOrThrow, instantOrThrow, levelOrThrow } from './types/range.ts';
 import type { Block, RoomOrHouse } from './types/schedule.ts';
 import type { Instant } from './types/time.ts';
 
@@ -273,8 +273,7 @@ function pinnedOf(sources: LampSources): Pinned | undefined {
 function shownLight(sources: LampSources): LampLight {
   const { model, subject, stage, block, overlays, room, now } = sources;
   const { shown, off } = foldedLight(sources);
-  if (switchedOff(model.overlays.roomPower, room)) return SWITCHED_OFF;
-  if (off || shown.brightness === undefined) return FADED_OFF;
+  if (switchedOff(model.overlays.roomPower, room) || off || shown.brightness === undefined) return OFF;
   const warmColour: Colour = { kind: 'rgb', rgb: subject.warmEnd };
   const mode = modeColour(overlays.mode, block);
   const colour = mode !== undefined ? mode : shown.warmColour ? warmColour : shown.colour;
@@ -293,9 +292,9 @@ function foldedLight(sources: LampSources): { shown: Shown; off: boolean } {
   return { shown, off: shown.off || !lit || switchedOff(model.overlays.roomPower, room) };
 }
 
-/** A scheduled fade's move: over what is left of its step, to the step's end, which its light is where the fade is then. */
+/** A scheduled fade's move: to the step's end, which its light is where the fade is then; a step with no end runs one step from now. */
 function fadeStep(stage: Stage, now: Instant): Transition {
-  return { kind: 'scheduled fade', over: secondsOrThrow(stage.until === undefined ? FADE_STEP : Math.max(0, stage.until - now)) };
+  return { kind: 'scheduled fade', until: stage.until === undefined ? instantOrThrow(now + FADE_STEP) : stage.until };
 }
 
 /** A brightness as a Zigbee level: held to 1..254 and rounded half to even, as today's frames send it. */
@@ -316,8 +315,8 @@ function clamp(value: number, low: number, high: number): number {
  * and room power over whether a lit lamp is on.
  *
  * Rules that replace the old plumbing:
- * 1. A lamp's transition is a scheduled fade over what is left of its step
- *    (to the step's end) while its stage is moving, and manual otherwise.
+ * 1. A lamp's transition is a scheduled fade to its step's end while its
+ *    stage is moving, and manual otherwise.
  * 2. A lit light with no colour takes its room's colour for the block it is
  *    in. With none there, it takes the colour of the newest earlier block that
  *    has one for the lamp. With none in any block it has no colour, and each
@@ -435,9 +434,6 @@ function fold(base: SceneLight, changes: readonly Change[], subject: Subject): S
 
 const OFF = { power: 'off' } as const;
 const MANUAL: Transition = { kind: 'manual' };
-const FADED_OFF: LampLight = { power: 'off', transition: MANUAL };
-/** A lamp off by its room's power switch: at once. */
-const SWITCHED_OFF: LampLight = { power: 'off', transition: { kind: 'switch' } };
 /** A remote step over what the subject shows: the light it gives on the subject's blend (`steppedLight`), where it gives one. */
 function stepped(shown: Shown, step: RemoteAdjustment, range: StepRange, subject: Subject): Shown {
   const light = steppedLight(step, subject.place(step, range, shown.brightness), subject.ends, subject.warmEnd, shown.brightness);

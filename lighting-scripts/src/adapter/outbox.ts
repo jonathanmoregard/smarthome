@@ -21,8 +21,9 @@ import type { SensorChanges } from './codecs/writes.ts';
 import type { Output } from './encode.ts';
 import { MAX_ATTEMPTS, retryAt } from './reconcile.ts';
 
-/** A write to Home Assistant other than a bulb's publish or a switch's power: the sensor's as the port's own changes to it. */
-export type Write = { kind: 'sensor'; write: SensorChanges } | Exclude<Output, { kind: 'publish' } | { kind: 'switch' } | { kind: 'sensor' }>;
+/** A write to Home Assistant other than a bulb's publish or ask or a switch's power: the sensor's as the port's own changes to it. */
+export type Write = { kind: 'sensor'; write: SensorChanges }
+  | Exclude<Output, { kind: 'publish' } | { kind: 'ask' } | { kind: 'switch' } | { kind: 'sensor' }>;
 
 /** What a write is to: its entity, or for a publish, its topic. */
 export function targetOf(write: Write): string {

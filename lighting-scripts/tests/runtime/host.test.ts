@@ -18,6 +18,7 @@ import type { Instant } from '../../src/domain/types/time.ts';
 import type { FakeBulbs } from './fake-bulbs.ts';
 import { CATALOG, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 import { bridged } from './support/inputs.ts';
+import { parked } from './support/resends.ts';
 import { servicesTook } from './support/fake-ha-services.ts';
 
 const loadBeliefs = (text: string | undefined) => loadJournal(text).beliefs;
@@ -399,7 +400,8 @@ test('a disconnect mid-fade counts no failure and pauses; the reconnect sends th
   assert.equal(ha.calls.length, made, 'nothing more is sent while Home Assistant is out of reach');
   assert.deepEqual(timers.live(), [], 'no wake runs while it is out of reach');
   assert.ok(logged.some(line => line.startsWith('warn: ') && /out of reach/.test(line)));
-  assert.ok(!kinds(journal).some(kind => kind === 'retrying' || kind === 'parked'), 'no bulb counts a failure');
+  const saved = loadBeliefs(journal.saved.at(-1));
+  assert.ok(!kinds(journal).includes('retrying') && !Object.keys(saved.resends).some(bulb => parked(saved, bulb as BulbId)), 'no bulb counts a failure');
   ha.unreachable = false;
   now.time = at('17:10:00');
   host.reconnected(ha.mirror(), at('17:10:00'));
@@ -410,21 +412,21 @@ test('a disconnect mid-fade counts no failure and pauses; the reconnect sends th
   await host.close();
 });
 
-test('a reconnect unparks every parked bulb and sends it its light', async () => {
+test('a reconnect forgets every bulb\'s resends, unparking it, and sends it its light', async () => {
   // Review 2. Break: a bulb parked while Home Assistant or its bulbs misbehaved stays parked through the reconnect,
-  // until its light changes, hours later perhaps.
+  // for the rest of its park.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, journal = new MemoryJournal();
   const { host: opening, timers } = open(ha, journal, now);
   const host = await opening;
   ha.failing = call => call.data.topic === 'zigbee2mqtt/bulb-a3';
   host.accept({ kind: 'started' });
   await host.idle();
-  for (let tries = 0; tries < 6 && loadBeliefs(journal.saved.at(-1)).bulbs['bulb-a3' as BulbId]?.kind !== 'parked'; tries++) {
+  for (let tries = 0; tries < 6 && !parked(loadBeliefs(journal.saved.at(-1)), 'bulb-a3' as BulbId); tries++) {
     now.time = toInstant(now.time + 61);
     timers.live()[0]!.wake();
     await host.idle();
   }
-  assert.equal(loadBeliefs(journal.saved.at(-1)).bulbs['bulb-a3' as BulbId]?.kind, 'parked');
+  assert.ok(parked(loadBeliefs(journal.saved.at(-1)), 'bulb-a3' as BulbId));
   ha.failing = () => false;
   const before = ha.publishesTo('bulb-a3' as BulbId).length;
   host.reconnected(ha.mirror(), now.time);

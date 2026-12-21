@@ -40,8 +40,8 @@ test('the candle\'s start comes last and nothing follows it', () => {
 
 test('off is sent as OFF with the transition', () => {
   // Break: off carries a level or colour, or loses its transition.
-  assert.deepEqual(publishes([send(bulbA, { power: 'off' }, 0.2)], topics, NO_GROUPS),
-    [{ topic: topics[bulbA], payload: { state: 'OFF', transition: 0.2 } }]);
+  assert.deepEqual(publishes([send(bulbA, { power: 'off' }, 0)], topics, NO_GROUPS),
+    [{ topic: topics[bulbA], payload: { state: 'OFF', transition: 0 } }]);
 });
 
 test('kelvin goes out as mireds, RGB as r,g,b', () => {

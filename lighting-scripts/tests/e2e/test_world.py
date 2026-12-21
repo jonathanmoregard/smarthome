@@ -17,6 +17,11 @@ def publish(topic, payload):
             'data': {'topic': f'zigbee2mqtt/{topic}/set', 'payload': json.dumps(payload), 'qos': 0, 'retain': False}}
 
 
+def ask(topic, payload):
+    return {'time': 0, 'action': 'mqtt.publish', 'target': {},
+            'data': {'topic': f'zigbee2mqtt/{topic}/get', 'payload': json.dumps(payload), 'qos': 0, 'retain': False}}
+
+
 def service(action, entity_id, data=None):
     return {'time': 0, 'action': action, 'target': {'entity_id': entity_id}, 'data': data or {}}
 
@@ -48,6 +53,14 @@ class DirectPublish(unittest.TestCase):
         call['data']['payload'] = '{ "brightness" : 7 }'
         world.apply(call, 0)
         self.assertEqual(world.bulb('bulb_a', 0).level, 7)
+
+    def test_ask_changes_nothing(self):
+        world = make_world()
+        world.apply(publish('bulb_a', {'state': 'ON', 'brightness': 120, 'transition': 2}), 0)
+        before = [world.bulb('bulb_a', 1), world.bulb('bulb_a', 3)]
+        world.apply(ask('bulb_a', {'state': '', 'brightness': ''}), 1)
+        world.apply(ask('bulb_a', {'state': ''}), 1)
+        self.assertEqual([world.bulb('bulb_a', 1), world.bulb('bulb_a', 3)], before)
 
     def test_group_publish_changes_members_only(self):
         world = make_world()
@@ -280,6 +293,22 @@ class Refusals(unittest.TestCase):
     def test_unknown_switch_entity_raises(self):
         with self.assertRaises(UnknownTarget):
             make_world().apply(service('switch.turn_on', 'switch.plug_z'), 0)
+
+    def test_unknown_bulb_asked_raises(self):
+        with self.assertRaises(UnknownTarget):
+            make_world().apply(ask('bulb_z', {'state': ''}), 0)
+
+    def test_group_asked_raises(self):
+        with self.assertRaises(UnknownTarget):
+            make_world().apply(ask('group/ab', {'state': ''}), 0)
+
+    def test_ask_for_colour_raises(self):
+        with self.assertRaises(UnhandledPayload):
+            make_world().apply(ask('bulb_a', {'state': '', 'color': ''}), 0)
+
+    def test_ask_with_a_value_raises(self):
+        with self.assertRaises(UnhandledPayload):
+            make_world().apply(ask('bulb_a', {'state': 'ON'}), 0)
 
     def test_rejected_payload_changes_nothing(self):
         world = make_world()

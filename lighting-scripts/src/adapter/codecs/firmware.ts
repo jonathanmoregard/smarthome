@@ -21,7 +21,8 @@ import type { Firmware } from '../../domain/types/light.ts';
 import type { JsonValue, ServiceCall } from '../ha-client.ts';
 import { mqttPublishCall } from '../encode.ts';
 import type { Catalog } from './catalog.ts';
-import { announcedName, friendlyName, jsonOf } from './bridge-event.ts';
+import type { ZigbeeDevice } from './bridge-event.ts';
+import { addresses, announcedName, friendlyName, jsonOf } from './bridge-event.ts';
 import { ZIGBEE2MQTT_BASE, toMqttTopic } from './ids.ts';
 import { isObject } from './parse.ts';
 
@@ -61,11 +62,25 @@ function firmwareOf(version: FileVersion): Firmware {
   return version >>> 8 === CANDLE_BUILDS ? 'candle' : 'stock';
 }
 
-/** A device Zigbee2MQTT lists: its IEEE address and the friendly name its state is published under. */
-export type ZigbeeDevice = { address: string; name: string };
-
 /** The topic Zigbee2MQTT publishes its device list on, retained. */
 export const DEVICES_TOPIC = `${ZIGBEE2MQTT_BASE}/bridge/devices`;
+
+/** A bulb to ask for its state, and where the ask goes: its state topic's `/get`. */
+export type FirmwareAsk = { bulb: BulbId; topic: string };
+
+/** The ask as Home Assistant's `mqtt.publish` call: `{"state":""}`, which Zigbee2MQTT answers with the bulb's state. */
+export function askCall(ask: FirmwareAsk): ServiceCall {
+  return mqttPublishCall(ask.topic, JSON.stringify({ state: '' }), false);
+}
+
+/**
+ * The wait before each ask for a bulb's state, the first included. Between asks it keeps a start's asks from reaching
+ * the Zigbee network in a burst. Before the first it outlasts Home Assistant's subscribe debounce: HA acknowledges an
+ * `mqtt/subscribe` at once but sends the broker SUBSCRIBE only after a cooldown (0.1 s, 0.5 s at its own start; HA
+ * 2026.7 `mqtt/client.py` SUBSCRIBE_COOLDOWN / INITIAL_SUBSCRIBE_COOLDOWN), so an ask sent on the ack could be
+ * answered before the broker forwards the bulb's topic, and the reply would be lost.
+ */
+export const FIRMWARE_ASK_GAP_MS = 1_000;
 
 /** Zigbee2MQTT's device list, from its text; a device without both an address and a name is skipped; none for a payload that is no list. */
 export function parseDevices(payload: JsonValue | undefined): ZigbeeDevice[] | undefined {
@@ -84,26 +99,9 @@ export function bulbStateTopics(catalog: Catalog, devices: readonly ZigbeeDevice
   const placed = new Set(Object.values(catalog.members).flat());
   return Object.fromEntries(entriesOf(catalog.topics).flatMap(([bulb, command]) => {
     const addressed = placed.has(bulb) ? friendlyName(toMqttTopic(command)) : undefined;
-    const device = addressed === undefined ? undefined : devices.find(known => known.name === addressed || known.address === addressed);
+    const device = addressed === undefined ? undefined : devices.find(known => addresses(addressed, known));
     return device === undefined ? [] : [[`${ZIGBEE2MQTT_BASE}/${device.name}`, bulb]];
   }));
-}
-
-/**
- * The wait before each ask for a bulb's state, the first included. Between asks it keeps a start's asks from reaching
- * the Zigbee network in a burst. Before the first it outlasts Home Assistant's subscribe debounce: HA acknowledges an
- * `mqtt/subscribe` at once but sends the broker SUBSCRIBE only after a cooldown (0.1 s, 0.5 s at its own start; HA
- * 2026.7 `mqtt/client.py` SUBSCRIBE_COOLDOWN / INITIAL_SUBSCRIBE_COOLDOWN), so an ask sent on the ack could be
- * answered before the broker forwards the bulb's topic, and the reply would be lost.
- */
-export const FIRMWARE_ASK_GAP_MS = 1_000;
-
-/** A bulb to ask for its state, and where the ask goes: its state topic's `/get`. */
-export type FirmwareAsk = { bulb: BulbId; topic: string };
-
-/** The ask as Home Assistant's `mqtt.publish` call: `{"state":""}`, which Zigbee2MQTT answers with the bulb's state. */
-export function askCall(ask: FirmwareAsk): ServiceCall {
-  return mqttPublishCall(ask.topic, JSON.stringify({ state: '' }), false);
 }
 
 /** The ask for the bulb a bridge event announces (it just powered up), if its firmware is still not known; none otherwise. */

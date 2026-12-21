@@ -13,9 +13,9 @@
  * dispatch sends them, so no bulb receives a light after its own start.
  *
  * It also builds the Home Assistant call that carries each of a turn's
- * outputs: a publish (`mqtt.publish`), a switch's power
- * (`homeassistant.turn_on`/`turn_off`), and the helper, sensor, store and
- * dashboard writes.
+ * outputs: a publish (`mqtt.publish`), a bulb's ask for its state (`mqtt.publish`
+ * to its `/get`), a switch's power (`homeassistant.turn_on`/`turn_off`), and the
+ * helper, sensor, store and dashboard writes.
  */
 import type { BulbGroups } from './codecs/bulb-groups.ts';
 import type { Outcome, Send } from './reconcile.ts';
@@ -23,6 +23,7 @@ import { roundEven } from '../domain/blend.ts';
 import type { BulbAppearance } from '../domain/effect.ts';
 import type { BulbId, SwitchId } from '../domain/types/ids.ts';
 import type { MqttTopic } from './codecs/ids.ts';
+import { toMqttTopic, ZIGBEE2MQTT_BASE } from './codecs/ids.ts';
 import type { Colour, Level, Power } from '../domain/types/light.ts';
 import type { Instant, Seconds } from '../domain/types/time.ts';
 import type { ServiceCall } from './ha-client.ts';
@@ -78,7 +79,7 @@ export function publishCall(publish: Publish): ServiceCall {
  */
 export function publishes(sends: readonly Send[], topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups,
   alone: ReadonlySet<BulbId> = new Set()): Publish[] {
-  // A group with a member in doubt is not used: that member is sent on its own topic, so its answer is its own.
+  // A group with a member to be sent alone (`ownTopic`, reconcile.ts) is not used: that member is sent on its own topic.
   const usable = alone.size === 0 ? groups : groups.filter(group => !group.members.some(bulb => alone.has(bulb)));
   const round = (payloadOf: (send: Extract<Send, { kind: 'bulb' | 'start' }>) => BulbPayload | undefined): Publish[] =>
     groupedPublishes(sends.flatMap(send => {
@@ -127,6 +128,7 @@ const START = { effect: 'channel_change' } as const satisfies BulbPayload;
 /** One thing a turn asks Home Assistant to do, in the order it is asked. */
 export type Output =
   | { kind: 'publish'; publish: Publish }
+  | { kind: 'ask'; ask: Ask }
   | { kind: 'switch'; switch: SwitchId; power: Power }
   | { kind: 'sensor'; write: SensorWrite }
   | { kind: 'helper'; write: HelperWrite }
@@ -137,6 +139,7 @@ export type Output =
 export function outputCall(output: Output, now: Instant): ServiceCall {
   switch (output.kind) {
     case 'publish': return publishCall(output.publish);
+    case 'ask': return mqttPublishCall(output.ask.topic, JSON.stringify(output.ask.payload), false);
     case 'switch': return switchCall(output.switch, output.power);
     case 'sensor': {
       const { entity, revision, attributes, basis } = output.write;
@@ -182,6 +185,35 @@ function dashboardCall(write: DashboardWrite): ServiceCall {
   }
 }
 
+/**
+ * A bulb asked its state (`asksDue`, reconcile.ts): Zigbee2MQTT reads the bulb and publishes what it read on the bulb's
+ * state topic. Its power, and its level when it is lit without the candle, whose flicker moves the level; never its
+ * colour, which the bulb's gamut may clamp to another than the one sent, so a read colour would never match.
+ */
+export type Ask = { bulb: BulbId; topic: MqttTopic; payload: { state: '' } | { state: ''; brightness: '' } };
+
+/**
+ * The ask for a bulb reached on `topic`, believed to show `shows`, on its {@link askTopic}; none for a topic outside
+ * Zigbee2MQTT's.
+ */
+export function askOf(bulb: BulbId, topic: MqttTopic, shows: BulbAppearance): Ask | undefined {
+  const get = askTopic(topic);
+  if (get === undefined) return undefined;
+  const level = shows.power === 'on' && shows.firmwareEffect === 'none';
+  return { bulb, topic: get, payload: level ? { state: '', brightness: '' } : { state: '' } };
+}
+
+/**
+ * Where a bulb reached on the command topic `topic` is asked its state: the `/get` beside its `/set`, which
+ * Zigbee2MQTT takes by the same friendly name or address; none for a topic outside Zigbee2MQTT's, which cannot be asked.
+ */
+export function askTopic(topic: MqttTopic): MqttTopic | undefined {
+  const base = `${ZIGBEE2MQTT_BASE}/`, command = '/set';
+  if (!topic.startsWith(base)) return undefined;
+  const device = topic.endsWith(command) ? topic.slice(0, -command.length) : topic;
+  return toMqttTopic(`${device}/get`);
+}
+
 /** An MQTT message as Home Assistant's `mqtt.publish` call, at QoS 0; a dashboard control's state is retained. */
 /** One bulb's wanted publish. */
 export type BulbPublish = { bulb: BulbId; topic: MqttTopic; payload: BulbPayload };
@@ -209,16 +241,6 @@ export function timingCall(seconds: number): ServiceCall {
     data: { attributes: { last_latency: Math.round(seconds * 1000) / 1000 }, replace_attributes: false } };
 }
 
-export function mqttPublishCall(topic: string, payload: string, retain: boolean): ServiceCall {
-  return { service: 'mqtt.publish', data: { topic, payload, qos: 0, retain } };
-}
-
-/** The sensor that shows how the lighting runs. */
-const RUNTIME_SENSOR = 'sensor.ls_effects_runtime';
-
-/** The text helper the port's heartbeat writes. */
-const HEARTBEAT = 'input_text.ls_port_heartbeat';
-
 /**
  * The port's heartbeat: `<unix seconds>|<live rooms>`. Home Assistant's
  * watchdog turns off every port switch on for a room this does not name, or
@@ -231,4 +253,14 @@ export function heartbeatCall(live: LiveRooms, nowMs: number): ServiceCall | und
   if (live.size === 0) return undefined;
   return { service: 'input_text.set_value', data: { value: `${Math.floor(nowMs / 1000)}|${[...live].sort().join(',')}` },
     target: { entity_id: HEARTBEAT } };
+}
+
+/** The sensor that shows how the lighting runs. */
+const RUNTIME_SENSOR = 'sensor.ls_effects_runtime';
+
+/** The text helper the port's heartbeat writes. */
+const HEARTBEAT = 'input_text.ls_port_heartbeat';
+
+export function mqttPublishCall(topic: string, payload: string, retain: boolean): ServiceCall {
+  return { service: 'mqtt.publish', data: { topic, payload, qos: 0, retain } };
 }

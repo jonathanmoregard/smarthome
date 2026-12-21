@@ -1,6 +1,6 @@
 import type { BulbId } from './ids.ts';
 import type { RangeMark, Ranged } from './ranged.ts';
-import type { Seconds } from './time.ts';
+import type { Instant } from './time.ts';
 
 /** A lamp's brightness as a Zigbee level: a whole number, 1..254 (0 is off). */
 export type Level = Ranged<'Level'>;
@@ -38,12 +38,12 @@ export function sameColour(a: Colour | undefined, b: Colour | undefined): boolea
 }
 export type Power = 'on' | 'off';
 /**
- * How a lamp moves to its light: one step of a scheduled fade, or a change
- * made at once. Starting the candle has no case of its own: the lighting state
+ * How a lamp moves to its light: one step of a scheduled fade, reached by
+ * the instant its step ends (`until`), or a change made at once. Starting the candle has no case of its own: the lighting state
  * cannot know what a bulb already shows, so the reconciler picks the effect
  * start's fade from its own record.
  */
-export type Transition = { kind: 'scheduled fade'; over: Seconds } | { kind: 'manual' };
+export type Transition = { kind: 'scheduled fade'; until: Instant } | { kind: 'manual' };
 /**
  * A light as a block or a profile saves it. Brightness is HA's 0..255, as saved; M2 turns it into a Level where today's code does.
  * The effect belongs to the lit light: a block's light can run the candle. Off has no level, colour or effect.
@@ -55,12 +55,8 @@ export type SceneLight = { power: 'off' } | { power: 'on'; brightness: Brightnes
  * reconciler sends the level alone.
  */
 export type OnLight = { power: 'on'; level: Level; colour: Colour | undefined; effect: Effect; transition: Transition };
-/**
- * An unlit lamp, and how it goes off: with the manual fade, or switched at
- * once by its room's power (the remote's toggle or a room's control), as
- * today's `homeassistant.turn_off` does.
- */
-export type OffLight = { power: 'off'; transition: { kind: 'manual' } | { kind: 'switch' } };
+/** An unlit lamp. A lamp goes off at once, whatever turns it off: an off has no fade. */
+export type OffLight = { power: 'off' };
 export type LampLight = OffLight | OnLight;
 
 /** What an effect is, and what a bulb shows under one: the types, with no rule; the effects are in `../effect.ts`. */

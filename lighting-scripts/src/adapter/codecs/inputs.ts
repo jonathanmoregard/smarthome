@@ -53,7 +53,7 @@ import type { RangeDefaults, RangeRule } from '../../domain/switches.ts';
 
 /** What happened in Home Assistant, as a script or automation run names it. Fields are read by `messages`. */
 export type HaInput =
-  /** Home Assistant or the port started: everything is read again, and every parked bulb and switch is unparked. */
+  /** Home Assistant or the port started: everything is read again, and every parked switch is unparked. */
   | { kind: 'started' }
   /**
    * A bulb announced itself on Zigbee2MQTT's bridge: it powered up, its wall power back, though its report may go on
@@ -66,13 +66,18 @@ export type HaInput =
   | { kind: 'wake' }
   /**
    * Home Assistant is back (the connection, or Home Assistant itself started again), its house read afresh: the
-   * config and the profiles are read again, every parked bulb is unparked, and the house is reconciled anew.
+   * config and the profiles are read again, every parked switch is unparked and every bulb's resends forgotten, and the
+   * house is reconciled anew.
    */
   | { kind: 'reconnected' }
   /** A helper the config or a profile is read from changed: the config and the profiles are read again. */
   | { kind: 'helper changed' }
-  /** Lamps switched back on from outside (wall power, or a named apply): their bulbs are sent their light again. */
-  | { kind: 'state changed'; entities: readonly EntityId[] }
+  /**
+   * Home Assistant says the last send to these lamps failed (`ls_apply` naming them: its recovery of a failed
+   * Zigbee2MQTT publish, the candle test's restore, a room handed back): their bulbs are sent their light again on the
+   * backoff, whatever they report (`lastSendFailed`, reconcile.ts).
+   */
+  | { kind: 'send failed'; entities: readonly EntityId[] }
   /** The `ls_override` event, as `ls_commit` and the store writer took it. */
   | { kind: 'overlay event'; event: OverlayEvent }
   | { kind: 'dashboard script'; script: DashboardScript }
@@ -159,7 +164,7 @@ function readInput(script: string, args: JsonObject, mode: HouseMode | undefined
     case 'effects_set': return { kind: 'control set', control: { kind: 'row', source: toDashboardControlId(requireString(args, 'source', 'effects_set')) },
       value: controlValue(requireString(args, 'attribute', 'effects_set'), args.value) };
     case 'ls_store': return storeSaved(args);
-    case 'ls_apply': return Array.isArray(args.lights) ? { kind: 'state changed', entities: texts(args.lights).map(toEntityId) } : { kind: 'wake' };
+    case 'ls_apply': return Array.isArray(args.lights) ? { kind: 'send failed', entities: texts(args.lights).map(toEntityId) } : { kind: 'wake' };
     case 'ls_remote_power_quiet': case 'ls_render': case 'ls_dispatch': case 'ls_wake': case 'effects_ui_sync': case 'effects_ui_catalog':
       return { kind: 'wake' };
     default: return undefined;
@@ -176,7 +181,8 @@ function scheduleEngine(trigger: JsonObject): HaInput {
   switch (trigger.id) {
     case 'tick': return { kind: 'tick' };
     case 'start': return { kind: 'started' };
-    case 'lamp_on': return { kind: 'state changed', entities: typeof trigger.entity_id === 'string' ? [toEntityId(trigger.entity_id)] : [] };
+    // A lamp switched on: the port's own look at the bulbs (and a bulb's announce) judges whether it came back on.
+    case 'lamp_on': return { kind: 'wake' };
     default: return { kind: 'helper changed' };
   }
 }
@@ -232,7 +238,7 @@ function storeSaved(data: JsonObject): HaInput {
  */
 export function messages(input: HaInput, model: Model, now: Instant, house: HouseView): Msg[] {
   switch (input.kind) {
-    case 'started': case 'tick': case 'wake': case 'reconnected': case 'helper changed': case 'state changed': return [];
+    case 'started': case 'tick': case 'wake': case 'reconnected': case 'helper changed': case 'send failed': return [];
     case 'bulb announced': return wallSwitchedOn(input.bulb, model, now);
     case 'overlay event': return overlayEvent(input.event, model, now, house);
     case 'dashboard script': return dashboardScript(input.script, model, now, house);

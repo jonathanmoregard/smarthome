@@ -8,7 +8,8 @@ import { NO_FIRMWARE } from '../../src/adapter/codecs/firmware.ts';
 
 /**
  * The journal is what the reconciler holds about each bulb and switch, kept
- * across a restart of the process. Every kind of belief goes in.
+ * across a restart of the process. Every kind of belief and of resend ledger
+ * goes in.
  */
 const saveBeliefs = (beliefs: Beliefs) => saveJournal({ beliefs, share: { kind: 'house' }, firmware: NO_FIRMWARE });
 const loadBeliefs = (text: string | undefined) => loadJournal(text).beliefs;
@@ -18,20 +19,27 @@ const red = toColourChannel(255), half = toColourChannel(127.5), none = toColour
 const EVERY_KIND: Beliefs = {
   bulbs: {
     [toBulbId('light.a1')]: { kind: 'sent', shows: { power: 'on', level: toLevel(120), colour: { kind: 'kelvin', kelvin: toKelvin(2200) },
-      firmwareEffect: 'candle' }, sentAt: at(0), settlesAt: at(2.4), reapplies: [at(-300), at(-60)],
-      reportedWhenSent: { power: 'on', level: toLevel(118), colour: { kind: 'kelvin', kelvin: toKelvin(2207) } } },
+      firmwareEffect: 'candle' }, sentAt: at(0), settlesAt: at(2.4),
+      reportedWhenSent: { power: 'on', level: toLevel(118), colour: { kind: 'kelvin', kelvin: toKelvin(2207) } }, readBack: { kind: 'unasked' } },
     [toBulbId('light.a2')]: { kind: 'sent', shows: { power: 'on', level: toLevel(1), colour: { kind: 'rgb', rgb: { red, green: half, blue: none } },
-      firmwareEffect: 'none' }, sentAt: at(1), settlesAt: at(3.2), reapplies: [],
-      reportedWhenSent: { power: 'on', level: toLevel(3), colour: { kind: 'rgb', rgb: { red, green: none, blue: none } } } },
+      firmwareEffect: 'none' }, sentAt: at(1), settlesAt: at(3.2),
+      reportedWhenSent: { power: 'on', level: toLevel(3), colour: { kind: 'rgb', rgb: { red, green: none, blue: none } } },
+      readBack: { kind: 'asked', at: at(3.5) } },
     [toBulbId('light.a3')]: { kind: 'sent', shows: { power: 'on', level: toLevel(254), colour: undefined, firmwareEffect: 'none' },
-      sentAt: at(1), settlesAt: at(3), reapplies: [], reportedWhenSent: { power: 'on', level: toLevel(200), colour: undefined } },
-    [toBulbId('light.b1')]: { kind: 'sent', shows: { power: 'off' }, sentAt: at(2), settlesAt: at(4.2), reapplies: [],
-      reportedWhenSent: { power: 'off' } },
-    [toBulbId('light.b2')]: { kind: 'retrying', shows: undefined, attempts: 3, retryAt: at(8) },
+      sentAt: at(1), settlesAt: at(3), reportedWhenSent: { power: 'on', level: toLevel(200), colour: undefined },
+      readBack: { kind: 'read' } },
+    [toBulbId('light.b1')]: { kind: 'sent', shows: { power: 'off' }, sentAt: at(2), settlesAt: at(4.2),
+      reportedWhenSent: { power: 'off' }, readBack: { kind: 'unasked' } },
+    [toBulbId('light.b2')]: { kind: 'retrying', shows: undefined, retryAt: at(8) },
     [toBulbId('light.b3')]: { kind: 'retrying', shows: { power: 'on', level: toLevel(80), colour: undefined, firmwareEffect: 'candle' },
-      attempts: 1, retryAt: at(5) },
-    [toBulbId('light.c1')]: { kind: 'parked', lastSent: { power: 'off' } },
+      retryAt: at(5) },
     [toBulbId('light.c2')]: { kind: 'back on' },
+  },
+  resends: {
+    [toBulbId('light.a1')]: { kind: 'counting', light: { power: 'on', level: toLevel(120), colour: { kind: 'kelvin', kelvin: toKelvin(2200) },
+      firmwareEffect: 'candle' }, at: [at(-300), at(-60)] },
+    [toBulbId('light.b1')]: { kind: 'counting', light: { power: 'off' }, at: [] },
+    [toBulbId('light.c1')]: { kind: 'parked', light: { power: 'on', level: toLevel(254), colour: undefined, firmwareEffect: 'none' }, until: at(540) },
   },
   switches: {
     [toSwitchId('switch.plug')]: { kind: 'open', power: 'on', sentAt: at(7), attempts: 2, retryAt: at(9) },
@@ -39,8 +47,9 @@ const EVERY_KIND: Beliefs = {
   },
 };
 
-test('round trip: every kind of belief comes back as it went in', () => {
-  // Break: a belief kind, a field, a colour kind, the candle or a switch send is lost or changed on the way.
+test('round trip: every kind of belief and ledger comes back as it went in', () => {
+  // Break: a belief kind, a field, a colour kind, the candle, a ledger (its repeats or its park) or a switch send is
+  // lost or changed on the way.
   assert.deepEqual(loadBeliefs(saveBeliefs(EVERY_KIND)), EVERY_KIND);
   assert.deepEqual(loadBeliefs(saveBeliefs(NO_BELIEFS)), NO_BELIEFS);
 });
@@ -70,14 +79,17 @@ test('the share the beliefs were sent under comes back; a journal without one dr
 
 test('an unreadable entry is no belief for that bulb or switch; the rest are kept', () => {
   // Break: one bad entry throws the whole journal away (every bulb re-sent), or is read as a belief.
-  const text = JSON.parse(saveBeliefs(EVERY_KIND)) as { bulbs: Record<string, unknown>; switches: Record<string, unknown> };
+  const text = JSON.parse(saveBeliefs(EVERY_KIND)) as { bulbs: Record<string, unknown>; resends: Record<string, unknown>; switches: Record<string, unknown> };
   text.bulbs['light.a1'] = { kind: 'sent', shows: { power: 'on', level: 999 } };
-  text.bulbs['light.b2'] = { kind: 'retrying', shows: undefined, attempts: 7, retryAt: 8 };
+  text.bulbs['light.b2'] = { kind: 'retrying', shows: undefined, retryAt: 'soon' };
   text.bulbs['light.c1'] = 'parked';
+  text.resends['light.a1'] = { kind: 'counting', light: { power: 'off' } };
+  text.resends['light.b1'] = { kind: 'parked', light: { power: 'off' } };
   text.switches['switch.plug'] = { kind: 'open', power: 'dim', sentAt: 1, attempts: 1, retryAt: 2 };
   text.switches['switch.lamp'] = { power: 'off', sentAt: 1 };
   const loaded = loadBeliefs(JSON.stringify(text));
   assert.deepEqual(Object.keys(loaded.bulbs).sort(), ['light.a2', 'light.a3', 'light.b1', 'light.b3', 'light.c2']);
+  assert.deepEqual(loaded.resends, { [toBulbId('light.c1')]: EVERY_KIND.resends[toBulbId('light.c1')] });
   assert.deepEqual(loaded.switches, {});
   assert.deepEqual(loaded.bulbs[toBulbId('light.b3')], EVERY_KIND.bulbs[toBulbId('light.b3')]);
 });
@@ -103,8 +115,27 @@ test("each bulb's firmware heard comes back; one that does not read is not known
     assert.deepEqual(loadJournal(JSON.stringify({ ...text, firmware: kept })).firmware, NO_FIRMWARE, JSON.stringify(kept));
   }
   // No firmware field (a journal from before it was kept): each bulb a belief shows running the candle, sent or retrying,
-  // is a candle bulb; one off, normal, back on or parked off is not known.
+  // is a candle bulb; one off, normal or back on is not known.
   const { firmware: _dropped, ...before } = text;
   assert.deepEqual(loadJournal(JSON.stringify(before)).firmware, { [toBulbId('light.a1')]: 'candle', [toBulbId('light.b3')]: 'candle' });
   assert.deepEqual(loadJournal(undefined).firmware, NO_FIRMWARE);
+});
+
+test('a journal written before the ledgers were kept reads with no resends, its parked beliefs dropped', () => {
+  // Break: the old journal is thrown away whole (every bulb re-sent at the start), its old counts are read as a ledger,
+  // or its parked beliefs come back as something held.
+  const shows = { power: 'on', level: 200, colour: { kind: 'kelvin', kelvin: 3000 }, firmwareEffect: 'none' };
+  const old = JSON.stringify({ version: 1, share: { kind: 'house' }, switches: {}, bulbs: {
+    'light.a1': { kind: 'sent', shows, sentAt: at(0), settlesAt: at(5.2), reapplies: [at(-30)], failures: 2, reportedWhenSent: { power: 'off' },
+      readBack: { kind: 'read' } },
+    'light.a2': { kind: 'retrying', shows: undefined, attempts: 3, retryAt: at(8), reapplies: [at(1)] },
+    'light.a3': { kind: 'parked', lastSent: shows },
+  } });
+  const loaded = loadBeliefs(old);
+  assert.deepEqual(loaded.resends, {});
+  assert.deepEqual(loaded.bulbs, {
+    [toBulbId('light.a1')]: { kind: 'sent', shows: { power: 'on', level: toLevel(200), colour: { kind: 'kelvin', kelvin: toKelvin(3000) }, firmwareEffect: 'none' },
+      sentAt: at(0), settlesAt: at(5.2), reportedWhenSent: { power: 'off' }, readBack: { kind: 'read' } },
+    [toBulbId('light.a2')]: { kind: 'retrying', shows: undefined, retryAt: at(8) },
+  });
 });
