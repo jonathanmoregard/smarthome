@@ -27,24 +27,27 @@
  * Assistant reports the target, and is sent again on the bulbs' backoff, the
  * fifth send it does not show parking it.
  *
- * Retries, parking and the flap limit (reconciler spec, sections 2 and 3) are
- * one ledger per bulb, beside its belief ({@link Resends}): the light it was
- * last sent, and the times within ten minutes it was sent that light again,
- * whatever the reason (a failed or silent send, a put-back, a power-on, a
- * named re-send). Every send is recorded there ({@link resent}), and the
- * sixth repeat in ten minutes parks the bulb for ten minutes: a repeat of its
- * light is sent no more until then ({@link nextPlan}), so no path can send one
- * light more than seven times in ten minutes. A new light goes once, parked
- * or not. A failed send is sent again after 1 s, doubling with each repeat up
- * to 60 s; a parked one at the park's end. The ledger is emptied only when the
+ * Retries, parking and the flap limit (the design spec, section 5.3) are one
+ * ledger per bulb, beside its belief ({@link Resends}): the light it was last
+ * sent, and the times within ten minutes it was sent a light it was just sent
+ * (a repeat), whatever the reason (a failed or silent send, a put-back, a
+ * power-on, a named re-send). Every send is recorded there ({@link resent}),
+ * and the sixth repeat in ten minutes parks the bulb's light for ten minutes:
+ * no repeat is sent until then ({@link nextPlan}). So between refills a bulb
+ * is sent no more than {@link REAPPLY_LIMIT} repeats, of any light, in
+ * {@link REAPPLY_WINDOW}. A new light, a person's alternating targets
+ * included, always goes once, parked or not. A failed send is sent again after
+ * 1 s, doubling with each repeat up to 60 s; a parked one at the park's end;
+ * a new light does not wait for either. The ledger is emptied only when the
  * bulb's own power comes back (it comes back on from out of reach, or
  * announces itself on Zigbee2MQTT's bridge, its own power-up, which a report
  * from on to on hides when its wall power came back before Home Assistant saw
- * it gone) and when Home Assistant is back; a restart keeps it, through the
- * journal. A park is logged once. A bulb that comes back on (from off or out
- * of reach, and nothing we sent explains it, or by its announce) is sent its
- * light with the short fade, then the candle's start; from off, that is a
- * repeat like any other, so a bulb that keeps coming on is parked.
+ * it gone), when Home Assistant is back, and when its room is handed to the
+ * port ({@link forgotten}); a restart keeps it, through the journal. A park is
+ * logged once. A bulb that comes back on (from off or out of reach, and
+ * nothing we sent explains it, or by its announce) is sent its light with the
+ * short fade, then the candle's start; from off, that is a repeat like any
+ * other, so a bulb that keeps coming on is parked.
  */
 import type { Config } from '../domain/config.ts';
 import { bulbAppearance } from '../domain/effect.ts';
@@ -251,7 +254,9 @@ export type Resends =
 /**
  * The ledger once `light` was sent at `now`, whatever came of it. A different light takes the place of the last, the
  * repeats kept, a park too: it is no repeat, and a new light is no reason to send the old one more. The same light is
- * a repeat, the {@link REAPPLY_LIMIT}-th within {@link REAPPLY_WINDOW} parking the bulb for the window.
+ * a repeat, the {@link REAPPLY_LIMIT}-th within {@link REAPPLY_WINDOW} parking the bulb for the window. So between
+ * refills ({@link resendsForgotten}, {@link forgotten}) a bulb is sent no more than {@link REAPPLY_LIMIT} repeats, of
+ * any light, in any {@link REAPPLY_WINDOW}; a new light, a person's alternating targets included, always goes once.
  */
 export function resent(before: Resends | undefined, light: BulbAppearance, now: Instant): Resends {
   const ledger = resendsAt(before, now);
@@ -316,15 +321,28 @@ export function resendsForgotten(beliefs: Beliefs, bulbs: readonly BulbId[], now
 
 /**
  * The beliefs once Home Assistant said the last send to `bulbs` failed (`ls_apply` naming their lamps: its recovery
- * of a failed publish, the candle test's restore, a room handed back): a bulb believed sent, or not believed at all, is
- * sent its light again on the backoff ({@link retryAtBy}), whatever it reports. One already retrying or back on is
- * left as it is, so the port's own failure, echoed back, adds no second send.
+ * of a failed publish, the candle test's restore, a room handed back): each is sent its light again on the backoff
+ * ({@link retryAtBy}), whatever it reports, unless it is a send the port is still judging itself. The echo tells
+ * which send the claim is about: Zigbee2MQTT publishes a bulb's state after a set it delivered, and logs a failure
+ * only for one it could not deliver. So a `sent` bulb is left as it is only when all four hold:
+ * 1. it is askable this turn (`askable`, the one set the turn's asks and its wake read too);
+ * 2. its send is not yet read;
+ * 3. it was heard since the send (the comparison {@link asksDue} makes, without its shortcut for the candle's start);
+ * 4. the send does not show the candle. The port cannot judge a candle start itself: no report shows the candle,
+ *    {@link unheard} skips a start sent alone, and the ask reads power only, so Home Assistant's claim is the only sign
+ *    a candle start was lost.
+ * Every other `sent` bulb, and one with no belief at all, is retried; one with no ledger either has nothing to repeat,
+ * and goes at once ({@link nextPlan}). One already retrying or back on is left as it is, so the port's own failure,
+ * echoed back, adds no second send. The price: a late claim landing between a retry and its echo adds one counted
+ * repeat.
  */
-export function lastSendFailed(beliefs: Beliefs, bulbs: readonly BulbId[], now: Instant): Beliefs {
+export function lastSendFailed(beliefs: Beliefs, bulbs: readonly BulbId[], askable: Readonly<Record<BulbId, Instant>>, now: Instant): Beliefs {
   const failed: Record<BulbId, Belief> = { ...beliefs.bulbs };
   for (const bulb of bulbs) {
-    const belief = failed[bulb];
-    if (belief === undefined || belief.kind === 'sent') failed[bulb] = failedSend(beliefs.resends[bulb], now);
+    const belief = failed[bulb], heard = askable[bulb];
+    const judged = belief?.kind === 'sent' && heard !== undefined && belief.readBack.kind !== 'read' && heard >= belief.sentAt
+      && !runsCandle(belief.shows);
+    if (belief === undefined || (belief.kind === 'sent' && !judged)) failed[bulb] = failedSend(beliefs.resends[bulb], now);
   }
   return { ...beliefs, bulbs: failed };
 }
@@ -568,15 +586,21 @@ export function landedLate(sent: Superseded | undefined, power: Power, now: Inst
 export type Plan = { sends: Send[]; heldUntil: Instant | undefined };
 
 /**
- * The bulbs whose send repeats the light they were last sent: each is sent on its own topic, not its group's, since
- * Zigbee2MQTT publishes every member's state after a group send, so only a bulb's own send is answered by it. Only a
- * light new to the bulb may ride a group.
+ * The bulbs to send on their own topic, not their group's. A bulb's own send is acknowledged and retried by the Zigbee
+ * network, and a group broadcast is neither; and Zigbee2MQTT publishes every member's state after a group send, so its
+ * echo hides a member's miss until the read-back catches it. A bulb may ride its group only when the port believes it
+ * took its last send and this light is new to it (believed `sent`, showing other than this send), or when the port
+ * holds no belief of it. Every other send goes on the bulb's own topic: a put-back (`sent`, the same light), a retry
+ * (`retrying`) and a bulb `back on`. The belief alone decides: a `sent` bulb's `shows` and its ledger's light are
+ * written by the same send ({@link afterSend}), so the ledger adds nothing here. The ledger decides whether a repeat
+ * may go; the belief decides how a send is addressed.
  */
-export function resending(beliefs: Beliefs, sends: readonly Send[]): Set<BulbId> {
+export function ownTopic(beliefs: Beliefs, sends: readonly Send[]): Set<BulbId> {
   return new Set(sends.flatMap(send => {
     if (send.kind === 'switch') return [];
-    const ledger = beliefs.resends[send.bulb];
-    return ledger !== undefined && sameAppearance(ledger.light, send.appearance) ? [send.bulb] : [];
+    const belief = beliefs.bulbs[send.bulb];
+    const rides = belief === undefined || (belief.kind === 'sent' && !sameAppearance(belief.shows, send.appearance));
+    return rides ? [] : [send.bulb];
   }));
 }
 
@@ -636,11 +660,10 @@ export function nextPlan(target: LightingState, config: Config, observed: Observ
       if (info === undefined) continue;
       for (const bulb of info.bulbs) {
         const belief = beliefs.bulbs[bulb.bulb], ledger = resendsAt(beliefs.resends[bulb.bulb], now);
-        const parked = ledger?.kind === 'parked' ? ledger.light : undefined;
-        const send = bulbSend(light, bulb, observed.bulbs[bulb.bulb], belief, parked, now);
+        const send = bulbSend(light, bulb, observed.bulbs[bulb.bulb], belief, ledger?.light, now);
         if (send === undefined) continue;
         // A parked bulb is sent no repeat of its light until the park is over; a skipped send holds nothing.
-        if (parked !== undefined && sameAppearance(parked, send.appearance)) continue;
+        if (ledger?.kind === 'parked' && sameAppearance(ledger.light, send.appearance)) continue;
         const due = belief?.kind === 'sent' ? instantOrThrow(belief.sentAt + MIN_GAP) : belief?.kind === 'back on' ? belief.heldUntil : undefined;
         if (due !== undefined && now < due) held.push(due);
         else sends.push(send);
@@ -658,11 +681,13 @@ export function nextPlan(target: LightingState, config: Config, observed: Observ
 }
 
 /**
- * The send one bulb needs, if any, by what is held about it. `parked` is the light its ledger parks, if any: a failed
- * send's retry waits for the park's end only to repeat that light, so a new light goes at once.
+ * The send one bulb needs, if any, by what is held about it. `last` is the light its ledger says it was last sent, if
+ * it has a ledger. A failed send's retry waits out its backoff, or the park, only to repeat that light, as a park holds
+ * back only a repeat: a light new to the bulb goes at once. A retrying bulb with no ledger (Home Assistant's claim for
+ * a bulb the port holds nothing of, a journal from before the ledgers) has nothing to repeat, so it goes at once.
  */
 function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | undefined, belief: Belief | undefined,
-  parked: BulbAppearance | undefined, now: Instant): Extract<Send, { kind: 'bulb' | 'start' }> | undefined {
+  last: BulbAppearance | undefined, now: Instant): Extract<Send, { kind: 'bulb' | 'start' }> | undefined {
   if (observed === undefined || observed.reach === 'unreachable') return undefined;
   const appearance = bulbAppearance(light, bulb);
   const reported = observed.light;
@@ -673,7 +698,7 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
   switch (belief.kind) {
     case 'back on': return full(false, runsCandle(appearance) ? EFFECT_START_FADE : MANUAL_FADE);
     case 'retrying':
-      if (now < belief.retryAt && (parked === undefined || sameAppearance(parked, appearance))) return undefined;
+      if (now < belief.retryAt && last !== undefined && sameAppearance(last, appearance)) return undefined;
       return start !== undefined && belief.shows !== undefined && startsOnly(belief.shows, appearance) ? start
         : full(bulb.firmware === 'candle' && !runsCandle(appearance));
     case 'sent': {

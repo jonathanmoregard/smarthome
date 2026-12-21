@@ -5,7 +5,7 @@ import { publishes } from '../../src/adapter/encode.ts';
 import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
 import type { Beliefs, Observed, Send } from '../../src/adapter/reconcile.ts';
 import {
-  afterSend, ANNOUNCE_HOLD, backOn, MANUAL_FADE, NO_BELIEFS, nextPlan, REAPPLY_LIMIT, REPORT_WAIT, resending, RETRY_FIRST, SETTLE_MARGIN, unheard,
+  afterSend, ANNOUNCE_HOLD, backOn, MANUAL_FADE, NO_BELIEFS, nextPlan, ownTopic, REAPPLY_LIMIT, REPORT_WAIT, RETRY_FIRST, SETTLE_MARGIN, unheard,
 } from '../../src/adapter/reconcile.ts';
 import type { Config } from '../../src/domain/config.ts';
 import type { BulbId } from '../../src/domain/types/ids.ts';
@@ -114,9 +114,9 @@ test('a bulb sent again the light it was last sent goes on its own topic, not it
   const earlier: Send = { kind: 'bulb', bulb: bulbB1, appearance: { power: 'off' }, over: MANUAL_FADE, stopFirst: false, reported: { power: 'off' } };
   const beliefs = backOn(afterSend(NO_BELIEFS, earlier, 'sent', at(-60)), [bulbB1]);
   const { sends } = nextPlan(target, config, observed, beliefs, at(0));
-  assert.deepEqual(resending(beliefs, sends), new Set([bulbB1]));
-  assert.deepEqual(publishes(sends, topics, groups, resending(beliefs, sends)).map(publish => publish.topic).sort(),
+  assert.deepEqual(ownTopic(beliefs, sends), new Set([bulbB1]));
+  assert.deepEqual(publishes(sends, topics, groups, ownTopic(beliefs, sends)).map(publish => publish.topic).sort(),
     [topics[bulbA3], topics[bulbB1]].sort());
-  assert.deepEqual(publishes(sends, topics, groups, resending(NO_BELIEFS, sends)).map(publish => publish.topic), [groupTopic],
+  assert.deepEqual(publishes(sends, topics, groups, ownTopic(NO_BELIEFS, sends)).map(publish => publish.topic), [groupTopic],
     'control: both new, one group send');
 });

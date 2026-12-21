@@ -42,7 +42,7 @@ import type { EntityState } from './ha-client.ts';
 import type { Observed } from './reconcile.ts';
 import {
   afterSend, ANNOUNCE_HOLD, answersRead, askedAt, asksDue, backOn, forgotten, holdsKept, lastSendFailed, nextAnswerDue, nextAskDue, unheard,
-  landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, resending, resendsForgotten, supersededAfter,
+  landedLate, MAX_ATTEMPTS, NO_BELIEFS, newlyParked, newlyParkedSwitches, nextRetry, nextPlan, ownTopic, resendsForgotten, supersededAfter,
   switchesForgotten, switchesSeen, unexplained, unparked,
 } from './reconcile.ts';
 import type { Beliefs, Outcome, Send, Superseded } from './reconcile.ts';
@@ -331,6 +331,15 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   const outputs: Output[] = due.map(entry => outputOf(entry, reported, share));
   const writing = due.map((entry, output) => ({ entry, output }));
 
+  const shared = sharedLighting(lighting, model.config, share);
+  const topics = bulbTopics(house.catalog), groups = bulbGroups(house.catalog);
+  // Askable: driven, heard this run, and with a topic it can be asked on. Home Assistant's word that a send failed, the
+  // asks and the wake read this one set.
+  const driven = new Set(entriesOf(shared.lamps).flatMap(([lamp]) => model.config.lamps[lamp]?.bulbs.map(({ bulb }) => bulb) ?? []));
+  const askable: Readonly<Record<BulbId, Instant>> = Object.fromEntries(entriesOf(reported.heard ?? {}).filter(([bulb]) => {
+    const topic = topics[bulb];
+    return driven.has(bulb) && topic !== undefined && askTopic(topic) !== undefined;
+  }));
   let beliefs = kept.kind === 'running' ? kept.state.beliefs : kept.beliefs;
   const startBeliefs = beliefs, listened = entriesOf(reported.heard ?? {}).map(([bulb]) => bulb);
   // Home Assistant back, or a start, unparks the switches. A bulb's park ends by its time, the journal keeping it over a
@@ -340,10 +349,11 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // What the port sent a room before it was handed over says nothing: the old scripts drove it meanwhile.
   beliefs = switchesForgotten(forgotten(beliefs, taken.bulbs), taken.switches);
   const observed = decodeObserved(house.state, model.config);
-  // Home Assistant's word that a send failed is taken for the bulbs the share drives alone.
+  // Home Assistant's word that a send failed is taken for the bulbs the share drives alone, but for a send the port is
+  // still judging itself (`lastSendFailed`, reconcile.ts).
   if (input.kind === 'send failed') {
     const ours = new Set(entriesOf(model.config.lamps).flatMap(([, lamp]) => drives(share, lamp.room) ? lamp.bulbs.map(({ bulb }) => bulb) : []));
-    beliefs = lastSendFailed(beliefs, reportedBulbs(input.entities, model.config).filter(bulb => ours.has(bulb)), now);
+    beliefs = lastSendFailed(beliefs, reportedBulbs(input.entities, model.config).filter(bulb => ours.has(bulb)), askable, now);
   }
   // A bulb back on is sent its light; back from out of reach, its own power came back, and its resends are forgotten.
   const back = changed.flatMap(change => change.kind === 'bulb back on' ? [change] : []);
@@ -360,9 +370,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   beliefs = switchesSeen(beliefs, observed, lighting.switches);
   // A person's or a control's change: the turn's messages, or a block light's save, which moves the lamps with none.
   const actedAt = own.length > 0 || configWrite !== undefined ? now : state?.actedAt;
-  const shared = sharedLighting(lighting, model.config, share);
   const { sends, heldUntil } = nextPlan(actedNow(shared, actedAt, now), model.config, observed, beliefs, now);
-  const topics = bulbTopics(house.catalog), groups = bulbGroups(house.catalog);
   const topicless = entriesOf(model.config.lamps).flatMap(([, lamp]) => lamp.bulbs.flatMap(({ bulb }) => topics[bulb] === undefined ? [bulb] : []));
   const errors = [
     ...dropped === undefined ? [] : [`lighting: ${input.kind}: ${dropped}; dropped`],
@@ -377,7 +385,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
     ...given.kind === 'listed' && (state === undefined || input.kind === 'started') && portSwitchesMissing(house.state, given.rooms).length > 0
       ? [`lighting: ${noPortSwitch(portSwitchesMissing(house.state, given.rooms))}`] : [],
   ];
-  const sent = publishes(sends, topics, groups, resending(beliefs, sends)), first = outputs.length, sending: Sending[] = [];
+  const sent = publishes(sends, topics, groups, ownTopic(beliefs, sends)), first = outputs.length, sending: Sending[] = [];
   for (const publish of sent) outputs.push({ kind: 'publish', publish });
   for (const send of sends) {
     if (send.kind === 'switch') {
@@ -387,13 +395,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
       sending.push({ send, carriedBy: sent.flatMap((publish, index) => carries(send, publish, topics, groups) ? [first + index] : []) });
     }
   }
-  // A settled send to a bulb the turn drives is read back: the bulb is asked its state, and a later turn reads its answer.
-  // Askable: driven, heard this run, and with a topic it can be asked on; the asks and the wake read this one set.
-  const driven = new Set(entriesOf(shared.lamps).flatMap(([lamp]) => model.config.lamps[lamp]?.bulbs.map(({ bulb }) => bulb) ?? []));
-  const askable: Readonly<Record<BulbId, Instant>> = Object.fromEntries(entriesOf(reported.heard ?? {}).filter(([bulb]) => {
-    const topic = topics[bulb];
-    return driven.has(bulb) && topic !== undefined && askTopic(topic) !== undefined;
-  }));
+  // A settled send to an askable bulb is read back: the bulb is asked its state, and a later turn reads its answer.
   const sendingTo = new Set(sends.flatMap(send => send.kind === 'switch' ? [] : [send.bulb])), asking: { bulb: BulbId; output: number }[] = [];
   for (const bulb of asksDue(beliefs, askable, sendingTo, now)) {
     const topic = topics[bulb], belief = beliefs.bulbs[bulb];

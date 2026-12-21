@@ -75,7 +75,7 @@ export type HaInput =
   /**
    * Home Assistant says the last send to these lamps failed (`ls_apply` naming them: its recovery of a failed
    * Zigbee2MQTT publish, the candle test's restore, a room handed back): their bulbs are sent their light again on the
-   * backoff, whatever they report.
+   * backoff, whatever they report, but for a send the port is still judging itself (`lastSendFailed`, reconcile.ts).
    */
   | { kind: 'send failed'; entities: readonly EntityId[] }
   /** The `ls_override` event, as `ls_commit` and the store writer took it. */

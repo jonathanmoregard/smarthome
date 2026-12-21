@@ -210,11 +210,14 @@ The host runs one single-flight loop:
 
 1. Pure functions in `src/adapter/reconcile.ts`:
    `nextSends(target, observed, beliefs, now) → { sends, wakeAt }` and
-   `afterSend(belief, send, outcome) → Belief`. The belief, retry, park and
-   flap rules are those of `reconciler-spec.md`, sections 2 and 3 (backoff
-   1 s doubling to 60 s, 5 attempts, then parked; at most 6 re-applies per
-   bulb per 10 minutes). The parts about `applied`, guards and the old
-   dispatch go.
+   `afterSend(belief, send, outcome) → Belief`. Retries and parking use one
+   ledger per bulb, beside its belief: the light it was last sent, and when
+   it was sent that light again (a repeat). The sixth repeat within 10
+   minutes parks the bulb's light for 10 minutes; a new light still goes. A
+   failed send is retried after 1 s, the wait doubling with each repeat up
+   to 60 s. The ledger is refilled when the bulb's power comes back, when
+   Home Assistant reconnects, and when its room is handed to the port. The
+   parts about `applied`, guards and the old dispatch go.
 2. **Observed state** comes from HA `state_changed` for each bulb and switch.
    1. Compared attributes: power, level, and colour (kelvin, or RGB through
       the colour the bulb reports). The firmware effect is not reported by

@@ -4,9 +4,10 @@ import type { Catalog } from '../../src/adapter/codecs/catalog.ts';
 import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import type { HaInput } from '../../src/adapter/codecs/inputs.ts';
 import { haInput } from '../../src/adapter/codecs/inputs.ts';
-import { toBulbId, toInstant, toKelvin, toLevel, toMqttTopic, toRoomId } from '../../src/adapter/codecs/ids.ts';
+import { toBulbId, toInstant, toKelvin, toLampId, toLevel, toMqttTopic, toRoomId } from '../../src/adapter/codecs/ids.ts';
 import { portSwitch } from '../../src/adapter/codecs/rooms.ts';
 import type { Ask, Output, Publish } from '../../src/adapter/encode.ts';
+import { publishes } from '../../src/adapter/encode.ts';
 import type { EntityState, JsonValue } from '../../src/adapter/ha-client.ts';
 import type { BulbGroups } from '../../src/adapter/codecs/bulb-groups.ts';
 import { bulbGroups } from '../../src/adapter/codecs/bulb-groups.ts';
@@ -14,17 +15,20 @@ import { bulbTopics } from '../../src/adapter/codecs/config.ts';
 import type { AdapterState, Kept, Settled, Turn } from '../../src/adapter/loop.ts';
 import { afterOutputs, catalogChanged, handleInput } from '../../src/adapter/loop.ts';
 import type { RoomsGiven } from '../../src/adapter/live-rooms.ts';
-import type { Beliefs } from '../../src/adapter/reconcile.ts';
-import { ASK_GAP, ASKS_PER_TURN, NO_BELIEFS, REAPPLY_LIMIT, REAPPLY_WINDOW } from '../../src/adapter/reconcile.ts';
+import type { Beliefs, Observed } from '../../src/adapter/reconcile.ts';
+import {
+  ASK_GAP, ASKS_PER_TURN, backOn, MIN_GAP, NO_BELIEFS, nextPlan, ownTopic, REAPPLY_LIMIT, REAPPLY_WINDOW, REPORT_WAIT, RETRY_CAP, RETRY_FIRST,
+} from '../../src/adapter/reconcile.ts';
 import type { BulbId, RoomId } from '../../src/domain/types/ids.ts';
 import { entriesOf } from '../../src/domain/types/ids.ts';
 import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
-import type { Level } from '../../src/domain/types/light.ts';
+import type { LampLight, Level } from '../../src/domain/types/light.ts';
+import type { LightingState } from '../../src/domain/lighting-state.ts';
 import type { Instant, Seconds } from '../../src/domain/types/time.ts';
 import { FakeBulbs, lit } from './fake-bulbs.ts';
 import type { FakeLight } from './fake-bulbs.ts';
 import { parked } from './support/resends.ts';
-import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
+import { SYNTHETIC_FIRMWARE, syntheticHouse } from './fixtures/synthetic-house.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 
 /**
@@ -573,7 +577,9 @@ function applied(...lights: string[]): HaInput {
 
 test('ls_apply naming a lamp re-sends its bulbs on their own topics on the backoff, though they show their light, and parks them by the limit', () => {
   // Break: the named lamps are taken as found (their report shows their light, so nothing is sent), or re-sent at
-  // once with no backoff, or on the group, whose echo every member publishes, or without end.
+  // once, or after a fixed wait instead of the backoff, or on the group, whose echo every member publishes, or without
+  // end. Each round's re-send is read back well before the next apply (round 5's at about 48 s of the 60), since an
+  // echoed send not yet read is one the port is still judging, which the apply leaves alone.
   const group = 'zigbee2mqtt/group-a/set';
   const house = new CachedHouse({ multicast: [{ topic: group, members: [bulbA1, bulbA2], verified: true }] });
   house.heard = allHeard(instant('11:59:00'));
@@ -581,10 +587,12 @@ test('ls_apply naming a lamp re-sends its bulbs on their own topics on the backo
   assert.ok(start.outputs.some(output => output.kind === 'publish' && output.publish.topic === group), 'control: the start lights the lamp on its group');
   let at = instant('12:00:40');
   house.run(nextAt(instant('12:00:00'), start), at);
-  const resent: Instant[] = [];
+  const resent: Instant[] = [], due: Instant[] = [];
   for (let round = 0; round <= REAPPLY_LIMIT; round++) {
     const apply = house.turn(at, applied('light.lamp_a1'));
     assert.deepEqual(apply.outputs.filter(output => output.kind === 'publish'), [], `round ${round}: not at once, on the backoff`);
+    // The round-th repeat waits RETRY_FIRST doubled once per repeat before it; the limit's last parks them.
+    if (round < REAPPLY_LIMIT) due.push(toInstant(at + Math.min(RETRY_CAP, RETRY_FIRST * 2 ** round)));
     for (const turn of house.run(nextAt(at, apply), toInstant(at + 60))) {
       const lights = turn.outputs.flatMap(output => output.kind === 'publish' && !('effect' in output.publish.payload) ? [output.publish.topic] : []);
       if (lights.length === 0) continue;
@@ -593,7 +601,7 @@ test('ls_apply naming a lamp re-sends its bulbs on their own topics on the backo
     }
     at = toInstant(at + 60);
   }
-  assert.equal(resent.length, REAPPLY_LIMIT, `re-sent at ${resent.map(clock).join(' ')}`);
+  assert.deepEqual(resent.map(clock), due.map(clock), 'each re-send on the backoff, by the repeats before it, until the park');
   assert.ok(parked(house.state?.beliefs, bulbA1) && parked(house.state?.beliefs, bulbA2), 'the limit parks them');
 });
 
@@ -640,4 +648,199 @@ test('a parked bulb given a new light gets it once, and no repeat of it before i
   assert.equal(sent.filter(send => !send.off).length, 1 + REAPPLY_LIMIT, 'control: its light and the repeats the limit allows');
   assert.deepEqual(sent.filter(send => send.off && send.at < until).map(send => clock(send.at)), [clock(toInstant(parkedAt + 30))], 'the off once');
   assert.ok(sent.some(send => send.off && send.at >= until), `the off again once the park is over at ${clock(toInstant(until))}`);
+});
+
+// Ledger close-out round 1 (token eae9f7c-0244)
+
+/** A house whose publishes `failing` says failed are told to the loop as failed, as a failed Home Assistant call is; they reach no bulb. */
+class FailingHouse extends House {
+  failing: (publish: Publish) => boolean = () => false;
+
+  override turn(at: Instant, input: HaInput, kept?: Kept): Turn & Settled {
+    const view = { ...houseView(this.states, `2026-09-21T${clock(at)}Z`), heard: this.heard };
+    const starting: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
+    const turn = handleInput(kept ?? (this.state === undefined ? starting : { kind: 'running', state: this.state }), view, input, this.given);
+    const failed = turn.outputs.map(output => output.kind === 'publish' && this.failing(output.publish));
+    this.bulbs.apply(turn.outputs.flatMap((output, index) => output.kind === 'publish' && failed[index] !== true ? [output.publish] : []));
+    writeBack(this.bulbs, this.states);
+    const settled = afterOutputs(turn, failed);
+    this.state = settled.state;
+    return { ...turn, ...settled };
+  }
+}
+
+const sinceNoon = (seconds: number): Instant => toInstant(instant('12:00:00') + seconds);
+
+test('ledger r1 A1: a bulb retrying its sixth failed send is sent a new light at once, not after its 32 s backoff', () => {
+  const house = new FailingHouse();
+  house.failing = publish => publish.topic === `zigbee2mqtt/${bulbA3}`;
+  const sentAt: number[] = [];
+  for (const seconds of [0, 1, 3, 7, 15, 31]) {
+    const turn = house.turn(sinceNoon(seconds), seconds === 0 ? { kind: 'started' } : { kind: 'wake' });
+    if (publishedTo(turn, bulbA3).length > 0) sentAt.push(seconds);
+  }
+  assert.deepEqual(sentAt, [0, 1, 3, 7, 15, 31], 'control: each failed send is retried on the backoff');
+  assert.ok(!parked(house.state?.beliefs, bulbA3), 'control: not parked');
+  house.failing = () => false;
+  let offAt: number | undefined;
+  for (let seconds = 32; offAt === undefined && seconds <= 70; seconds++) {
+    const turn = house.turn(sinceNoon(seconds), seconds === 32 ? roomOff : { kind: 'wake' });
+    if (publishedTo(turn, bulbA3).some(isOff)) offAt = seconds;
+  }
+  assert.equal(offAt, 32, `the room's off reaches bulb-a3 at ${String(offAt)} s; belief: ${JSON.stringify(beliefOf(house, bulbA3))}`);
+});
+
+test('ledger r1 A2: ls_apply for a lamp whose lost send the port already retried adds no second re-send', () => {
+  const house = new House();
+  house.heard = { [bulbA3]: instant('11:59:00') };
+  const start = house.turn(instant('12:00:00'), { kind: 'started' });
+  assert.equal(publishedTo(start, bulbA3).length, 1, 'control: the start sends bulb-a3 its light, which it never answers');
+  let at = nextAt(instant('12:00:00'), start), retriedAt: Instant | undefined;
+  while (retriedAt === undefined && at < instant('12:01:00')) {
+    const turn = house.turn(at, { kind: 'wake' });
+    if (publishedTo(turn, bulbA3).length > 0) { retriedAt = at; house.heard = { [bulbA3]: toInstant(at + 0.1) }; }
+    at = nextAt(at, turn);
+  }
+  assert.ok(retriedAt !== undefined, 'control: the silent send is retried, and the retry is echoed');
+  const apply = house.turn(toInstant(retriedAt + 0.5), applied('light.lamp_a2'));
+  const again: string[] = publishedTo(apply, bulbA3).length > 0 ? [clock(apply.now)] : [];
+  for (let next = nextAt(apply.now, apply); next < retriedAt + 30;) {
+    const turn = house.turn(next, { kind: 'wake' });
+    if (publishedTo(turn, bulbA3).length > 0) { again.push(clock(next)); house.heard = { [bulbA3]: toInstant(next + 0.1) }; }
+    if (asksTo(turn, bulbA3).length > 0) house.heard = { [bulbA3]: toInstant(next + 0.3) };
+    next = nextAt(next, turn);
+  }
+  assert.deepEqual(again, [], `retried at ${clock(retriedAt)}, then re-sent after ls_apply`);
+});
+
+const groupB = toMqttTopic('zigbee2mqtt/group-b/set');
+
+test('ledger r1 B1: a bulb back on with no ledger is sent on its own topic, not its group', () => {
+  const config = syntheticHouse().config;
+  const off: LampLight = { power: 'off', transition: { kind: 'manual' } };
+  const topics: Record<BulbId, MqttTopic> = { [bulbB1]: toMqttTopic('zigbee2mqtt/bulb-b1/set'), [bulbA3]: toMqttTopic('zigbee2mqtt/bulb-a3/set') };
+  const groups: BulbGroups = [{ topic: groupB, members: [bulbA3, bulbB1] }];
+  const target: LightingState = { lamps: { [toLampId('light.lamp_b1')]: off, [toLampId('light.lamp_a2')]: off }, switches: {} };
+  const shown = { reach: 'reachable', light: { power: 'on', level: toLevel(254), colour: undefined } } as const;
+  const observed: Observed = { bulbs: { [bulbB1]: shown, [bulbA3]: shown }, switches: {}, bridge: 'connected' };
+  const beliefs = backOn(NO_BELIEFS, [bulbB1]);
+  const { sends } = nextPlan(target, config, observed, beliefs, toInstant(1_790_000_000));
+  assert.equal(sends.length, 2, 'control: both bulbs are sent their off');
+  assert.deepEqual(publishes(sends, topics, groups, ownTopic(beliefs, sends)).map(publish => publish.topic).sort(),
+    [topics[bulbA3], topics[bulbB1]].sort());
+});
+
+test('ledger r1 B2: a deaf bulb sent 10 room off/on pairs a minute apart gets each change within MIN_GAP, and no more than REAPPLY_LIMIT repeats in REAPPLY_WINDOW', () => {
+  // Break: the ledger counts a light new to the bulb as a repeat, so a person's alternating targets are held back; or
+  // a path sends a repeat past the ledger, so a deaf bulb is sent its last light without end. A repeat sent just before
+  // a change holds it for up to MIN_GAP, by design.
+  // A deaf bulb: it takes nothing it is sent, and nothing is heard on its topic after the start.
+  const house = new House({ lost: publish => publish.topic === `zigbee2mqtt/${bulbA3}` });
+  house.heard = { [bulbA3]: instant('11:59:00') };
+  let at = instant('12:00:00'), turn = house.turn(at, { kind: 'started' });
+  const sent: { at: Instant; light: string; off: boolean }[] = [], changes: { at: Instant; off: boolean }[] = [];
+  const record = (): void => {
+    for (const publish of publishedTo(turn, bulbA3)) {
+      if ('effect' in publish.payload) continue;
+      const { transition: _fade, ...light } = publish.payload;
+      sent.push({ at, light: JSON.stringify(light), off: isOff(publish) });
+    }
+  };
+  record();
+  for (let minute = 1; minute <= 20; minute++) {
+    const change = toInstant(instant('12:00:00') + minute * 60);
+    while (nextAt(at, turn) < change) {
+      at = nextAt(at, turn);
+      turn = house.turn(at, { kind: 'wake' });
+      record();
+    }
+    at = change;
+    changes.push({ at, off: minute % 2 === 1 });
+    turn = house.turn(at, minute % 2 === 1 ? roomOff : roomOn);
+    record();
+  }
+  const late = changes.filter(change => !sent.some(send => send.off === change.off && send.at >= change.at && send.at <= change.at + MIN_GAP));
+  assert.deepEqual(late.map(change => clock(change.at)), [], `each room change goes out within MIN_GAP: ${sent.map(send => clock(send.at)).join(' ')}`);
+  // A repeat is a send of the light the bulb was sent just before.
+  const repeats = sent.filter((send, index) => index > 0 && sent[index - 1]?.light === send.light);
+  const most = Math.max(0, ...repeats.map(({ at: from }) => repeats.filter(repeat => repeat.at >= from && repeat.at < from + REAPPLY_WINDOW).length));
+  assert.ok(repeats.length > 0, 'control: the deaf bulb is sent repeats');
+  assert.ok(most <= REAPPLY_LIMIT, `${most} repeats in a window: ${repeats.map(repeat => clock(repeat.at)).join(' ')}`);
+});
+
+/** The times bulb `bulb` is published to in wake turns from `from` until `until`. */
+function sendsTo(house: House, bulb: BulbId, from: Instant, until: Instant): Instant[] {
+  const sentAt: Instant[] = [];
+  for (let at = from; at < until;) {
+    const turn = house.turn(at, { kind: 'wake' });
+    if (publishedTo(turn, bulb).length > 0) sentAt.push(at);
+    at = nextAt(at, turn);
+  }
+  return sentAt;
+}
+
+test('ledger r1 A2: ls_apply for a lamp whose bulb, sent and not heard this run, cannot be judged retries it on the backoff', () => {
+  // Break: a bulb with no heard time is taken for one whose send was echoed, so Home Assistant's claim is dropped
+  // and the lost send is never retried (the port cannot judge a bulb it does not hear).
+  const house = new House();
+  const start = house.turn(instant('12:00:00'), { kind: 'started' });
+  assert.equal(publishedTo(start, bulbA3).length, 1, 'control: the start sends bulb-a3 its light');
+  house.turn(instant('12:00:30'), { kind: 'wake' });
+  assert.equal(beliefOf(house, bulbA3)?.kind, 'sent', 'control: not heard, its send is not judged by the port');
+  const apply = house.turn(instant('12:00:40'), applied('light.lamp_a2'));
+  assert.deepEqual(publishedTo(apply, bulbA3), [], 'not at once');
+  assert.deepEqual(sendsTo(house, bulbA3, nextAt(apply.now, apply), instant('12:01:00')).map(clock), [clock(toInstant(apply.now + RETRY_FIRST))]);
+});
+
+test('ledger r1 A2: ls_apply for a lamp whose heard bulb is silent since its send retries it from the claim, before its report wait', () => {
+  // Break: a heard bulb is left alone whether or not it was heard since the send, so the lost send waits for its
+  // report wait (unheard) instead of going on the claim.
+  const house = new House();
+  house.heard = { [bulbA3]: instant('11:59:00') };
+  const start = house.turn(instant('12:00:00'), { kind: 'started' });
+  const sent = beliefOf(house, bulbA3);
+  assert.ok(publishedTo(start, bulbA3).length === 1 && sent?.kind === 'sent', 'control: the start sends bulb-a3 its light, which it never answers');
+  const apply = house.turn(instant('12:00:02'), applied('light.lamp_a2'));
+  assert.deepEqual(publishedTo(apply, bulbA3), [], 'not at once');
+  const resent = sendsTo(house, bulbA3, nextAt(apply.now, apply), instant('12:00:30')), first = resent[0];
+  assert.equal(first, toInstant(apply.now + RETRY_FIRST), `re-sent at ${resent.map(clock).join(' ')}, the report wait over at ${clock(toInstant(sent.settlesAt + REPORT_WAIT))}`);
+  assert.ok(first < sent.settlesAt + REPORT_WAIT, 'control: before the report wait would fail it');
+});
+
+test('ledger r1 A2: ls_apply for a lamp whose bulb was sent the candle, echoed and not yet read, retries it', () => {
+  // Break: an echoed, unread candle send is left to the port's judging, which cannot see the candle: no report shows
+  // it, and the ask reads power only, so a candle start that was lost is never sent again.
+  const house = new House();
+  house.heard = { [bulbA1]: instant('18:29:00') };
+  const start = house.turn(instant('18:30:00'), { kind: 'started' });
+  const sent = beliefOf(house, bulbA1);
+  assert.ok(publishedTo(start, bulbA1).length > 0 && sent?.kind === 'sent' && sent.shows.power === 'on' && sent.shows.firmwareEffect === 'candle',
+    'control: the cosy candle is sent');
+  house.heard = { [bulbA1]: instant('18:30:00.100') };
+  const apply = house.turn(instant('18:30:00.500'), applied('light.lamp_a1'));
+  assert.equal(beliefOf(house, bulbA1)?.kind, 'retrying', `echoed and unread, yet a candle: ${JSON.stringify(beliefOf(house, bulbA1))}`);
+  assert.deepEqual(sendsTo(house, bulbA1, nextAt(apply.now, apply), instant('18:30:10')).map(clock), [clock(toInstant(apply.now + RETRY_FIRST))]);
+});
+
+test('ledger r1 A3: a bulb parked by failed sends that loses its power and gets it back is sent its light at once', () => {
+  // Break: the loop does not refill the ledger of a bulb back from out of reach, so its park holds its light back until
+  // the park's end, though its power coming back says nothing of what it was sent before.
+  const house = new FailingHouse();
+  house.failing = publish => publish.topic === `zigbee2mqtt/${bulbA3}`;
+  const sentAt: number[] = [];
+  for (const seconds of [0, 1, 3, 7, 15, 31, 63]) {
+    const turn = house.turn(sinceNoon(seconds), seconds === 0 ? { kind: 'started' } : { kind: 'wake' });
+    if (publishedTo(turn, bulbA3).length > 0) sentAt.push(seconds);
+  }
+  assert.deepEqual(sentAt, [0, 1, 3, 7, 15, 31, 63], 'control: each failed send is retried on the backoff');
+  assert.ok(parked(house.state?.beliefs, bulbA3), 'control: the sixth repeat parks it');
+  house.failing = () => false;
+  house.bulbs.cut(bulbA3);
+  writeBack(house.bulbs, house.states);
+  const away = house.turn(sinceNoon(70), { kind: 'wake' });
+  assert.deepEqual(publishedTo(away, bulbA3), [], 'control: out of reach, it is sent nothing');
+  house.bulbs.restore(bulbA3);
+  writeBack(house.bulbs, house.states);
+  const back = house.turn(sinceNoon(80), { kind: 'wake' });
+  assert.ok(publishedTo(back, bulbA3).length > 0, `sent its light at once, at 80 s; belief: ${JSON.stringify(beliefOf(house, bulbA3))}`);
 });
