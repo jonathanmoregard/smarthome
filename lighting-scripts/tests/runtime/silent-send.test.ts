@@ -5,7 +5,7 @@ import { publishes } from '../../src/adapter/encode.ts';
 import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
 import type { Beliefs, Observed, Send } from '../../src/adapter/reconcile.ts';
 import {
-  afterSend, ANNOUNCE_HOLD, backOn, MANUAL_FADE, NO_BELIEFS, nextPlan, ownTopic, REAPPLY_LIMIT, REPORT_WAIT, RETRY_FIRST, SETTLE_MARGIN, unheard,
+  afterSend, ANNOUNCE_HOLD, backOn, MANUAL_FADE, NO_BELIEFS, NO_FADE, nextPlan, ownTopic, REAPPLY_LIMIT, REPORT_WAIT, RETRY_FIRST, SETTLE_MARGIN, unheard,
 } from '../../src/adapter/reconcile.ts';
 import type { Config } from '../../src/domain/config.ts';
 import type { BulbId } from '../../src/domain/types/ids.ts';
@@ -29,7 +29,7 @@ const config: Config = syntheticHouse().config;
 const lampB1 = toLampId('light.lamp_b1'), lampA2 = toLampId('light.lamp_a2');
 const bulbB1 = toBulbId('bulb-b1'), bulbA3 = toBulbId('bulb-a3');
 const at = (seconds: number): Instant => toInstant(1_790_000_000 + seconds);
-const OFF: LampLight = { power: 'off', transition: { kind: 'manual' } };
+const OFF: LampLight = { power: 'off' };
 const TARGET: LightingState = { lamps: { [lampB1]: OFF }, switches: {} };
 /** bulb-b1 reports off: the stale cache, before and after a send that never arrived. */
 const STALE_OFF: Observed = { bulbs: { [bulbB1]: { reach: 'reachable', light: { power: 'off' } } }, switches: {}, bridge: 'connected' };
@@ -111,7 +111,7 @@ test('a bulb sent again the light it was last sent goes on its own topic, not it
   const observed: Observed = { bulbs: { [bulbB1]: { reach: 'reachable', light: { power: 'on', level: 254 as never, colour: undefined } },
     [bulbA3]: { reach: 'reachable', light: { power: 'on', level: 254 as never, colour: undefined } } }, switches: {}, bridge: 'connected' };
   // bulb-b1 was sent its off before, and is back on: its off again is a repeat. bulb-a3's off is new to it.
-  const earlier: Send = { kind: 'bulb', bulb: bulbB1, appearance: { power: 'off' }, over: MANUAL_FADE, stopFirst: false, reported: { power: 'off' } };
+  const earlier: Send = { kind: 'bulb', bulb: bulbB1, appearance: { power: 'off' }, over: NO_FADE, stopFirst: false, reported: { power: 'off' } };
   const beliefs = backOn(afterSend(NO_BELIEFS, earlier, 'sent', at(-60)), [bulbB1]);
   const { sends } = nextPlan(target, config, observed, beliefs, at(0));
   assert.deepEqual(ownTopic(beliefs, sends), new Set([bulbB1]));

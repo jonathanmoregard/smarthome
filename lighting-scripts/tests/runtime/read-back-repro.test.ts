@@ -728,7 +728,7 @@ const groupB = toMqttTopic('zigbee2mqtt/group-b/set');
 
 test('ledger r1 B1: a bulb back on with no ledger is sent on its own topic, not its group', () => {
   const config = syntheticHouse().config;
-  const off: LampLight = { power: 'off', transition: { kind: 'manual' } };
+  const off: LampLight = { power: 'off' };
   const topics: Record<BulbId, MqttTopic> = { [bulbB1]: toMqttTopic('zigbee2mqtt/bulb-b1/set'), [bulbA3]: toMqttTopic('zigbee2mqtt/bulb-a3/set') };
   const groups: BulbGroups = [{ topic: groupB, members: [bulbA3, bulbB1] }];
   const target: LightingState = { lamps: { [toLampId('light.lamp_b1')]: off, [toLampId('light.lamp_a2')]: off }, switches: {} };

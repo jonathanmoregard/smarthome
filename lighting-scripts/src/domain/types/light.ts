@@ -55,12 +55,8 @@ export type SceneLight = { power: 'off' } | { power: 'on'; brightness: Brightnes
  * reconciler sends the level alone.
  */
 export type OnLight = { power: 'on'; level: Level; colour: Colour | undefined; effect: Effect; transition: Transition };
-/**
- * An unlit lamp, and how it goes off: with the manual fade, or switched at
- * once by its room's power (the remote's toggle or a room's control), as
- * today's `homeassistant.turn_off` does.
- */
-export type OffLight = { power: 'off'; transition: { kind: 'manual' } | { kind: 'switch' } };
+/** An unlit lamp. A lamp goes off at once, whatever turns it off: an off has no fade. */
+export type OffLight = { power: 'off' };
 export type LampLight = OffLight | OnLight;
 
 /** What an effect is, and what a bulb shows under one: the types, with no rule; the effects are in `../effect.ts`. */

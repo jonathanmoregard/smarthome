@@ -44,7 +44,7 @@ const WARM: Colour = { kind: 'rgb', rgb: { red: toColourChannel(255), green: toC
 const MANUAL = { kind: 'manual' } as const;
 const on = (level: number, colour: Colour | undefined, effect: OnLight['effect'] = normal, transition: OnLight['transition'] = MANUAL): LampLight =>
   ({ power: 'on', level: toLevel(level), colour, effect, transition });
-const OFF: LampLight = { power: 'off', transition: MANUAL };
+const OFF: LampLight = { power: 'off' };
 
 /** The evening: `light.lamp_a1` runs the candle in the warm end, `light.lamp_a2` is lit plainly, `light.lamp_b1` is off. */
 const EVENING: LightingState = {
@@ -311,13 +311,22 @@ test('a scheduled fade goes out over its step, a manual change over the manual f
   assert.deepEqual(over, { [bulbA1]: EFFECT_START_FADE, [bulbA2]: MANUAL_FADE, [bulbA3]: 60, [bulbB1]: MANUAL_FADE });
 });
 
-test('an off by a room\'s power switch goes out with no fade; any other off over the manual fade', () => {
-  // Break: the room's switch fades where today's homeassistant.turn_off is at once, or every off loses its fade.
+test('every off goes out with no fade; a lit change over the manual fade', () => {
+  // Break: an off fades (owner, 2026-12-21: a lamp that goes off goes off at once, whatever turns it off), or the lit
+  // change loses its fade.
   const { bulbs, beliefs } = steady();
-  const target: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: { power: 'off', transition: { kind: 'switch' } }, [lampA2]: OFF } };
+  const target: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: OFF, [lampA2]: on(80, kelvin(3000)) } };
   const { sends } = pass(bulbs, target, beliefs, at(10));
   const over = Object.fromEntries(sends.flatMap(send => send.kind === 'bulb' ? [[send.bulb, send.over]] : []));
   assert.deepEqual(over, { [bulbA1]: 0, [bulbA2]: 0, [bulbA3]: MANUAL_FADE });
+});
+
+test('a bulb back on whose lamp is off is sent its off with no fade', () => {
+  // Break: the power-on send takes the manual fade whatever the target, so an off comes back faded.
+  const { bulbs, beliefs } = steady();
+  const target: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: OFF } };
+  const { sends } = pass(bulbs, target, backOn(beliefs, [bulbA3]), at(10));
+  assert.deepEqual(sends.filter(send => to(send) === bulbA3).map(send => send.kind === 'bulb' ? send.over : undefined), [0]);
 });
 
 test('the next wake is a retry only: a settling send asks for none, the minute tick looks again', () => {

@@ -138,7 +138,7 @@ export type Send =
 
 /** A send's transition: a start alone has none. */
 function overOf(send: Extract<Send, { kind: 'bulb' | 'start' }>): Seconds {
-  return send.kind === 'bulb' ? send.over : SWITCHED;
+  return send.kind === 'bulb' ? send.over : NO_FADE;
 }
 
 /** A reported level this many steps from the target is the target: HA's 0..255 against the Zigbee 1..254 round trip. */
@@ -165,10 +165,10 @@ export const REPORT_WAIT: Seconds = secondsOrThrow(10);
  * window and refuses the rest (owner, 2026-11-24: the bulbs stay addressed as groups).
  */
 export const MIN_GAP: Seconds = secondsOrThrow(1);
-/** The fade of a change made at once, and of a bulb coming back on. */
+/** The fade of a lit change made at once, and of a bulb coming back on. */
 export const MANUAL_FADE: Seconds = secondsOrThrow(0.2);
-/** The fade of an off by a room's power switch: none, as today's `homeassistant.turn_off`. */
-export const SWITCHED: Seconds = secondsOrThrow(0);
+/** No fade: an off goes at once, whatever turns the lamp off, and a candle's start alone has no transition. */
+export const NO_FADE: Seconds = secondsOrThrow(0);
 /** The fade of a light the candle's start follows. */
 export const EFFECT_START_FADE: Seconds = secondsOrThrow(0.4);
 /** The wait after a first failed send; it doubles with each failure after it. */
@@ -687,7 +687,7 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
   const start = appearance.power === 'on' ? { kind: 'start' as const, bulb: bulb.bulb, appearance, reported } : undefined;
   if (belief === undefined) return unknownSend(appearance, bulb, observed.light, full, start);
   switch (belief.kind) {
-    case 'back on': return full(false, runsCandle(appearance) ? EFFECT_START_FADE : MANUAL_FADE);
+    case 'back on': return full(false, appearance.power === 'off' ? NO_FADE : runsCandle(appearance) ? EFFECT_START_FADE : MANUAL_FADE);
     case 'retrying':
       if (now < belief.retryAt && last !== undefined && sameAppearance(last, appearance)) return undefined;
       return start !== undefined && belief.shows !== undefined && startsOnly(belief.shows, appearance) ? start
@@ -704,13 +704,12 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
 }
 
 /**
- * The send's fade: an off by a room's power switch none, a light the candle's
- * start follows the effect start's fade, a step of a scheduled fade what is
- * left of its step (none once it has ended), anything else (any other off
- * included) the manual fade.
+ * The send's fade: an off none, a light the candle's start follows the effect
+ * start's fade, a step of a scheduled fade what is left of its step (none once
+ * it has ended), anything else the manual fade.
  */
 function fadeOf(light: LampLight, appearance: BulbAppearance, now: Instant): Seconds {
-  if (light.power === 'off') return light.transition.kind === 'switch' ? SWITCHED : MANUAL_FADE;
+  if (light.power === 'off') return NO_FADE;
   if (runsCandle(appearance)) return EFFECT_START_FADE;
   return light.transition.kind === 'scheduled fade' ? secondsOrThrow(Math.max(0, light.transition.until - now)) : MANUAL_FADE;
 }

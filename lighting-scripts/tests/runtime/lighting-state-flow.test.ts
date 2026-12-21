@@ -48,9 +48,7 @@ const MANUAL = { kind: 'manual' } as const;
 const fading = (until: Instant) => ({ kind: 'scheduled fade', until }) as const;
 const shows = (level: number, colour: Colour | undefined, effect: OnLight['effect'] = normal, transition: OnLight['transition'] = MANUAL): LampLight =>
   ({ power: 'on', level: toLevel(level), colour, effect, transition });
-const OFF: LampLight = { power: 'off', transition: MANUAL };
-/** Off by its room's power switch: at once, as today's `homeassistant.turn_off`. */
-const SWITCHED_OFF: LampLight = { power: 'off', transition: { kind: 'switch' } };
+const OFF: LampLight = { power: 'off' };
 
 const lampA1 = toLampId('light.lamp_a1'), lampA2 = toLampId('light.lamp_a2'), lampB1 = toLampId('light.lamp_b1');
 const roomA = toRoomId('room-a'), roomB = toRoomId('room-b');
@@ -418,8 +416,8 @@ test('a room switched off is off whatever its overlays say, switched at once', (
     m.overlays.roomPower[roomA] = 'off';
     m.overlays.lamps = [person(onLamp(lampA2), { brightness: fixed(200, at('12:00:00')) }, at('12:00:00'))];
   });
-  assert.deepEqual(lamp(model, lampA2, at('12:30:00')), SWITCHED_OFF);
-  assert.deepEqual(lamp(model, lampA1, at('12:30:00')), SWITCHED_OFF);
+  assert.deepEqual(lamp(model, lampA2, at('12:30:00')), OFF);
+  assert.deepEqual(lamp(model, lampA1, at('12:30:00')), OFF);
   assert.deepEqual(lamp(model, lampB1, at('12:30:00')), shows(220, kelvin(4000)));
 });
 

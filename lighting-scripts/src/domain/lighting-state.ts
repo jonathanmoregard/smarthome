@@ -273,8 +273,7 @@ function pinnedOf(sources: LampSources): Pinned | undefined {
 function shownLight(sources: LampSources): LampLight {
   const { model, subject, stage, block, overlays, room, now } = sources;
   const { shown, off } = foldedLight(sources);
-  if (switchedOff(model.overlays.roomPower, room)) return SWITCHED_OFF;
-  if (off || shown.brightness === undefined) return FADED_OFF;
+  if (switchedOff(model.overlays.roomPower, room) || off || shown.brightness === undefined) return OFF;
   const warmColour: Colour = { kind: 'rgb', rgb: subject.warmEnd };
   const mode = modeColour(overlays.mode, block);
   const colour = mode !== undefined ? mode : shown.warmColour ? warmColour : shown.colour;
@@ -435,9 +434,6 @@ function fold(base: SceneLight, changes: readonly Change[], subject: Subject): S
 
 const OFF = { power: 'off' } as const;
 const MANUAL: Transition = { kind: 'manual' };
-const FADED_OFF: LampLight = { power: 'off', transition: MANUAL };
-/** A lamp off by its room's power switch: at once. */
-const SWITCHED_OFF: LampLight = { power: 'off', transition: { kind: 'switch' } };
 /** A remote step over what the subject shows: the light it gives on the subject's blend (`steppedLight`), where it gives one. */
 function stepped(shown: Shown, step: RemoteAdjustment, range: StepRange, subject: Subject): Shown {
   const light = steppedLight(step, subject.place(step, range, shown.brightness), subject.ends, subject.warmEnd, shown.brightness);
