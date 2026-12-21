@@ -16,7 +16,7 @@ import type { BulbId } from '../../src/domain/types/ids.ts';
 import type { Colour, LampLight, OnLight } from '../../src/domain/types/light.ts';
 import type { Instant } from '../../src/domain/types/time.ts';
 import {
-  toBulbId, toColourChannel, toInstant, toKelvin, toLampId, toLevel, toMqttTopic, toSeconds, toSwitchId,
+  toBulbId, toColourChannel, toInstant, toKelvin, toLampId, toLevel, toMqttTopic, toSwitchId,
 } from '../../src/adapter/codecs/ids.ts';
 import { FakeBulbs, lit } from './fake-bulbs.ts';
 import { syntheticHouse } from './fixtures/synthetic-house.ts';
@@ -315,7 +315,7 @@ test('a scheduled fade goes out over its step, a manual change over the manual f
   // Break: a fade step is sent at once, or a candle lamp's light does not get the effect start's fade.
   const bulbs = new FakeBulbs(topics);
   const fading: LightingState = {
-    lamps: { [lampA1]: on(100, WARM, candle), [lampA2]: on(150, kelvin(3000), normal, { kind: 'scheduled fade', over: toSeconds(60) }), [lampB1]: on(90, WARM) },
+    lamps: { [lampA1]: on(100, WARM, candle), [lampA2]: on(150, kelvin(3000), normal, { kind: 'scheduled fade', until: at(60) }), [lampB1]: on(90, WARM) },
     switches: {},
   };
   const over = Object.fromEntries(nextSends(fading, config, bulbs.observed(), NO_BELIEFS, at(0)).flatMap(send =>
@@ -370,7 +370,8 @@ test('a single bulb power-cycled under a lit lamp gets its light and effect back
   // Review Focus 2. Break: the bulb keeps the light it had when it lost power (its belief says it shows the light,
   // the candle included, which it lost), or comes back over the scheduled fade's step instead of the short fade.
   let { bulbs, beliefs } = steady();
-  const step = { kind: 'scheduled fade', over: toSeconds(60) } as const;
+  // The step ends at 150 s: the send at 90 s goes out over the 60 s left of it.
+  const step = { kind: 'scheduled fade', until: at(150) } as const;
   const fading = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(level, WARM, candle, step),
     [lampA2]: on(level, kelvin(3000), normal, step) } });
   beliefs = pass(bulbs, fading(100), beliefs, at(30)).beliefs;

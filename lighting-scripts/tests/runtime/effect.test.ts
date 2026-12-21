@@ -3,14 +3,14 @@ import test from 'node:test';
 import { bulbAppearance, candle, effectNamed, normal } from '../../src/domain/effect.ts';
 import type { BulbInfo } from '../../src/domain/effect.ts';
 import type { LampLight, OnLight } from '../../src/domain/types/light.ts';
-import { toBulbId, toColourChannel, toKelvin, toLevel, toSeconds } from '../../src/adapter/codecs/ids.ts';
+import { toBulbId, toColourChannel, toKelvin, toLevel, toInstant } from '../../src/adapter/codecs/ids.ts';
 
 const stockBulb: BulbInfo = { bulb: toBulbId('bulb-a1'), firmware: 'stock' };
 const candleBulb: BulbInfo = { bulb: toBulbId('bulb-a2'), firmware: 'candle' };
 const level = toLevel(120);
 const warm = { kind: 'kelvin', kelvin: toKelvin(2500) } as const;
 const orange = { kind: 'rgb', rgb: { red: toColourChannel(255), green: toColourChannel(110), blue: toColourChannel(4.5) } } as const;
-const transition = { kind: 'scheduled fade', over: toSeconds(30) } as const;
+const transition = { kind: 'scheduled fade', until: toInstant(1_790_000_030) } as const;
 const lit = (effect: OnLight['effect']): OnLight => ({ power: 'on', level, colour: warm, effect, transition });
 
 test('normal shows the light as given', () => {
