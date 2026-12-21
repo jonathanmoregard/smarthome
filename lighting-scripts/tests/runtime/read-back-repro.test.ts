@@ -6,17 +6,21 @@ import type { HaInput } from '../../src/adapter/codecs/inputs.ts';
 import { toBulbId, toEntityId, toInstant, toKelvin, toLevel, toMqttTopic, toRoomId } from '../../src/adapter/codecs/ids.ts';
 import { portSwitch } from '../../src/adapter/codecs/rooms.ts';
 import type { Ask, Output, Publish } from '../../src/adapter/encode.ts';
-import type { EntityState } from '../../src/adapter/ha-client.ts';
+import type { EntityState, JsonValue } from '../../src/adapter/ha-client.ts';
+import type { BulbGroups } from '../../src/adapter/codecs/bulb-groups.ts';
+import { bulbGroups } from '../../src/adapter/codecs/bulb-groups.ts';
+import { bulbTopics } from '../../src/adapter/codecs/config.ts';
 import type { AdapterState, Kept, Settled, Turn } from '../../src/adapter/loop.ts';
 import { afterOutputs, catalogChanged, handleInput } from '../../src/adapter/loop.ts';
 import type { RoomsGiven } from '../../src/adapter/live-rooms.ts';
 import type { Beliefs } from '../../src/adapter/reconcile.ts';
 import { ASK_GAP, ASKS_PER_TURN, NO_BELIEFS, REAPPLY_LIMIT } from '../../src/adapter/reconcile.ts';
 import type { BulbId, RoomId } from '../../src/domain/types/ids.ts';
+import { entriesOf } from '../../src/domain/types/ids.ts';
+import type { MqttTopic } from '../../src/adapter/codecs/ids.ts';
 import type { Level } from '../../src/domain/types/light.ts';
 import type { Instant, Seconds } from '../../src/domain/types/time.ts';
-import type { FakeBulbs } from './fake-bulbs.ts';
-import { lit } from './fake-bulbs.ts';
+import { FakeBulbs, lit } from './fake-bulbs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 
@@ -309,4 +313,129 @@ test('round 2 finding 2: a heard bulb whose topic a catalog reload dropped after
   assert.equal(asked, 0, 'control: a bulb with no topic is never asked');
   const after = last.wakeAt === undefined ? undefined : last.wakeAt - last.now;
   assert.ok(after === undefined || after > ASK_GAP, `the 40th turn, at ${clock(last.now)}, asks to be woken ${String(after)} s on`);
+});
+
+/**
+ * A house whose Home Assistant states are Zigbee2MQTT's cache, not the bulbs: a publish moves the cache, and the bulbs
+ * it reaches unless `lost` says they never took it (another command crossing ours, the echo still saying ours); an ask
+ * reads the bulb into the cache. Each publish is heard on its bulbs' topics 0.1 s on, each ask's answer 0.3 s on. The
+ * catalog may hold Zigbee groups (`multicast`), which both the bulbs and the cache take.
+ */
+class CachedHouse extends House {
+  readonly catalog: Catalog;
+  readonly groups: BulbGroups;
+  readonly topics: Readonly<Record<BulbId, MqttTopic>>;
+  override readonly bulbs: FakeBulbs;
+  readonly cache: FakeBulbs;
+
+  constructor({ lost = () => false, multicast = [] }: { lost?: (publish: Publish) => boolean; multicast?: JsonValue[] } = {}) {
+    super({ lost });
+    this.catalog = parseCatalog({ ...CATALOG, multicast });
+    this.groups = bulbGroups(this.catalog);
+    this.topics = bulbTopics(this.catalog);
+    this.bulbs = new FakeBulbs(this.topics, this.groups);
+    this.cache = new FakeBulbs(this.topics, this.groups);
+    writeBack(this.cache, this.states);
+  }
+
+  /** The bulbs a publish reaches: the one on its topic, or a group's members. */
+  reached(publish: Publish): readonly BulbId[] {
+    const group = this.groups.find(candidate => candidate.topic === publish.topic);
+    return group !== undefined ? group.members : entriesOf(this.topics).flatMap(([bulb, topic]) => topic === publish.topic ? [bulb] : []);
+  }
+
+  override turn(at: Instant, input: HaInput, kept?: Kept): Turn & Settled {
+    const view = { ...houseView(this.states, `2026-09-21T${clock(at)}Z`), catalog: this.catalog, heard: this.heard };
+    const starting: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
+    const turn = handleInput(kept ?? (this.state === undefined ? starting : { kind: 'running', state: this.state }), view, input, this.given);
+    const sent = turn.outputs.flatMap((output: Output) => output.kind === 'publish' ? [output.publish] : []);
+    this.cache.apply(sent);
+    this.bulbs.apply(sent, this.lost);
+    const heard: Record<BulbId, Instant> = { ...this.heard };
+    for (const publish of sent) for (const bulb of this.reached(publish)) heard[bulb] = toInstant(at + 0.1);
+    for (const ask of asks(turn)) {
+      this.cache.set(ask.bulb, this.bulbs.shows(ask.bulb));
+      heard[ask.bulb] = toInstant(at + 0.3);
+    }
+    this.heard = heard;
+    writeBack(this.cache, this.states);
+    const settled = afterOutputs(turn, turn.outputs.map(() => false));
+    this.state = settled.state;
+    return { ...turn, ...settled };
+  }
+
+  /** Wake turns from `from` until `until`, each at the time the last asked for; the turns, in order. */
+  run(from: Instant, until: Instant): (Turn & Settled)[] {
+    const turns: (Turn & Settled)[] = [];
+    for (let at = from; at < until;) {
+      const turn = this.turn(at, { kind: 'wake' });
+      turns.push(turn);
+      at = nextAt(at, turn);
+    }
+    return turns;
+  }
+}
+
+const allHeard = (at: Instant): Record<BulbId, Instant> => ({ [bulbA1]: at, [bulbA2]: at, [bulbA3]: at, [bulbB1]: at });
+const lampA1On: HaInput = { kind: 'state changed', entities: [toEntityId('light.lamp_a1')] };
+const roomBOff: HaInput = { kind: 'overlay event', event: { op: 'room power', room: roomB, power: 'off' } };
+const isOff = (publish: Publish): boolean => 'state' in publish.payload && publish.payload.state === 'OFF';
+
+test('round 3 finding 1: a sibling queued behind the ask cap when its lamp\'s lamp_on fires is still read back', { todo: 'owner decision: redesign the per-bulb resend budget (round 3 not converged; also on main)' }, () => {
+  // Break: the lamp_on that bulb-a1's answer fires forgets bulb-a2, sent and not yet asked; with no belief, its echo
+  // (off) is all there is, so it is never asked and stays lit though its off never took.
+  let crossing = false;
+  const house = new CachedHouse({ lost: publish => crossing && isOff(publish) && (publish.topic === `zigbee2mqtt/${bulbA1}` || publish.topic === `zigbee2mqtt/${bulbA2}`) });
+  house.heard = allHeard(instant('11:59:00'));
+  // The journal's order puts bulb-a3 and bulb-b1 before the lamp's bulbs, so the lamp straddles the cap.
+  const journal: Beliefs = { switches: {}, bulbs: { [bulbA3]: { kind: 'back on' }, [bulbB1]: { kind: 'back on' } } };
+  const start = house.turn(instant('12:00:00'), { kind: 'started' }, { kind: 'starting', beliefs: journal, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE });
+  house.run(nextAt(instant('12:00:00'), start), instant('12:00:40'));
+  house.turn(instant('12:00:40'), roomBOff);
+  crossing = true;
+  const off = house.turn(instant('12:00:40'), roomOff);
+  crossing = false;
+  assert.ok(publishedTo(off, bulbA2).some(isOff), 'control: the room\'s off is sent to bulb-a2');
+  const a2 = house.bulbs.shows(bulbA2);
+  assert.equal(a2.reach === 'reachable' ? a2.light.power : a2.reach, 'on', 'control: bulb-a2 never took its off');
+  const asked = house.turn(instant('12:00:45'), { kind: 'wake' });
+  assert.deepEqual(asks(asked).map(ask => ask.bulb), [bulbA3, bulbB1, bulbA1], 'control: bulb-a2 is queued behind the cap');
+  // bulb-a1 answers on, which lights light.lamp_a1: Home Assistant's lamp_on.
+  assert.equal(house.states['light.lamp_a1']?.state, 'on', 'control: the answer lights the lamp');
+  house.turn(instant('12:00:45.400'), lampA1On);
+  const later = house.run(instant('12:00:46'), instant('12:01:46'));
+  const shown = house.bulbs.shows(bulbA2);
+  assert.equal(shown.reach === 'reachable' ? shown.light.power : shown.reach, 'off',
+    `bulb-a2 asked ${later.reduce((sum, turn) => sum + asksTo(turn, bulbA2).length, 0)} times after lamp_on; belief: ${JSON.stringify(beliefOf(house, bulbA2))}`);
+});
+
+test('round 3 finding 2: a put-back to every member of a group goes to each bulb\'s own topic, not the group\'s', { todo: 'owner decision: redesign the per-bulb resend budget (round 3 not converged; also on main)' }, () => {
+  // Break: a put-back is not in doubt, so when the group's members all answer otherwise in one turn their put-back
+  // goes as one group publish, whose echo every member publishes, against "resent on its own topic".
+  const group = 'zigbee2mqtt/group-a/set';
+  let crossing = false;
+  const house = new CachedHouse({ multicast: [{ topic: group, members: [bulbA1, bulbA2], verified: true }],
+    lost: publish => crossing && isOff(publish) && publish.topic === group });
+  house.heard = allHeard(instant('11:59:00'));
+  const start = house.turn(instant('12:00:00'), { kind: 'started' });
+  house.run(nextAt(instant('12:00:00'), start), instant('12:00:40'));
+  crossing = true;
+  const off = house.turn(instant('12:00:40'), roomOff);
+  crossing = false;
+  assert.ok(off.outputs.some(output => output.kind === 'publish' && output.publish.topic === group && isOff(output.publish)),
+    'control: the room\'s off goes to the group');
+  const turns = house.run(instant('12:00:45'), instant('12:01:10'));
+  const putBack = turns.find(turn => turn.outputs.some(output => output.kind === 'publish'
+    && (output.publish.topic === group || house.reached(output.publish).some(bulb => bulb === bulbA1 || bulb === bulbA2))));
+  assert.ok(putBack !== undefined, 'control: the lamp is put back');
+  const topics = putBack.outputs.flatMap(output => output.kind === 'publish' && isOff(output.publish) ? [output.publish.topic] : []);
+  assert.deepEqual(topics.filter(topic => topic !== `zigbee2mqtt/${bulbA3}`).sort(), [`zigbee2mqtt/${bulbA1}`, `zigbee2mqtt/${bulbA2}`],
+    `put back at ${clock(putBack.now)} on ${JSON.stringify(topics)}`);
+});
+
+test('round 3 finding 3: a heard bulb whose asks go unanswered four times in five, going off a minute after each on, is parked', { todo: 'owner decision: redesign the per-bulb resend budget (round 3 not converged; also on main)' }, () => {
+  // Break: the answered fifth ask's send is put back when the bulb goes off, and the put-back drops the four failures
+  // before it, so the failures never reach the park; the rounds are so long the flap limit is never reached either.
+  const run = flapping([60 as Seconds], ask => ask % 5 !== 4);
+  assert.ok(run.parked, `lit ${run.ons} times by ${clock(run.at)}, never parked; belief: ${run.belief}`);
 });
