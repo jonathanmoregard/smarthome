@@ -682,7 +682,7 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
   if (observed === undefined || observed.reach === 'unreachable') return undefined;
   const appearance = bulbAppearance(light, bulb);
   const reported = observed.light;
-  const full = (stopFirst: boolean, over: Seconds = fadeOf(light, appearance)): Extract<Send, { kind: 'bulb' | 'start' }> =>
+  const full = (stopFirst: boolean, over: Seconds = fadeOf(light, appearance, now)): Extract<Send, { kind: 'bulb' | 'start' }> =>
     ({ kind: 'bulb', bulb: bulb.bulb, appearance, over, stopFirst, reported });
   const start = appearance.power === 'on' ? { kind: 'start' as const, bulb: bulb.bulb, appearance, reported } : undefined;
   if (belief === undefined) return unknownSend(appearance, bulb, observed.light, full, start);
@@ -705,13 +705,14 @@ function bulbSend(light: LampLight, bulb: BulbInfo, observed: ObservedBulb | und
 
 /**
  * The send's fade: an off by a room's power switch none, a light the candle's
- * start follows the effect start's fade, a step of a scheduled fade its step,
- * anything else (any other off included) the manual fade.
+ * start follows the effect start's fade, a step of a scheduled fade what is
+ * left of its step (none once it has ended), anything else (any other off
+ * included) the manual fade.
  */
-function fadeOf(light: LampLight, appearance: BulbAppearance): Seconds {
+function fadeOf(light: LampLight, appearance: BulbAppearance, now: Instant): Seconds {
   if (light.power === 'off') return light.transition.kind === 'switch' ? SWITCHED : MANUAL_FADE;
   if (runsCandle(appearance)) return EFFECT_START_FADE;
-  return light.transition.kind === 'scheduled fade' ? light.transition.over : MANUAL_FADE;
+  return light.transition.kind === 'scheduled fade' ? secondsOrThrow(Math.max(0, light.transition.until - now)) : MANUAL_FADE;
 }
 
 function runsCandle(appearance: BulbAppearance): boolean {
