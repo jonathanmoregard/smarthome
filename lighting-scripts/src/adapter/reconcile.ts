@@ -322,27 +322,18 @@ export function resendsForgotten(beliefs: Beliefs, bulbs: readonly BulbId[], now
 /**
  * The beliefs once Home Assistant said the last send to `bulbs` failed (`ls_apply` naming their lamps: its recovery
  * of a failed publish, the candle test's restore, a room handed back): each is sent its light again on the backoff
- * ({@link retryAtBy}), whatever it reports, unless it is a send the port is still judging itself. The echo tells
- * which send the claim is about: Zigbee2MQTT publishes a bulb's state after a set it delivered, and logs a failure
- * only for one it could not deliver. So a `sent` bulb is left as it is only when all four hold:
- * 1. it is askable this turn (`askable`, the one set the turn's asks and its wake read too);
- * 2. its send is not yet read;
- * 3. it was heard since the send (the comparison {@link asksDue} makes, without its shortcut for the candle's start);
- * 4. the send does not show the candle. The port cannot judge a candle start itself: no report shows the candle,
- *    {@link unheard} skips a start sent alone, and the ask reads power only, so Home Assistant's claim is the only sign
- *    a candle start was lost.
- * Every other `sent` bulb, and one with no belief at all, is retried; one with no ledger either has nothing to repeat,
- * and goes at once ({@link nextPlan}). One already retrying or back on is left as it is, so the port's own failure,
- * echoed back, adds no second send. The price: a late claim landing between a retry and its echo adds one counted
- * repeat.
+ * ({@link retryAtBy}), whatever it reports. The claim is believed, not weighed against the port's own judgement of the
+ * send: it does not say which publish failed, and the port cannot see every failure itself (a candle start, a fade
+ * step that settles minutes later). Believing it costs at most one repeat of the light the bulb was sent, on its own
+ * topic and counted by its ledger: a claim that lands after the port's own retry of the same failure adds that one.
+ * One with no ledger has nothing to repeat, and goes at once ({@link nextPlan}). One already retrying or back on is
+ * left as it is: it is about to be sent its light anyway.
  */
-export function lastSendFailed(beliefs: Beliefs, bulbs: readonly BulbId[], askable: Readonly<Record<BulbId, Instant>>, now: Instant): Beliefs {
+export function lastSendFailed(beliefs: Beliefs, bulbs: readonly BulbId[], now: Instant): Beliefs {
   const failed: Record<BulbId, Belief> = { ...beliefs.bulbs };
   for (const bulb of bulbs) {
-    const belief = failed[bulb], heard = askable[bulb];
-    const judged = belief?.kind === 'sent' && heard !== undefined && belief.readBack.kind !== 'read' && heard >= belief.sentAt
-      && !runsCandle(belief.shows);
-    if (belief === undefined || (belief.kind === 'sent' && !judged)) failed[bulb] = failedSend(beliefs.resends[bulb], now);
+    const belief = failed[bulb];
+    if (belief === undefined || belief.kind === 'sent') failed[bulb] = failedSend(beliefs.resends[bulb], now);
   }
   return { ...beliefs, bulbs: failed };
 }

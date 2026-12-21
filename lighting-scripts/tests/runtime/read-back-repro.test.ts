@@ -26,7 +26,7 @@ import type { LampLight, Level } from '../../src/domain/types/light.ts';
 import type { LightingState } from '../../src/domain/lighting-state.ts';
 import type { Instant, Seconds } from '../../src/domain/types/time.ts';
 import { FakeBulbs, lit } from './fake-bulbs.ts';
-import type { FakeLight } from './fake-bulbs.ts';
+import type { FakeBulb, FakeLight } from './fake-bulbs.ts';
 import { parked } from './support/resends.ts';
 import { SYNTHETIC_FIRMWARE, syntheticHouse } from './fixtures/synthetic-house.ts';
 import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
@@ -690,7 +690,9 @@ test('ledger r1 A1: a bulb retrying its sixth failed send is sent a new light at
   assert.equal(offAt, 32, `the room's off reaches bulb-a3 at ${String(offAt)} s; belief: ${JSON.stringify(beliefOf(house, bulbA3))}`);
 });
 
-test('ledger r1 A2: ls_apply for a lamp whose lost send the port already retried adds no second re-send', () => {
+test('ledger r1 A2: ls_apply for a lamp whose lost send the port already retried adds one counted repeat on the bulb\'s own topic, and no more', () => {
+  // The claim is believed, not weighed (round 2: weighing it dropped a fade step's failure for 298 s). Its price, when
+  // it lands after the port's own retry of the same failure, is this one repeat, counted by the ledger.
   const house = new House();
   house.heard = { [bulbA3]: instant('11:59:00') };
   const start = house.turn(instant('12:00:00'), { kind: 'started' });
@@ -702,6 +704,7 @@ test('ledger r1 A2: ls_apply for a lamp whose lost send the port already retried
     at = nextAt(at, turn);
   }
   assert.ok(retriedAt !== undefined, 'control: the silent send is retried, and the retry is echoed');
+  const repeatsBefore = repeatsOf(house, bulbA3);
   const apply = house.turn(toInstant(retriedAt + 0.5), applied('light.lamp_a2'));
   const again: string[] = publishedTo(apply, bulbA3).length > 0 ? [clock(apply.now)] : [];
   for (let next = nextAt(apply.now, apply); next < retriedAt + 30;) {
@@ -710,8 +713,16 @@ test('ledger r1 A2: ls_apply for a lamp whose lost send the port already retried
     if (asksTo(turn, bulbA3).length > 0) house.heard = { [bulbA3]: toInstant(next + 0.3) };
     next = nextAt(next, turn);
   }
-  assert.deepEqual(again, [], `retried at ${clock(retriedAt)}, then re-sent after ls_apply`);
+  assert.equal(again.length, 1, `retried at ${clock(retriedAt)}; after ls_apply, re-sent on its own topic at ${again.join(', ')}`);
+  assert.equal(repeatsOf(house, bulbA3), repeatsBefore + 1, 'the re-send is counted as one repeat');
 });
+
+/** The repeats a bulb's ledger holds, a park counting as REAPPLY_LIMIT. */
+function repeatsOf(house: House, bulb: BulbId): number {
+  const ledger = house.state?.beliefs.resends[bulb];
+  if (ledger === undefined) return 0;
+  return ledger.kind === 'parked' ? REAPPLY_LIMIT : ledger.at.length;
+}
 
 const groupB = toMqttTopic('zigbee2mqtt/group-b/set');
 
@@ -843,4 +854,86 @@ test('ledger r1 A3: a bulb parked by failed sends that loses its power and gets 
   writeBack(house.bulbs, house.states);
   const back = house.turn(sinceNoon(80), { kind: 'wake' });
   assert.ok(publishedTo(back, bulbA3).length > 0, `sent its light at once, at 80 s; belief: ${JSON.stringify(beliefOf(house, bulbA3))}`);
+});
+
+// Ledger close-out round 2 (token eae9f7c-0244)
+
+/** A set's colour dropped, as Zigbee2MQTT's colour converter throwing leaves it: the level and the fade still go. */
+function withoutColour(publish: Publish): Publish {
+  const payload = publish.payload;
+  if (!('color_temp' in payload) && !('color' in payload)) return publish;
+  return { ...publish, payload: { brightness: payload.brightness, transition: payload.transition } };
+}
+
+/**
+ * A cached house whose publishes `colourLost` names lose their colour on the bulb, the rest of the set taken, as
+ * Zigbee2MQTT's colour converter failing does (it logs "Publish 'set' 'color_temp' … failed"). Zigbee2MQTT publishes
+ * the state of the converters that went (2.14 `publish.js`: a converter that throws adds nothing to the state), so the
+ * bulb is heard 0.1 s on and its cache, Home Assistant's report, keeps the old colour. An ask reads the power and the
+ * level only, as the port's /get asks them, the cache keeping its colour.
+ */
+class ColourLossHouse extends CachedHouse {
+  colourLost: (publish: Publish) => boolean = () => false;
+
+  override turn(at: Instant, input: HaInput, kept?: Kept): Turn & Settled {
+    const view = { ...houseView(this.states, `2026-09-21T${clock(at)}Z`), catalog: this.catalog, heard: this.heard };
+    const starting: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
+    const turn = handleInput(kept ?? (this.state === undefined ? starting : { kind: 'running', state: this.state }), view, input, this.given);
+    const heard: Record<BulbId, Instant> = { ...this.heard };
+    for (const output of turn.outputs) {
+      if (output.kind !== 'publish') continue;
+      const lost = this.colourLost(output.publish);
+      this.bulbs.apply([lost ? withoutColour(output.publish) : output.publish]);
+      this.cache.apply([lost ? withoutColour(output.publish) : output.publish]);
+      for (const bulb of this.reached(output.publish)) heard[bulb] = toInstant(at + 0.1);
+    }
+    for (const ask of asks(turn)) {
+      const bulb = this.bulbs.shows(ask.bulb), cached = this.cache.shows(ask.bulb);
+      const keptColour = cached.reach === 'reachable' && cached.light.power === 'on' ? cached.light.colour : undefined;
+      this.cache.set(ask.bulb, bulb.reach === 'reachable' && bulb.light.power === 'on' ? { reach: 'reachable', light: { ...bulb.light, colour: keptColour } } : bulb);
+      heard[ask.bulb] = toInstant(at + 0.3);
+    }
+    this.heard = heard;
+    writeBack(this.cache, this.states);
+    const settled = afterOutputs(turn, turn.outputs.map(() => false));
+    this.state = settled.state;
+    return { ...turn, ...settled };
+  }
+}
+
+const colourOf = (shown: FakeBulb): string => JSON.stringify(shown.reach === 'reachable' && shown.light.power === 'on' ? shown.light.colour : shown);
+
+/**
+ * Bulb-a3 from 16:51:00 under room A's evening fade, its first step from 16:51:40 losing its colour though echoed, and
+ * `ls_apply` naming its lamp 2 s after that step: the step's send, the claim's time, and each send to bulb-a3 after the
+ * claim until 16:58:30.
+ */
+function fadeStepClaimed() {
+  const house = new ColourLossHouse();
+  house.heard = allHeard(instant('16:50:59'));
+  let at = instant('16:51:00'), turn = house.turn(at, { kind: 'started' }), armed = true;
+  house.colourLost = publish => armed && publish.topic === `zigbee2mqtt/${bulbA3}` && at >= instant('16:51:40');
+  let step: { at: Instant; publish: Publish } | undefined;
+  while (step === undefined && at < instant('16:53:00')) {
+    at = nextAt(at, turn);
+    turn = house.turn(at, { kind: 'wake' });
+    const publish = at >= instant('16:51:40') ? publishedTo(turn, bulbA3)[0] : undefined;
+    if (publish !== undefined) { step = { at, publish }; armed = false; }
+  }
+  assert.ok(step !== undefined, 'control: the step from 16:51:40 is sent to bulb-a3');
+  const belief = beliefOf(house, bulbA3);
+  const claimAt = toInstant(step.at + 2);
+  const claim = house.turn(claimAt, applied('light.lamp_a2'));
+  const sends = [...publishedTo(claim, bulbA3).length > 0 ? [claimAt] : [], ...sendsTo(house, bulbA3, nextAt(claimAt, claim), instant('16:58:30'))];
+  return { house, step, belief, claimAt, sends };
+}
+
+test('ledger r2 R2-1: ls_apply naming a lamp whose scheduled-fade step lost its colour, though echoed, re-sends it on the backoff, not when the step settles', () => {
+  const { house, step, belief, claimAt, sends } = fadeStepClaimed();
+  assert.ok('transition' in step.publish.payload && step.publish.payload.transition >= 290, `control: a long step, ${JSON.stringify(step.publish.payload)}`);
+  assert.ok(belief?.kind === 'sent' && belief.settlesAt - belief.sentAt >= 295, `control: it settles ${belief?.kind === 'sent' ? belief.settlesAt - belief.sentAt : '?'} s on`);
+  assert.notEqual(colourOf(house.bulbs.shows(bulbA3)), JSON.stringify(belief.shows.power === 'on' ? belief.shows.colour : undefined), 'control: the step\'s colour never landed');
+  const first = sends[0];
+  assert.ok(first !== undefined && first - claimAt <= RETRY_FIRST + MIN_GAP,
+    `claim at ${clock(claimAt)}, step settles at ${clock(belief.settlesAt)}; next sends to bulb-a3 at ${sends.map(at => `${clock(at)} (+${(at - claimAt).toFixed(1)} s)`).join(' ')}`);
 });

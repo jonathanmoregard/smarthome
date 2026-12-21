@@ -349,11 +349,10 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // What the port sent a room before it was handed over says nothing: the old scripts drove it meanwhile.
   beliefs = switchesForgotten(forgotten(beliefs, taken.bulbs), taken.switches);
   const observed = decodeObserved(house.state, model.config);
-  // Home Assistant's word that a send failed is taken for the bulbs the share drives alone, but for a send the port is
-  // still judging itself (`lastSendFailed`, reconcile.ts).
+  // Home Assistant's word that a send failed is taken for the bulbs the share drives alone (`lastSendFailed`, reconcile.ts).
   if (input.kind === 'send failed') {
     const ours = new Set(entriesOf(model.config.lamps).flatMap(([, lamp]) => drives(share, lamp.room) ? lamp.bulbs.map(({ bulb }) => bulb) : []));
-    beliefs = lastSendFailed(beliefs, reportedBulbs(input.entities, model.config).filter(bulb => ours.has(bulb)), askable, now);
+    beliefs = lastSendFailed(beliefs, reportedBulbs(input.entities, model.config).filter(bulb => ours.has(bulb)), now);
   }
   // A bulb back on is sent its light; back from out of reach, its own power came back, and its resends are forgotten.
   const back = changed.flatMap(change => change.kind === 'bulb back on' ? [change] : []);
