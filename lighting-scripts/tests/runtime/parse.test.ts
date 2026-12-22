@@ -7,11 +7,9 @@ import {
 } from '../../src/adapter/codecs/parse.ts';
 
 /**
- * Every row below was MEASURED against this repository's own Home Assistant
- * 2026.7.4 / Jinja 3.1.6 closure, not derived from documentation. Regenerate
- * with `scratchpad/oracle-coercion-table.py` if the pinned HA version moves.
- *
- * Columns: value, `| int`, `| int(-1)`, `| float`, `| float(-1.5)`, truthiness.
+ * Measured against the pinned Home Assistant's Jinja, not taken from its
+ * documentation. Columns: value, `| int`, `| int(-1)`, `| float`,
+ * `| float(-1.5)`, truthiness.
  */
 const MEASURED: ReadonlyArray<readonly [string, JsonValue, number, number, number, number, boolean]> = [
   ['int 5', 5, 5, 5, 5, 5, true],

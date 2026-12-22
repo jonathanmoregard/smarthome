@@ -12,13 +12,8 @@ import { syntheticHouse } from './fixtures/synthetic-house.ts';
 
 /**
  * Plant lights in the Model: a plant light's power comes from its timer and
- * its own overrides only (`plantPower`), whatever the lighting does, and the
- * lighting switch beside it is as before.
- *
- * The synthetic house without its overlays, in UTC on Monday 2026-09-21: the
- * plant lights' shared start is 08:00 (the day starts at 07:00, which they do
- * not follow), so `plantA` in `room-a` follows the timer on from then until
- * 20:00. `switch.plug_a` is the lighting switch beside it.
+ * its own overrides only (`plantPower`), whatever the lighting does. The
+ * shared start is 08:00, so `plantA` in `room-a` is on until 20:00.
  */
 
 const at = (time: string, day = 21): Instant => toInstant(Date.parse(`2026-09-${day}T${time}Z`) / 1000);
@@ -41,7 +36,6 @@ function power(model: Model, now: Instant): Power | undefined {
 }
 
 test('room power leaves a plant light on', () => {
-  // Break: plantPower reads room power, or switchPower covers the plant light.
   assert.equal(power(house(m => { m.overlays.roomPower[roomA] = 'off'; }), noon), 'on');
 });
 
@@ -100,7 +94,6 @@ test('all off set from the dashboard holds, shows on, and is dropped by the cloc
 });
 
 test('the plant light\'s switch-off is a next change', () => {
-  // Break: nextChange leaves out plantChanges, so the clock sleeps past 20:00.
   assert.equal(nextChange(house(), at('19:30:00')), at('20:00:00'));
 });
 
@@ -110,7 +103,6 @@ test('the lighting switch beside it is as before', () => {
 });
 
 test('the dashboard view carries each plant light\'s timer switch-off, whatever holds it', () => {
-  // Break: the view leaves the times out, or an override moves them.
   const view = (model: Model) => dashboardView(model, lightingState(model, noon), noon).plantSwitchOff;
   assert.deepEqual(view(house()), { [plantA]: at('20:00:00') });
   const held = update(update(house(), { kind: 'switchButtonPressed', switch: plantA, power: 'off', at: noon }), { kind: 'plantsAllOffSet', on: true, at: noon });

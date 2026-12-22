@@ -5,8 +5,8 @@ import { onOffOnly, proxyKelvin, proxyShowsRgb } from '../../src/adapter/codecs/
 import { house } from './house-view.ts';
 
 /**
- * effects_ui_sync / ls_range_save reads through Jinja falsy operators, each
- * rendered in Home Assistant 2026.7.4:
+ * effects_ui_sync / ls_range_save reads through Jinja falsy operators, each as
+ * Home Assistant renders it:
  * - `(state_attr(proxy,'rgb_color') or []) | list != rgb | list`
  * - `(state_attr(e,'supported_color_modes') or []) != ['onoff']` (a non-list
  *   simply compares unequal; nothing raises)
@@ -29,7 +29,7 @@ test('supported_color_modes is on/off only exactly when it equals ["onoff"]; not
   assert.equal(onOffOnly(house({ 'light.lamp': ['off', {}] }), 'light.lamp'), false);
 });
 
-// Light attributes read back from Home Assistant recover to a default, never raise (2026-11-21).
+// Light attributes read back from Home Assistant recover to a default, never raise.
 
 test("a dashboard proxy's colour temperature that is not a number reads as 0, its default", () => {
   assert.equal(proxyKelvin(house({ 'light.proxy': ['on', { color_temp_kelvin: 'warm' }] }), 'light.proxy'), 0);

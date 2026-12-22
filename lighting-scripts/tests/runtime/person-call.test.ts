@@ -14,10 +14,8 @@ import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixture
 import type { Msg } from '../../src/domain/update.ts';
 
 /**
- * A person's light call as the lamp-change detector reads it (today's
- * `effects_native_plan`): every colour key Home Assistant's light.turn_on takes
- * (`nativeColor`), and every way a call names its lamps (`planNativeControls`'
- * targets). The synthetic house at noon on Monday 2026-09-21 (UTC).
+ * A person's light call as the lamp-change detector reads it, on the synthetic
+ * house at noon on Monday 2026-09-21 (UTC).
  */
 
 const NOW_TEXT = '2026-09-21T12:00:00Z';
@@ -60,10 +58,7 @@ const rgb = (red: number, green: number, blue: number): Colour =>
   ({ kind: 'rgb', rgb: { red: toColourChannel(red), green: toColourChannel(green), blue: toColourChannel(blue) } });
 const kelvin = (value: number): Colour => ({ kind: 'kelvin', kelvin: toKelvin(value) });
 
-// The colour keys, each alone.
-
 test('color_temp_kelvin, kelvin and color_temp (mireds) are a colour temperature', () => {
-  // Break: a temperature key is not read, so the lamp's change gets no colour hold.
   assert.deepEqual(colourOf({ color_temp_kelvin: 3000 }), kelvin(3000));
   assert.deepEqual(colourOf({ kelvin: 2700 }), kelvin(2700));
   assert.deepEqual(colourOf({ color_temp: 250 }), kelvin(4000));
@@ -74,7 +69,6 @@ test('rgb_color is itself', () => {
 });
 
 test('hs_color is the colour wheel: hue and saturation to rgb at full value', () => {
-  // Break: a colour-wheel pick in the app gets no hold, and the next tick takes the lamp back.
   assert.deepEqual(colourOf({ hs_color: [30, 100] }), rgb(255, 128, 0));
   assert.deepEqual(colourOf({ hs_color: [-120, 50] }), rgb(128, 128, 255));
   assert.deepEqual(colourOf({ hs_color: [0, 0] }), rgb(255, 255, 255));
@@ -90,7 +84,7 @@ test('rgbw_color adds the white channel to each colour, at the brightest channel
 });
 
 test('rgbww_color mixes the lamp\'s coldest and warmest white into the colour', () => {
-  // The synthetic lamps report no kelvin range, so it is today's 2000..6500 K.
+  // The synthetic lamps report no kelvin range, so the default 2000..6500 K applies.
   assert.deepEqual(colourOf({ rgbww_color: [0, 0, 0, 255, 0] }), rgb(255, 254, 250));
 });
 
@@ -106,7 +100,6 @@ test('white is white, and its number is the brightness', () => {
 });
 
 test('the first colour key wins, in today\'s order', () => {
-  // Break: the keys are read in another order, so a call naming two colours holds the other one.
   assert.deepEqual(colourOf({ color_temp_kelvin: 3000, rgb_color: [1, 2, 3], hs_color: [30, 100] }), kelvin(3000));
   assert.deepEqual(colourOf({ rgb_color: [1, 2, 3], hs_color: [30, 100] }), rgb(1, 2, 3));
   assert.deepEqual(colourOf({ hs_color: [30, 100], xy_color: [0.3, 0.3] }), rgb(255, 128, 0));
@@ -119,8 +112,6 @@ test('a colour key whose value cannot be read raises, as today', () => {
   }
 });
 
-// The targets.
-
 test('an entity list given as text is split on commas', () => {
   assert.deepEqual(reach({ entity_id: `${lampA1},${lampB1}` }), { lamps: [lampA1, lampB1], rooms: [] });
 });
@@ -130,7 +121,6 @@ test('an area reaches every lamp in it and names it whole', () => {
 });
 
 test('a device reaches the lamps its entities are', () => {
-  // Break: a call aimed at a device holds nothing, and the next tick takes the lamp back.
   const view = house(view => ({ ...view, devices: { ...view.devices, 'device-b1': [lampB1] } }));
   assert.deepEqual(reach({ device_id: 'device-b1' }, view), { lamps: [lampB1], rooms: [] });
 });
@@ -145,7 +135,7 @@ test('a call on a lamp\'s own bulb reaches the lamp', () => {
 });
 
 test('a Home Assistant group reaches its members, nested, without naming their room whole', () => {
-  // Today a room is named whole only by an area or a catalog group.
+  // A room is named whole only by an area or a catalog group.
   const view = house((view, states) => {
     states['group.upstairs'] = { state: 'on', attributes: { entity_id: [lampA1, 'group.inner'] } };
     states['group.inner'] = { state: 'on', attributes: { entity_id: [lampA2] } };
