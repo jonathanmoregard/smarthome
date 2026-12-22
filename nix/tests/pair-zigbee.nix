@@ -193,8 +193,11 @@ pkgs.testers.runNixOSTest {
         client.wait_until_succeeds(
             "grep -q 'Paired: IKEA' /tmp/pair-interrupted.out", timeout=60
         )
-        # A terminal delivers Ctrl-C to the whole foreground process group.
-        client.succeed("systemctl kill --signal=SIGINT pair-interrupted.service")
+        # A terminal delivers Ctrl-C once, to the whole foreground process group.
+        # `systemctl kill` would also hit the publish that cleanup starts.
+        client.succeed(
+            "kill -INT -- -$(systemctl show -p MainPID --value pair-interrupted.service)"
+        )
         status, out = wait_for_failed_unit("pair-interrupted")
         assert status == "130", f"exit {status}\n{out}"
         assert "Pairing closed." in out, out
