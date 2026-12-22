@@ -1,19 +1,7 @@
-# home-assistant-lan: the firewall half of the LAN path, exercised rather than
-# restated.
-#
-# `vm-home-server` pins the production interface literal and
-# `home-server-services` observes the listening sockets, but neither proves that
-# the rule the module emits actually admits traffic on the named interface and
-# refuses it everywhere else. That is the property the tailnet isolation rests
-# on, because Home Assistant binds the IPv4 wildcard and so answers on every
-# address it holds; only this rule separates the LAN from the tailnet.
-#
-# The server here carries two networks. `eth1` is named as the LAN interface,
-# `eth2` stands in for any other interface the host holds - the tailnet in
-# production. A client sits on each. Home Assistant itself is not started: its
-# bind address is covered by `home-server-services`, and what is under test is
-# the packet filter, so a stand-in listener on the same wildcard address keeps
-# this check fast.
+# home-assistant-lan: the firewall rule for the LAN path admits traffic on the
+# named interface and refuses it on every other. The server has eth1 as the
+# LAN and eth2 standing in for any other, a client on each, and a stand-in
+# listener on Home Assistant's wildcard address.
 #
 #   nix build --no-link .#checks.x86_64-linux.home-assistant-lan -L
 {
@@ -30,16 +18,14 @@ pkgsSystem.testers.runNixOSTest {
       {
         imports = [ ../modules/home-assistant.nix ];
 
-        # eth1 is the LAN; eth2 stands in for the tailnet side.
         virtualisation.vlans = [ 1 2 ];
 
         homeServer.homeAssistantLanInterface = "eth1";
 
         networking.firewall.enable = true;
 
-        # Home Assistant's own startup is covered elsewhere and is slow. The
-        # rule under test does not care which process answers, only that
-        # something is bound to the wildcard address as Home Assistant is.
+        # Home Assistant is slow to start, and the rule only needs something bound
+        # to the wildcard address.
         systemd.services.home-assistant.wantedBy = lib.mkForce [ ];
         systemd.services.stand-in-home-assistant = {
           wantedBy = [ "multi-user.target" ];
@@ -85,12 +71,9 @@ pkgsSystem.testers.runNixOSTest {
     port_rules = [line for line in rules.splitlines() if "--dport 8123" in line]
     assert port_rules, rules
     for line in port_rules:
-        # Shape, deliberately not identity: a rule without `-i` opens the port
-        # on every interface, the tailnet included, which is what
-        # `networking.firewall.allowedTCPPorts` produces. Asserting the
-        # interface *name* here would only restate this node's own setting and
-        # would still pass if the name were wrong; the reachability checks
-        # below are what establish that the right interface was named.
+        # Shape, not identity: a rule without -i opens the port on every
+        # interface. Matching this node's own interface name would only restate
+        # its setting; the reachability checks below prove the right one.
         assert " -i " in line, line
 
     server_lan_ip = server.succeed(
@@ -101,14 +84,12 @@ pkgsSystem.testers.runNixOSTest {
     ).strip()
     print(f"[diag] server lan={server_lan_ip} other={server_other_ip}")
 
-    # Reachable across the named interface.
     lan_client.wait_until_succeeds(
         f"curl -fsS --max-time 5 http://{server_lan_ip}:8123/ -o /dev/null", timeout=60
     )
 
-    # Refused across any other interface, even though the listener answers on
-    # the wildcard address and the port is open on the LAN. Were the rule
-    # emitted without an interface match, this would succeed.
+    # Refused across any other interface, though the listener answers on the
+    # wildcard address; a rule without an interface match would let this in.
     other_client.fail(
         f"curl -fsS --max-time 5 http://{server_other_ip}:8123/ -o /dev/null"
     )

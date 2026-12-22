@@ -16,9 +16,7 @@ RETAINED = {
     'wake_light_jonathan': 'Existing wake blueprint writes the wake helper; retain it.',
     'lighting_recover_failed_zigbee_commands': 'Existing infrastructure recovery ledger remains in HA.',
 }
-# Not bridged and not retained: the software candle these drove is gone. The
-# bulb firmware renders Candle now, so cutover disables these in HA rather
-# than pointing them at handlers that no longer exist.
+# Disabled in HA; these have no handler to bridge to.
 RETIRED = {
     'effects_candle_group_state': 'Fed the software candle group reconciliation; the bulb firmware renders Candle.',
     'effects_candle_membership': 'Started the software candle group reconciliation; the bulb firmware renders Candle.',
@@ -65,13 +63,9 @@ class ExportError(Exception):
     """An automation the export cannot bridge as it stands; the export stops, naming it, and writes nothing."""
 
 
-# The lamp change detector's own condition passes only a person's turn_on: the old scripts made no override of a
-# power-only call. The port reads a person's turn_off as a lamp switched off, and a toggle as each lamp it reaches
-# switched against what that lamp shows (src/adapter/codecs/inputs.ts), so the detector's bridges pass every person's
-# light call, turn_on, turn_off or toggle, whatever it targets: which lamps it reaches, and whether their rooms are the
-# port's, the port alone decides (src/adapter/live-rooms.ts, ownPart). The condition is parsed into its top-level `and`
-# terms and built again as a person's call, turn_on, turn_off or toggle, and the rest of its terms as they were (the
-# running-script check). A shape the export does not know stops it.
+# The detector's condition passes only a person's turn_on. The port also reads
+# turn_off and toggle and picks its own lamps and rooms, so the bridge rebuilds
+# the condition to pass all three, keeping its other top-level `and` terms.
 DETECTOR = 'lighting_schedule_lamp_change_detector'
 PERSON = 'trigger.event.context.user_id is not none'
 SERVICE = 'trigger.event.data.service'
@@ -148,14 +142,10 @@ def bridge(slug, original):
     return result
 
 
-# Room-by-room rollout. The old automations keep running and skip rooms whose
-# port switch input_boolean.ls_<room>_on_port is on; each rollout bridge is a
-# NEW automation (id + '_port') that forwards to the port only for those rooms.
-#
-# House-wide store writers get no rollout bridge: the old scripts stay the one
-# writer of the overlay store for every house-wide event, and the port renders
-# what they commit through the recovery bridge (within its 5 s period). A
-# second writer would commit every such event twice.
+# Rollout: the old automations skip rooms whose input_boolean.ls_<room>_on_port
+# is on, and each rollout bridge is a new automation (id + '_port') beside its
+# old one. House-wide store writers get none: the old scripts stay the overlay
+# store's one writer, since a second would commit every event twice.
 ROLLOUT_OLD_ONLY = {
     'lighting_schedule_override_store_writer': 'Commits the ls_override events the old automations fire; one writer for the overlay store.',
     'lighting_schedule_end_overrides': 'Expires overlays house-wide; the old scripts commit, the port renders from the store.',
@@ -175,7 +165,6 @@ def template(text):
 
 
 def rollout_bridge(slug, original, remotes):
-    """The bridge as a new automation beside the old one, acting only for rooms on the port."""
     if 'id' not in original:
         raise ValueError(f'{slug} has no id to derive the rollout id from')
     result = bridge(slug, original)

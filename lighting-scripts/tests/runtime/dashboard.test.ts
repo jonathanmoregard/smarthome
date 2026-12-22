@@ -11,10 +11,8 @@ import { syntheticHouse } from './fixtures/synthetic-house.ts';
 import type { Model, Msg } from '../../src/domain/update.ts';
 
 /**
- * The dashboard view (M3 Task 3): what the dashboard shows of the Model, the
- * block selectors, the mode switch and the live controls. The synthetic house
- * as in update-overlays.test.ts: day from 07:00, 220 at 4000 K; `room-a`'s own
- * cosy from 17:30; `room-b` is private.
+ * The synthetic house as in update-overlays.test.ts: day from 07:00, 220 at 4000 K; `room-a`'s own cosy from 17:30;
+ * `room-b` is private.
  */
 
 const at = (time: string): Instant => toInstant(Date.parse(`2026-09-21T${time}Z`) / 1000);
@@ -34,7 +32,6 @@ function view(model: Model, now: Instant) {
   return dashboardView(model, lightingState(model, now), now);
 }
 
-/** The house with these live controls in its config. */
 function withControls(model: Model, controls: readonly DashboardControl[]): Model {
   return { ...model, config: { ...model.config, controls: Object.fromEntries(controls.map(({ control, over }) => [control, over])) } };
 }
@@ -60,7 +57,6 @@ test('the mode mirror follows the mode overlay', () => {
 });
 
 test("a control shows the light of what it is over, the config's controls in their order", () => {
-  // Break: the view's controls come from anywhere but the config (the fourth argument it took before).
   const lamp = toDashboardControlId('control-lamp'), room = toDashboardControlId('control-room');
   const controls: DashboardControl[] = [{ control: lamp, over: { kind: 'lamp', lamp: lampA1 } }, { control: room, over: { kind: 'room', room: roomA } }];
   const shown = view(withControls(house(), controls), NOON).controls;

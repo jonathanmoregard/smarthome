@@ -208,8 +208,6 @@ class PortOnlyCheckpoints(unittest.TestCase):
                          (Difference(1, 60.0, 'checkpoint', 'checkpoint', None, 'present'),))
 
 
-# --- fade-off-to-on-gradual ------------------------------------------------------------------------------
-
 END = 218
 
 
@@ -287,8 +285,6 @@ class FadeOffToOn(unittest.TestCase):
         result = self.explained(*ramp([120, 60, 30]))
         self.assertEqual(fields(result), [('bulb_a', 'level')] * 3)
 
-
-# --- fade-into-candle-colour -----------------------------------------------------------------------------
 
 WARM = Rgb(255, 126, 0)   # the colour the reference's candle shows
 DAY = Kelvin(4505)
@@ -384,8 +380,6 @@ class FadeIntoCandle(unittest.TestCase):
         with self.assertRaises(ValueError):
             planckian_xy(1000)
 
-
-# --- the flow gate ---------------------------------------------------------------------------------------
 
 FLOW_START = datetime(2026, 11, 18, 12, tzinfo=LOCAL)
 

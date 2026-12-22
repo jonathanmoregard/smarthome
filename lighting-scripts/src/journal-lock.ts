@@ -4,17 +4,15 @@
  * after a reboot, is not taken for the owner.
  *
  * The lock is whole from the moment it exists: its text is written to a file of this process's own and linked into
- * place, which fails when a lock is there. A lock that does not read (an older port's, or a damaged one) is never
- * taken for left over: it is read again for a while, then the start stops naming it. A left-over lock is taken over
- * by moving it aside under a name of this process's own, which only one taker can do, then linking anew.
+ * place, which fails when a lock is there. A lock that does not read is never taken for left over: it is read again
+ * for a while, then the start stops naming it. A left-over lock is taken over by moving it aside under a name of this
+ * process's own, which only one taker can do, then linking anew.
  */
 import { link, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-/** Who holds a lock: the process, the boot it runs in and when the process started in that boot. */
 export type LockOwner = { pid: number; boot: string; start: string };
 
-/** A lock's text: the owner's process id, boot and start time, one line. */
 export function lockText(owner: LockOwner): string {
   return `${owner.pid} ${owner.boot} ${owner.start}\n`;
 }
@@ -65,10 +63,7 @@ export async function ownerOf(pid: number): Promise<LockOwner | undefined> {
   return start === undefined || start === '' ? undefined : { pid, boot: boot.trim(), start };
 }
 
-/**
- * Take the journal for this process. A lock whose owner runs stops this start; one whose owner has ended is taken
- * over. The answer gives the lock back.
- */
+/** A lock whose owner runs stops this start; one whose owner has ended is taken over. Returns the release. */
 export async function lockJournal(path: string): Promise<() => Promise<void>> {
   const lock = `${path}.lock`, own = await ownerOf(process.pid);
   if (own === undefined) throw new Error('This process cannot read its own start time from /proc');

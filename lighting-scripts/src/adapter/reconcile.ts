@@ -1,9 +1,6 @@
 /**
- * The reconciler (spec 5.3): make the bulbs and switches show the lighting
- * state. The domain says what each lamp should show; this decides what to
- * send to get the bulbs there, and the encoder turns a send into publishes.
- * The reconciler is also the effect manager: it starts the candle, stops it,
- * and starts it again after a level or colour change.
+ * The reconciler (spec 5.3): what to send to make the bulbs and switches show the lighting state, the candle's start,
+ * stop and restart included. The encoder turns the sends into publishes.
  *
  * A bulb is sent its target when the target differs from what it is believed
  * to show (what it was last sent), or, once that send has settled, from what
@@ -45,7 +42,7 @@ import type { Instant, Seconds } from '../domain/types/time.ts';
 import { instantOrThrow, secondsOrThrow } from '../domain/types/range.ts';
 import type { LightingState } from '../domain/lighting-state.ts';
 
-/** What a bulb reports: off, or on at a level and maybe a colour. The candle is not reported. */
+/** The candle is never reported. */
 export type ObservedLight = { power: 'off' } | { power: 'on'; level: Level; colour: Colour | undefined };
 /**
  * Does a settled bulb's report show the appearance? A bulb running the candle is checked for its power only: the
@@ -55,7 +52,6 @@ function reportsSettled(reported: ObservedLight, appearance: BulbAppearance): bo
   return runsCandle(appearance) ? reported.power === 'on' : reportsShowing(reported, appearance);
 }
 
-/** Does the report show the appearance's light, within the tolerances? A lamp with no colour leaves the bulb's colour out of it. */
 function reportsShowing(reported: ObservedLight, appearance: BulbAppearance): boolean {
   if (appearance.power === 'off' || reported.power === 'off') return appearance.power === reported.power;
   if (Math.abs(reported.level - appearance.level) > LEVEL_TOLERANCE) return false;
@@ -94,10 +90,9 @@ function chromaticity(rgb: RGB): readonly [number, number] {
   return total === 0 ? [0.3127, 0.3290] : [x / total, y / total];
 }
 
-/** A bulb in reach, with what it reports, or out of reach (switched off at the wall, or unknown). */
+/** Out of reach: switched off at the wall, or unknown. */
 export type ObservedBulb = { reach: 'unreachable' } | { reach: 'reachable'; light: ObservedLight };
 
-/** What the bulbs and switches report. Read from Home Assistant's states by `decodeObserved` (`./codecs/observed.ts`). */
 export type Observed = {
   bulbs: Record<BulbId, ObservedBulb>;
   switches: Record<SwitchId, Power | 'unreachable'>;
@@ -111,17 +106,14 @@ export type Observed = {
 export type BridgeState = 'connected' | 'disconnected' | 'unknown';
 
 /**
- * One thing to send: a bulb's light (`stopFirst`: it is leaving the candle,
- * or may run one from before), the candle's start alone on a bulb that
- * already shows the candle's light, or a switch's power. A bulb's send
- * carries the bulb's report as it was decided (`reported`).
+ * `stopFirst`: the bulb is leaving the candle, or may run one from before. `start` is the candle's start alone, on a
+ * bulb that already shows the candle's light. `reported` is the bulb's report when the send was decided.
  */
 export type Send =
   | { kind: 'bulb'; bulb: BulbId; appearance: BulbAppearance; over: Seconds; stopFirst: boolean; reported: ObservedLight }
   | { kind: 'start'; bulb: BulbId; appearance: LitAppearance; reported: ObservedLight }
   | { kind: 'switch'; switch: SwitchId; power: Power };
 
-/** A send's transition: a start alone has none. */
 function overOf(send: Extract<Send, { kind: 'bulb' | 'start' }>): Seconds {
   return send.kind === 'bulb' ? send.over : SWITCHED;
 }
@@ -130,12 +122,10 @@ function overOf(send: Extract<Send, { kind: 'bulb' | 'start' }>): Seconds {
 export const LEVEL_TOLERANCE = 2;
 /** A reported colour temperature this many kelvin from the target is the target: kelvin is sent as whole mireds. */
 export const KELVIN_TOLERANCE = 50;
-/** A reported RGB colour within this CIE 1931 xy distance of the target is the target. */
 export const XY_TOLERANCE = 0.01;
 /**
- * How long after a send's transition a report still may not show it. Measured live 2026-11-24 on the bedroom's bulbs
- * (one Zigbee2MQTT group): a report most often 1.1 s after the send, at worst 3.4 s, and a step's report can land
- * after the next step's send.
+ * How long after a send's transition a report may still not show it. Reports land most often 1.1 s after the send,
+ * at worst 3.4 s, and a step's report can land after the next step's send.
  */
 export const SETTLE_MARGIN: Seconds = secondsOrThrow(5);
 /**
@@ -144,10 +134,9 @@ export const SETTLE_MARGIN: Seconds = secondsOrThrow(5);
  */
 export const REPORT_WAIT: Seconds = secondsOrThrow(10);
 /**
- * The least time between two sends to a bulb: one within it is held, and made once it is over with the target as it is
- * then, so a remote's burst of presses makes one send at once and one at the end. A bulb is sent as one of its
- * Zigbee2MQTT group, and a group send is a network-wide broadcast, of which the coordinator takes only a few in a
- * window and refuses the rest (owner, 2026-11-24: the bulbs stay addressed as groups).
+ * The least time between two sends to a bulb: one within it is held and made when it is over, with the target as it
+ * is then, so a burst of remote presses makes one send at once and one at the end. Bulbs are sent as Zigbee2MQTT
+ * groups, and a group send is a network-wide broadcast, of which the coordinator takes only a few per window.
  */
 export const MIN_GAP: Seconds = secondsOrThrow(1);
 /** The fade of a change made at once, and of a bulb coming back on. */
@@ -156,9 +145,7 @@ export const MANUAL_FADE: Seconds = secondsOrThrow(0.2);
 export const SWITCHED: Seconds = secondsOrThrow(0);
 /** The fade of a light the candle's start follows. */
 export const EFFECT_START_FADE: Seconds = secondsOrThrow(0.4);
-/** The wait after a first failed send; it doubles with each failure after it. */
 export const RETRY_FIRST: Seconds = secondsOrThrow(1);
-/** The longest wait between two sends of a failing bulb. */
 export const RETRY_CAP: Seconds = secondsOrThrow(60);
 /** The failures in a row that park a bulb's send, or a write to Home Assistant. */
 export const MAX_ATTEMPTS = 5;
@@ -166,9 +153,9 @@ export const MAX_ATTEMPTS = 5;
 export const REAPPLY_LIMIT = 6;
 export const REAPPLY_WINDOW: Seconds = secondsOrThrow(600);
 /**
- * How long after its announce a bulb is sent its light: Zigbee2MQTT reads a bulb's state 2 s after its last announce
- * (2.13 `availability.js`, `retrieveState`) and republishes its cached report meanwhile, which after our send would
- * read as its answer; the bulb is also still rejoining (2026-12-19, the kitchen: sends within that window failed).
+ * How long after its announce a bulb is sent its light. Zigbee2MQTT reads a bulb's state 2 s after its last announce
+ * (`availability.js`, `retrieveState`) and meanwhile republishes its cached report, which after our send would read
+ * as its answer; the bulb is also still rejoining.
  */
 export const ANNOUNCE_HOLD: Seconds = secondsOrThrow(3);
 
@@ -307,12 +294,10 @@ export function newlyParked(before: Beliefs, after: Beliefs): BulbId[] {
   return entriesOf(after.bulbs).flatMap(([bulb, belief]) => belief.kind === 'parked' && before.bulbs[bulb]?.kind !== 'parked' ? [bulb] : []);
 }
 
-/** The switches parked in `after` that were not in `before`, each logged once as a bulb is. */
 export function newlyParkedSwitches(before: Beliefs, after: Beliefs): SwitchId[] {
   return entriesOf(after.switches).flatMap(([plug, sent]) => sent.kind === 'parked' && before.switches[plug]?.kind !== 'parked' ? [plug] : []);
 }
 
-/** The first retry due after `now`, if any bulb is being retried or any switch's send is still open. */
 export function nextRetry(beliefs: Beliefs, now: Instant): Instant | undefined {
   const due = [
     ...entriesOf(beliefs.bulbs).flatMap(([, belief]) => belief.kind === 'retrying' && belief.retryAt > now ? [belief.retryAt] : []),
@@ -324,27 +309,24 @@ export function nextRetry(beliefs: Beliefs, now: Instant): Instant | undefined {
 /**
  * A switch we sent `power`, first at `sentAt`, not yet seen to show it: `open`, sent `attempts` times and sent again
  * from `retryAt`; or `parked`, after {@link MAX_ATTEMPTS} sends it did not show, sent nothing more until its target
- * moves or Home Assistant is back. Only Home Assistant's report of the target ends it ({@link switchesSeen}).
+ * moves or Home Assistant is back. It ends when the switch shows `power` or the target leaves it ({@link switchesSeen}).
  */
 export type SwitchSent =
   | { kind: 'open'; power: Power; sentAt: Instant; attempts: Attempts; retryAt: Instant }
   | { kind: 'parked'; power: Power; sentAt: Instant };
 
 /**
- * Is a switch showing `power` its own button pressed? When it could be reached at the last look (one back from out of
- * reach is a return, sent its target as usual: Amendment 8.1), shows another power than that look, and no send of
- * ours is open. A switch differing from our open send has not switched yet, and is sent it again.
+ * A switch was pressed when it was in reach at the last look (one back from out of reach is a return, sent its
+ * target: Amendment 8.1), now shows another power, and we hold no send to it, open or parked.
  *
- * A switch's change is a live input: the host runs a turn on each of its events that shows another power than the
- * last look (`wantsTurn`, loop.ts), in the order Home Assistant sends them, so the last look is the one just before
- * the change. A switch is sent only a power it does not show, and power has two values, so a change under an open
- * send is to the power we sent: ours landing, which {@link switchesSeen} closes. No clock is compared: Home
- * Assistant's `last_changed` runs on its clock, not ours (closeout r3 B8). Accepted edge cases:
+ * The host runs a turn on each change of a switch's power, in Home Assistant's order, so the last look is the one
+ * just before it; a switch is sent only a power it does not show, so a change under an open send is ours landing. No
+ * clock is compared: `last_changed` runs on Home Assistant's clock. Accepted edge cases:
  * 1. Looks run together (Home Assistant out of reach, a turn that threw): our send, its landing and a press back all
- *    between two looks read as the switch not yet switched, and the press is sent back once.
+ *    read as not yet switched, and the press is sent back once.
  * 2. A press to the power of our open send, before ours lands, reads as ours landing: no hold is made.
- * 3. A press to the power of a superseded send, within its window ({@link landedLate}), is that send landing late, and
- *    is undone once, as today.
+ * 3. A press to a superseded send's power within its window ({@link landedLate}) reads as that send landing late, and
+ *    is undone once.
  */
 function switchPressed(was: Power | 'unreachable' | undefined, power: Power, sent: SwitchSent | undefined): boolean {
   if (was === undefined || was === 'unreachable') return false;
@@ -362,15 +344,12 @@ function switchAfter(before: SwitchSent | undefined, power: Power, now: Instant)
 export type Unexplained = { kind: 'switch pressed'; switch: SwitchId; power: Power } | { kind: 'bulb back on'; bulb: BulbId };
 
 /**
- * A switch send superseded: its target moved off its power before Home Assistant reported it. It may still land, so
- * until `until` the switch showing its power is that send landing late, not the plug's own button (close-out r4 A1).
+ * A switch send whose target moved off its power before Home Assistant reported it. It may still land, so until
+ * `until` the switch showing its power is that send landing late, not the plug's own button.
  */
 export type Superseded = { power: Power; until: Instant };
 
-/**
- * Whether a switch seen at `now` to have changed to `power` is the superseded send `sent` landing late: its power,
- * within its window by our clock (Home Assistant's `last_changed` runs on its own).
- */
+/** Compared by our clock: Home Assistant's `last_changed` runs on its own. */
 export function landedLate(sent: Superseded | undefined, power: Power, now: Instant): boolean {
   return sent !== undefined && sent.power === power && now <= sent.until;
 }
@@ -407,16 +386,12 @@ export function litByUs(before: Observed, after: Observed, beliefs: Beliefs): Bu
   });
 }
 
-/**
- * How long after its target moved a superseded switch send is still on its way: the longest the reconciler waits
- * between two sends to a switch that does not show its power ({@link RETRY_CAP}).
- */
+/** How long a superseded switch send may still land after its target moved: no less than any wait between sends. */
 const LATE_LANDING: Seconds = RETRY_CAP;
 
 /**
- * The beliefs without the switch sends that are over: one `observed` shows landed (the switch shows what we sent),
- * and one whose power the target has moved off (it may never have landed: {@link supersededAfter} keeps it on its way
- * for a while, and past that a change to its power is not ours).
+ * Drops the switch sends that are over: landed, or whose power the target moved off (it may never land;
+ * {@link supersededAfter} keeps it on its way for a while, and past that a change to its power is not ours).
  */
 export function switchesSeen(beliefs: Beliefs, observed: Observed, target: Readonly<Record<SwitchId, Power>>): Beliefs {
   return { ...beliefs, switches: Object.fromEntries(entriesOf(beliefs.switches).filter(([plug, sent]) =>
@@ -424,8 +399,8 @@ export function switchesSeen(beliefs: Beliefs, observed: Observed, target: Reado
 }
 
 /**
- * Whether `observed` shows a switch's send landed: the switch shows what we sent. A switch is sent only a power it does
- * not show, so showing it is the send's landing (or, before it, a press to that power: see {@link switchPressed}).
+ * A switch is sent only a power it does not show, so showing it is the send's landing (or a press to that power
+ * before it: {@link switchPressed}).
  */
 function landed(plug: SwitchId, sent: Pick<SwitchSent, 'power'>, observed: Observed): boolean {
   return observed.switches[plug] === sent.power;
@@ -444,7 +419,7 @@ export function supersededAfter(kept: Readonly<Record<SwitchId, Superseded>>, be
   return Object.fromEntries([...going, ...moved]);
 }
 
-/** What to send now to make the house show `target`. When to look again is the loop's: {@link nextRetry} after the sends. */
+/** When to look again is the loop's: {@link nextRetry} after the sends. */
 export function nextSends(target: LightingState, config: Config, observed: Observed, beliefs: Beliefs, now: Instant): Send[] {
   return nextPlan(target, config, observed, beliefs, now).sends;
 }
@@ -526,9 +501,6 @@ function runsCandle(appearance: BulbAppearance): boolean {
 function unknownSend(appearance: BulbAppearance, bulb: BulbInfo, reported: ObservedLight, full: (stopFirst: boolean) => Send,
   start: Send | undefined): Send | undefined {
   if (start !== undefined && runsCandle(appearance)) return reportsShowing(reported, appearance) ? start : full(false);
-  // The one exception to "a restart sends nothing a bulb already shows": a candle-firmware bulb under a normal lit
-  // target is sent the stop and its light even when its report shows that light, since a candle left running from
-  // before cannot be told from its report (its flicker hides in the level and colour).
   if (bulb.firmware === 'candle' && appearance.power === 'on') return full(true);
   return reportsShowing(reported, appearance) ? undefined : full(bulb.firmware === 'candle');
 }
@@ -585,7 +557,6 @@ function settlesAt(now: Instant, over: Seconds): Instant {
   return instantOrThrow(now + over + SETTLE_MARGIN);
 }
 
-/** When what failed `failures` times in a row (a bulb's send, a write) is tried again: {@link RETRY_FIRST} after the first, doubling up to {@link RETRY_CAP}. */
 export function retryAt(now: Instant, failures: number): Instant {
   return instantOrThrow(now + Math.min(RETRY_CAP, RETRY_FIRST * 2 ** (failures - 1)));
 }

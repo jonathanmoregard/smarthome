@@ -16,12 +16,9 @@ import type { LampOverlay } from '../../src/domain/lamp-overlays.ts';
 import type { RemoteAdjustment, RemoteOverlay } from '../../src/domain/remote.ts';
 
 /**
- * The overrides sensor's codec. The stored shapes are the ones today's writers
- * leave (`ls_commit` over the records of `ls_override_block`, the remote plan,
- * the native and dashboard controls and the mode toggle), as the existing
- * tests build them (`r4-commit`, `r4-remote-plan`, `native-control-effects`,
- * `r4-sara-mode`), with synthetic ids. `when` is ISO text; a channel's and an
- * adjustment's `updated` and a preset's `period_updated` are seconds.
+ * The overrides sensor's codec. The stored shapes are the ones the old
+ * scripts' writers leave, with synthetic ids. `when` is ISO text; a channel's
+ * and an adjustment's `updated` and a preset's `period_updated` are seconds.
  */
 const config = syntheticHouse().config;
 const sources = storeKeys(syntheticCatalog());
@@ -70,10 +67,7 @@ function partsOrThrow(overlay: LampOverlay | undefined): Extract<LampOverlay, { 
 const reencoded = (attributes: JsonObject) => encodeOverrides(decodeOverrides(attributes, sources), attributes, allRooms, config, sources);
 const assertKept = (attributes: JsonObject) => assert.equal(JSON.stringify(reencoded(attributes)), JSON.stringify(attributes));
 
-// The golden scenarios, each on the store its steps leave.
-
 test('person change: a fixed brightness and colour on one lamp, the room on', () => {
-  // Break: a constant claim is read as no part, or the room's saved power is not read.
   const state = decode({ [`channels:native:${lampA1}`]: nativeEntry('lamp', lampA1, { brightness: constant(90, 5), color: constant({ kelvin: 3000 }, 5) }, 5) },
     { power: { [roomA]: true } });
   assert.deepEqual(state.overlays.lamps, [{
@@ -87,7 +81,6 @@ test('person change: a fixed brightness and colour on one lamp, the room on', ()
 
 test('remote presses: an adjustment after brighter then dimmer', () => {
   // Brighter from the full range moves both bounds up, held at the top; dimmer moves both down again.
-  // Break: an adjustment field is read from the wrong stored key (anchor, updated, last, has_up).
   const value = { step_range: { min: -20, max: 20 }, adjustment: storedAdjustment(0, -20, 19, 12, 'down'), remote_valid_until: sec(600), remote_timing_revision: 0 };
   const state = decode({ 'channels:remote-a': inputEntry(value, 12) });
   assert.deepEqual(state.overlays.remotes, [{
@@ -97,24 +90,21 @@ test('remote presses: an adjustment after brighter then dimmer', () => {
 });
 
 test('remote presses: the room off after the power toggle', () => {
-  // Break: a saved false is read as on, or as absent.
   assert.deepEqual(decode({}, { power: { [roomA]: false } }).overlays.roomPower, { [roomA]: 'off' });
 });
 
 test('remote presses: nothing after reset', () => {
-  // The reset clears the room's entries; its saved power stays, as today's clear_room leaves it.
-  // Break: an empty store decodes to some overlay.
+  // The reset clears the room's entries; its saved power stays, as the old scripts' clear_room leaves it.
   const state = decode({}, { power: { [roomA]: false } });
   assert.deepEqual([state.overlays.remotes, state.overlays.lamps, state.overlays.blocks], [[], [], {}]);
 });
 
 test('remote presses: the mode overlay after the mode press', () => {
-  // Break: the mode entry's presence is not read, or its since is not its when.
   assert.deepEqual(decode({ 'mode:sara': { ...modeEntry(20), via: 'remote' } }).modeOverlay, { active: true, since: at(20) });
 });
 
 test('dashboard block: the house and each room hold night; clear all leaves none', () => {
-  // Break: a room's block entry lands on the house, or a capitalised block is not read.
+  // `Night`: a capitalised block reads too.
   const held = decode({ 'block:house': blockEntry('house', 'night', 3), [`block:${roomA}`]: blockEntry(roomA, 'night', 3), [`block:${roomB}`]: blockEntry(roomB, 'Night', 3) });
   assert.deepEqual(held.overlays.blocks, { house: { block: 'night', since: at(3) }, [roomA]: { block: 'night', since: at(3) }, [roomB]: { block: 'night', since: at(3) } });
   assert.deepEqual(decode({}).overlays.blocks, {});
@@ -126,7 +116,6 @@ test('mode toggle: active with its since, then inactive', () => {
 });
 
 test('range save: a bright rule on the switch', () => {
-  // Break: the profile is read from the wrong key, or a bright rule is read as custom.
   assert.deepEqual(decode({}, { switch_ranges: { [plugA]: { profile: 'bright' } } }).switchRanges, { [plugA]: { kind: 'bright' } });
 });
 
@@ -135,10 +124,7 @@ test('restart: decoding twice from the same attributes gives equal state', () =>
   assert.deepEqual(decodeOverrides(structuredClone(attributes), sources), decodeOverrides(attributes, sources));
 });
 
-// Parts no golden scenario covers.
-
 test("a dashboard control's candle on one lamp", () => {
-  // Break: the candle is read as a brightness or colour kind, or the control's id is lost.
   const value = { channels: { brightness: candleClaim('ui:control-a:Candle', 8), color: candleClaim('ui:control-a:Candle', 8) }, selection: 'Candle' };
   assert.deepEqual(decode({ 'channels:ui:control-a': uiEntry('control-a', 'lamp', lampA1, value, 8) }).overlays.lamps, [{
     kind: 'parts', over: { kind: 'lamp', lamp: lampA1 }, from: { kind: 'dashboard', control: toDashboardControlId('control-a') }, since: at(8),
@@ -147,7 +133,6 @@ test("a dashboard control's candle on one lamp", () => {
 });
 
 test('a candle keeps the brightness it runs at: its intensity, else the fixed value kept under it', () => {
-  // Carry-over 1. Break: the candle drops the level it runs at, or reads the underlying over the intensity.
   const withIntensity = nativeEntry('lamp', lampA1, { brightness: candleClaim('native:x:Candle', 9, { intensity: 150, underlying: constant(40, 2) }) }, 9);
   const underOnly = nativeEntry('lamp', lampA1, {
     brightness: candleClaim('native:x:Candle', 9, { underlying: constant(40, 2) }),
@@ -162,8 +147,7 @@ test('a candle keeps the brightness it runs at: its intensity, else the fixed va
 });
 
 test("today's dashboard Normal light: the held level and colour, and the normal light over a candle", () => {
-  // Carry-over 1: the pick saves fixed values. They decode as fixed parts; the saved pick also ends a candle.
-  // Break: the held values are lost, or the pick does not end the candle the lamp ran.
+  // The pick saves fixed values. They decode as fixed parts; the saved pick also ends a candle.
   const value = { channels: { brightness: constant(120, 6), color: constant({ kelvin: 2700 }, 6) }, selection: 'Normal light' };
   const overlay = partsOrThrow(decode({ 'channels:ui:control-n': uiEntry('control-n', 'lamp', lampA1, value, 6) }).overlays.lamps[0]);
   assert.deepEqual([overlay.brightness, overlay.colour, overlay.effect], [
@@ -171,14 +155,12 @@ test("today's dashboard Normal light: the held level and colour, and the normal 
 });
 
 test("a person's reset to normal light, marked as the pick, ends a candle as the dashboard pick does", () => {
-  // Review item 1. Break: only a dashboard entry's marker is read, so a person's reset leaves an older candle running.
   const value = { channels: { brightness: constant(120, 6), color: constant({ kelvin: 2700 }, 6) }, selection: 'Normal light' };
   const [overlay] = decode({ [`channels:native:${lampA1}`]: { ...nativeEntry('lamp', lampA1, {}, 6), value } }).overlays.lamps;
   assert.deepEqual([overlay?.from, partsOrThrow(overlay).effect], [{ kind: 'person' }, { kind: 'normal', at: at(6) }]);
 });
 
 test('a candle preset over an old channels record (legacy_channels) runs no candle and claims no input, as the resolver reads it', () => {
-  // Review item 4. Break: the candle is read although today's resolver emits no candle or selection_input claim for it.
   const selectionInput = storedAdjustment(2, -18, 20, 50, 'up');
   const value = {
     selection: 'Candle', adjustment: selectionInput, selection_input: selectionInput, selection_updated: sec(55),
@@ -192,7 +174,6 @@ test('a candle preset over an old channels record (legacy_channels) runs no cand
 });
 
 test("an adjustment anchored on day or cosy follows the remote's held period, as the resolver reads it", () => {
-  // Review item 6. Break: the saved anchor is kept where today's reader swaps in `period`.
   const read = (anchor: JsonValue, period: JsonValue | undefined) => {
     const value = { adjustment: { ...storedAdjustment(1, -19, 20, 3, 'up'), anchor }, ...period === undefined ? {} : { period } };
     return decode({ 'channels:remote-a': inputEntry(value, 3) }).overlays.remotes[0]?.adjustment?.from;
@@ -205,7 +186,6 @@ test("an adjustment anchored on day or cosy follows the remote's held period, as
 });
 
 test('the candle preset remembers the day preset it left', () => {
-  // Break: the remembered day loses its time, or the candle drops the day block it holds.
   const selectionInput = storedAdjustment(3, -17, 20, 50, 'up');
   const value = {
     step_range: { min: -20, max: 20 }, selection: 'Candle', adjustment: selectionInput,
@@ -218,7 +198,6 @@ test('the candle preset remembers the day preset it left', () => {
 });
 
 test('a candle preset whose stored period is not day or cosy holds no block', () => {
-  // Carry-over 2. Break: night (or garbage) is read as a held block.
   for (const period of ['night', 'Day', 7, null] as JsonValue[]) {
     const [overlay] = decode({ 'channels:remote-a': inputEntry({ selection: 'Candle', period, period_updated: sec(4), selection_updated: sec(5) }, 5) }).overlays.remotes;
     assert.deepEqual(overlay?.preset, { choice: 'candle', since: at(5), adjustment: undefined, block: undefined }, JSON.stringify(period));
@@ -230,7 +209,6 @@ test('a block held over one room only', () => {
 });
 
 test('two overlays on one lamp keep their own times', () => {
-  // Break: the two entries are merged, or one takes the other's times.
   const overrides = {
     'channels:ui:control-a': uiEntry('control-a', 'lamp', lampA1, { channels: { brightness: candleClaim('ui:control-a:Candle', 30), color: candleClaim('ui:control-a:Candle', 30) } }, 30),
     [`channels:native:${lampA1}`]: nativeEntry('lamp', lampA1, { brightness: constant(90, 35) }, 35),
@@ -241,14 +219,13 @@ test('two overlays on one lamp keep their own times', () => {
 });
 
 test("a person's change of a whole room is one room overlay", () => {
-  // Break: a room entry is read as a lamp, or split per lamp.
   const lamps = decode({ [`channels:native:room:${roomA}`]: nativeEntry('room', roomA, { brightness: constant(60, 2) }, 2) }).overlays.lamps;
   assert.deepEqual(lamps.map(overlay => [overlay.over, overlay.from]), [[{ kind: 'room', room: roomA }, { kind: 'person' }]]);
 });
 
 // Round trip: the old scripts read what the port writes.
 
-/** One overlay of each kind and every attribute the overrides sensor holds, as today's writers leave them. */
+/** One overlay of each kind and every attribute the overrides sensor holds, as the old scripts' writers leave them. */
 function fullStore(): JsonObject {
   const selectionInput = storedAdjustment(3, -17, 20, 50, 'up');
   return {
@@ -285,12 +262,10 @@ function fullStore(): JsonObject {
 }
 
 test('a store with one overlay of each kind encodes back exactly', () => {
-  // Break: any encoder rewrites an entry or attribute it decoded unchanged.
   assertKept(fullStore());
 });
 
 test('after one change to one overlay, only that overlay\'s stored fields differ', () => {
-  // Break: a change rewrites other entries, or rewrites fields of the changed one it did not change.
   const found = fullStore();
   const state = decodeOverrides(found, sources);
   const changed: OverridesState = { ...state, overlays: { ...state.overlays, blocks: { ...state.overlays.blocks, [roomA]: { block: 'day', since: at(14) } } } };
@@ -303,8 +278,6 @@ test('after one change to one overlay, only that overlay\'s stored fields differ
 });
 
 test('a stored overlay of a room that is not live, and one over the house, are left exactly as found', () => {
-  // Review Focus 4, M6 T1. Break: the encoder drops or rewrites an overlay of a room the old scripts still drive, or a
-  // house-wide one they commit while any room is theirs (the rollout's one writer per part).
   const found = fullStore();
   const state = decodeOverrides(found, sources);
   const cleared: OverridesState = { ...state, overlays: { blocks: {}, remotes: [], lamps: [], roomPower: {}, switches: {} }, modeOverlay: { active: false } };
@@ -319,7 +292,7 @@ test('a stored overlay of a room that is not live, and one over the house, are l
 });
 
 test('attributes the Model does not own are left exactly as found', () => {
-  // Review Focus 4: key order included. Break: a bookkeeping attribute is dropped, rewritten or moved.
+  // Key order included.
   const found = fullStore();
   const state = decodeOverrides(found, sources);
   const written = encodeOverrides({ ...state, modeOverlay: { active: false } }, found, allRooms, config, sources);
@@ -331,13 +304,13 @@ test('attributes the Model does not own are left exactly as found', () => {
 });
 
 test("the Model's overlays written into an empty store decode back to the same overlays", () => {
-  // Every overlay of the synthetic house, including the combinations no writer makes today (a level hold newer than
-  // a candle, a Normal over a room). Break: an encoder writes a part the decoder reads back differently.
+  // Every overlay of the synthetic house, including combinations the old writers never make (a level hold newer than
+  // a candle, a Normal over a room).
   const house = syntheticHouse();
   const state: OverridesState = { overlays: house.overlays, modeOverlay: house.modeOverlay, switchRanges: house.switchRanges, rangeDefaults: house.rangeDefaults, plantOverrides: house.plantOverrides };
   const written = encodeOverrides(state, {}, allRooms, config, sources);
   assert.deepEqual(decodeOverrides(written, sources), state);
-  // A candle older than both parts runs from the level's time (review item 3); what is written then reads back as itself.
+  // A candle older than both parts runs from the level's time; what is written then reads back as itself.
   const level = { ...partsOrThrow(state.overlays.lamps[1]), effect: { kind: 'candle', at: at(30) } } satisfies LampOverlay;
   const mixed: OverridesState = { ...state, overlays: { ...state.overlays, lamps: [level] } };
   const fromLevel = { ...level, effect: { kind: 'candle', at: at(35) } } satisfies LampOverlay;
@@ -347,8 +320,7 @@ test("the Model's overlays written into an empty store decode back to the same o
 });
 
 test("the normal light is written as today's reset writes it: both channels held as constants, and the pick's name", () => {
-  // Review items 1 and 2. Break: the normal light is written as `Normal light` effect claims, which today's resolver reads as
-  // an invalid source (the effect names no channels), or a person's reset is written without the marker that reads it back.
+  // The old resolver reads a `Normal light` effect claim as an invalid source: that effect names no channels.
   const schedule = (minute: number) => ({ kind: 'schedule', at: at(minute) }) as const;
   const person: LampOverlay = { kind: 'parts', over: { kind: 'lamp', lamp: lampA1 }, from: { kind: 'person' }, since: at(7),
     brightness: { kind: 'fixed', brightness: toBrightness(120), at: at(7) }, colour: schedule(7), effect: { kind: 'normal', at: at(7) } };
@@ -366,8 +338,6 @@ test("the normal light is written as today's reset writes it: both channels held
 });
 
 test('a candle older than both its parts runs at the new level, which the old resolver reads as its intensity', () => {
-  // Review item 3. Break: the new level is kept as an underlying newer than the candle, which today's resolver drops,
-  // so the lamp runs the candle at the stale level.
   const overlay: LampOverlay = { kind: 'parts', over: { kind: 'lamp', lamp: lampA1 }, from: { kind: 'person' }, since: at(35),
     brightness: { kind: 'fixed', brightness: toBrightness(90), at: at(35) }, colour: { kind: 'fixed', colour: kelvin(3000), at: at(36) },
     effect: { kind: 'candle', at: at(30) } };
@@ -381,7 +351,7 @@ test('a candle older than both its parts runs at the new level, which the old re
 });
 
 test('a preset change clears the old channels record the remote kept (legacy_channels), as the remote plan does', () => {
-  // Review item 4. Break: legacy_channels is kept, and today's resolver then drops the candle the Model chose.
+  // A kept legacy_channels makes the old resolver drop the candle the Model chose.
   const value = { step_range: { min: -20, max: 20 }, selection: 'Candle', selection_updated: sec(55), legacy_channels: { brightness: constant(80, 20) } };
   const found = { overrides: { 'channels:remote-a': inputEntry(value, 55) } };
   const state = decodeOverrides(found, sources);
@@ -394,7 +364,6 @@ test('a preset change clears the old channels record the remote kept (legacy_cha
 });
 
 test('a new overlay is written as today\'s writers write it', () => {
-  // Break: a new entry misses a field the old scripts read (kind, scope, target, when, via) or gets the wrong key.
   const state: OverridesState = {
     ...decodeOverrides({}, sources),
     overlays: {
@@ -416,13 +385,12 @@ test('a new overlay is written as today\'s writers write it', () => {
   assert.deepEqual(written.power, { [roomA]: false });
 });
 
-// A person's off (owner, 2026-11-23): a new stored shape, the native record with no channel claims and `power: off`.
+// A person's off: the native record with no channel claims and `power: off`.
 
 const offOver = (over: LampOverlay['over'], from: LampOverlay['from'], minute: number): LampOverlay => ({ kind: 'off', over, from, since: at(minute) });
 
 test("a person's off and a dashboard control's off are written as a record that claims no channel, and read back", () => {
-  // The record claims no channel, so the old resolver gives it no part. Break: the off is not written, is written
-  // with a channel claim the old scripts read as a light, or reads back as a lamp overlay with no parts.
+  // The record claims no channel, so the old resolver gives it no part.
   const lamps = [
     offOver({ kind: 'lamp', lamp: lampA1 }, { kind: 'person' }, 3),
     offOver({ kind: 'room', room: roomB }, { kind: 'person' }, 4),
@@ -440,8 +408,7 @@ test("a person's off and a dashboard control's off are written as a record that 
 });
 
 test("an off over a person's light replaces it in place, and a light over an off replaces the off", () => {
-  // Carry-over 1.5: one person overlay per lamp or room. Break: the old channels stay claimed under the off, or the
-  // `power: off` stays under the new light.
+  // One person overlay per lamp or room.
   const found = { overrides: { [`channels:native:${lampA1}`]: nativeEntry('lamp', lampA1, { brightness: constant(90, 3) }, 3) } };
   const off: OverridesState = { ...decodeOverrides(found, sources), overlays: { ...decodeOverrides(found, sources).overlays,
     lamps: [offOver({ kind: 'lamp', lamp: lampA1 }, { kind: 'person' }, 6)] } };
@@ -457,8 +424,7 @@ test("an off over a person's light replaces it in place, and a light over an off
 });
 
 test("an off whose record has claims again (today's ls_commit merged a light onto its key) reads as that light", () => {
-  // Old ls_commit writes `{...old.value, channels}`, so `power: off` survives under the new claims.
-  // Break: the record still reads as off and its claims are dropped.
+  // The old scripts' ls_commit writes `{...old.value, channels}`, so `power: off` survives under the new claims.
   const raw = nativeEntry('lamp', lampA1, { brightness: constant(90, 7) }, 7);
   const overrides = { [`channels:native:${lampA1}`]: { ...raw, value: { ...(raw.value as JsonObject), power: 'off' } } };
   const lamps = decode(overrides).overlays.lamps;
@@ -468,7 +434,6 @@ test("an off whose record has claims again (today's ls_commit merged a light ont
 });
 
 test('a stored power that is not off is garbage: the record reads as the light its channels claim', () => {
-  // Recover-not-raise (owner, 2026-11-21). Break: a garbage power raises, drops the record, or reads as an off.
   for (const power of ['on', 'dim', 0, null, ['off'], { off: true }] as JsonValue[]) {
     const raw = nativeEntry('lamp', lampA1, { brightness: constant(90, 3) }, 3);
     const overrides = { [`channels:native:${lampA1}`]: { ...raw, value: { ...(raw.value as JsonObject), power } } };
@@ -490,7 +455,7 @@ test('an overrides attribute that is not a mapping holds no overlays', () => {
 });
 
 test('a when that is not a date is the epoch, so the next reset ends it', () => {
-  // Today's as_timestamp(when, 0): numbers included.
+  // As the old scripts' as_timestamp(when, 0), numbers included.
   for (const when of ['soon', 1_790_000_000, null, ['x']] as JsonValue[]) {
     const overrides = { [`block:${roomA}`]: { ...blockEntry(roomA, 'night', 1), when } };
     assert.deepEqual(decode(overrides).overlays.blocks[roomA], { block: 'night', since: EPOCH }, JSON.stringify(when));
@@ -533,7 +498,6 @@ test('a step range that is not an ordered pair inside -20..20 is the default', (
 });
 
 test('an effect name that is not Candle is the schedule\'s effect', () => {
-  // Review Focus 1: a saved Breathe shows the normal light.
   for (const effect of ['Breathe', 'Colour loop', 'Sparkle']) {
     const overrides = { [`channels:native:${lampA1}`]: nativeEntry('lamp', lampA1, { brightness: { ...candleClaim('native:x', 2), effect } }, 2) };
     assert.deepEqual(partsOrThrow(decode(overrides).overlays.lamps[0]).effect, { kind: 'schedule', at: at(2) }, effect);
@@ -550,7 +514,7 @@ test('a custom range whose bounds are not an ordered pair in 0..100 gives the sw
 });
 
 test('a custom bound saved as a boolean passes the same check and encodes back as found', () => {
-  // Today's `is number` admits booleans as 0 and 1.
+  // The old scripts' `is number` admits booleans as 0 and 1.
   const extra = { switch_ranges: { [plugA]: { profile: 'custom', min: false, max: 60 } } };
   assert.deepEqual(decode({}, extra).switchRanges, { [plugA]: { kind: 'custom', range: toPercentRange(0, 60) } });
   assertKept({ overrides: {}, ...extra });
@@ -594,10 +558,9 @@ test('an entry of no known shape is not in the Model and is kept as found', () =
   assertKept({ overrides });
 });
 
-// A remote's overlay is the remote's (amendment 5.2); the key it is saved under names the remote's source.
+// A remote's overlay is the remote's; the key it is saved under names the remote's source.
 
 test('a remote overlay is the remote the catalog lists under its source, and is saved back under that source', () => {
-  // Break: the source's text is read as the remote's id, or the overlay is written under the remote's id.
   const catalog = storeKeys(parseCatalog({ remotes: { [roomA]: { device_id: 'device-x', source: 'source-x' } } }));
   const found = { overrides: { 'channels:source-x': inputEntry({ step_range: { min: -20, max: 20 } }, 12, 'source-x') } };
   const state = decodeOverrides(found, catalog);
@@ -608,20 +571,19 @@ test('a remote overlay is the remote the catalog lists under its source, and is 
 });
 
 test('an overlay saved under a source no remote of the catalog has takes no part, and stays as found', () => {
-  // Break: the orphan is given a made-up remote, or dropped from the store when the Model writes.
   const overrides = { 'channels:gone': inputEntry({ step_range: { min: -20, max: 20 } }, 12, 'gone') };
   assert.deepEqual(decode(overrides).overlays.remotes, []);
   assertKept({ overrides });
 });
 
 test('two remotes the catalog lists under one source are refused', () => {
-  // One source is one overlay key, so the two remotes would share an overlay. Break: the second silently wins.
+  // One source is one overlay key, so the two remotes would share an overlay.
   const twice = parseCatalog({ remotes: { a: { device_id: 'device-a', source: 'shared' }, b: { device_id: 'device-b', source: 'shared' } } });
   assert.throws(() => storeKeys(twice), /source shared/);
 });
 
 test("the mode's entry is the one the catalog's mode names, and it is written under that name", () => {
-  // M5 carry-over: the mode's name is the household's, so the code names none. Break: a key or a target built in.
+  // The mode's name is the household's, so the code names none.
   const evening = storeKeys(parseCatalog({ mode: 'evening' }));
   const stored = { kind: 'mode', target: 'evening', value: 'on', ...stamped(7, 'app') };
   assert.deepEqual(decodeOverrides({ overrides: { 'mode:evening': stored } }, evening).modeOverlay, { active: true, since: at(7) });
@@ -637,7 +599,6 @@ const configWithPlantA = { ...config, switches: { ...config.switches, [plantA]: 
 const plantsHeld = { handSwitches: { [plantA]: { power: 'on' as const, since: at(30) } }, allOff: { since: at(40) } };
 
 test('the stored plant overrides are read', () => {
-  // Break: either attribute is not read, or a key is read under the wrong id.
   const read = decodeOverrides({ plant_hand_switches: { [plantA]: { power: 'off', when: iso(10) } }, plant_all_off: { held: { when: iso(20) } } }, sources);
   assert.deepEqual(read.plantOverrides, { handSwitches: { [plantA]: { power: 'off', since: at(10) } }, allOff: { since: at(20) } });
 });
@@ -647,14 +608,12 @@ test('a sensor from before plant lights holds none', () => {
 });
 
 test('garbage in a stored plant override is dropped, never raised', () => {
-  // Break: a bad power, a bad when or a non-mapping raises, or is read as an override.
   const read = decodeOverrides({ plant_hand_switches: { [plantA]: { power: 'dim', when: iso(10) }, 'switch.plant_b': 7 }, plant_all_off: { held: { when: 12 } } }, sources);
   assert.deepEqual(read.plantOverrides, NO_PLANT_OVERRIDES);
   assert.deepEqual(decodeOverrides({ plant_hand_switches: 'x', plant_all_off: [] }, sources).plantOverrides, NO_PLANT_OVERRIDES);
 });
 
 test('the plant overrides are written and read back, and nothing else moves', () => {
-  // Break: a plant override is written into an attribute the old scripts read.
   const found = fullStore();
   const state = { ...decodeOverrides(found, sources), plantOverrides: plantsHeld };
   const written = encodeOverrides(state, found, allRooms, configWithPlantA, sources);
@@ -663,7 +622,6 @@ test('the plant overrides are written and read back, and nothing else moves', ()
 });
 
 test('a released all-off and hand switch are removed from the sensor', () => {
-  // Break: a released override stays in the sensor and is read again after a restart.
   const found = fullStore();
   const state = decodeOverrides(found, sources);
   const held = encodeOverrides({ ...state, plantOverrides: plantsHeld }, found, allRooms, configWithPlantA, sources);
@@ -673,7 +631,6 @@ test('a released all-off and hand switch are removed from the sensor', () => {
 });
 
 test('unchanged plant overrides keep the stored bytes', () => {
-  // Break: an entry that reads back as the Model holds it is rewritten.
   const found = fullStore();
   const stored = { ...found, plant_all_off: { held: { when: iso(40), note: 'kept' } } };
   const state = { ...decodeOverrides(found, sources), plantOverrides: { handSwitches: {}, allOff: { since: at(40) } } };
@@ -683,14 +640,12 @@ test('unchanged plant overrides keep the stored bytes', () => {
 // `plant_switch_off`: derived from the dashboard view, written by the port, never read back.
 
 test('each plant light\'s switch-off is written as ISO text, and a light with none is left out', () => {
-  // Break: an instant is written as a number, or a light with no switch-off is written with a stand-in.
   const plantB = id.switch('switch.plant_b');
   assert.deepEqual(encodePlantSwitchOff({ [plantA]: at(10), [plantB]: undefined }), { [plantA]: iso(10) });
   assert.deepEqual(encodePlantSwitchOff({}), {});
 });
 
 test('the stored switch-off times are no part of the state read', () => {
-  // Break: the derived attribute is read back as stored state, so a stale time outlives the Model.
   const found = { ...fullStore(), plant_switch_off: { [plantA]: iso(10) } };
   assert.deepEqual(decodeOverrides(found, sources), decodeOverrides(fullStore(), sources));
 });

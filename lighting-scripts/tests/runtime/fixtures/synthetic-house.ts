@@ -1,21 +1,4 @@
-/**
- * The synthetic house: a small, invented house as a `Model`, the one every
- * later test of the redesign builds on. Its names are made up; nothing here
- * comes from a real house.
- *
- * Two rooms, `room-b` private; `room-a` has its own timing and light for the
- * cosy block, a light that runs the candle, while its day block follows the
- * house's plain colour. Three lamps, `light.lamp_a1` with a candle bulb and a stock bulb. One
- * switch, `switch.plug_a`, with a custom range. A remote in `room-a` and one in no room.
- *
- * Overlays: night held over `room-a`; `remote-a` brighter by three and moved
- * from day onto the candle, so it holds the day block and remembers day, with
- * a chord in progress; on `light.lamp_a1` a dashboard control's candle with the
- * schedule's colour, then a person's newer fixed brightness and colour, which
- * leave the candle running at them; a dashboard control's Normal over
- * `room-a` (both parts handed back to the schedule), whose cosy block runs the candle; `room-b` switched off; the mode
- * overlay active.
- */
+/** The synthetic house: a small, invented house as a `Model`, which most tests build on. */
 import type { BlockSchedule, Config, Room, RoomBlock } from '../../../src/domain/config.ts';
 import type { RoomId } from '../../../src/domain/types/ids.ts';
 import type { EffectName } from '../../../src/domain/effect.ts';
@@ -174,20 +157,17 @@ export function syntheticHouse(): Model {
 }
 
 /*
- * The same house as Home Assistant stores it: the helpers, the registry's
- * rooms and labels, the catalog, the overrides sensor, the remote helpers and
- * the lamp profile stores, each in the shape today's writers leave it. The
- * Model codecs decode this into `syntheticHouse()`.
+ * The same house as Home Assistant stores it, each part in the shape its writers
+ * leave it. The Model codecs decode this into `syntheticHouse()`.
  */
 
-/** An instant as today's writers stamp `when`: ISO text. */
+/** An instant as the writers stamp `when`: ISO text. */
 const iso = (minutesAfter: number) => new Date(at(minutesAfter) * 1000).toISOString();
 const helper = (state: string, attributes: JsonObject = {}): EntityState => ({ state, attributes });
 
 /** `bulb-a1` has reported our candle build; the other bulbs reported nothing, so they are stock. */
 export const SYNTHETIC_FIRMWARE: KnownFirmware = { [toBulbId('bulb-a1')]: 'candle' };
 
-/** The catalog: the three lamps and their bulbs, the two remotes and the mode. */
 export function syntheticCatalog(): Catalog {
   return parseCatalog({
     members: { [lampA1]: ['bulb-a1', 'bulb-a2'], [lampA2]: ['bulb-a3'], [lampB1]: ['bulb-b1'] },
@@ -196,7 +176,7 @@ export function syntheticCatalog(): Catalog {
   });
 }
 
-/** The stored overlays: each one the shape `ls_commit` leaves after today's writer of its kind. */
+/** The stored overlays, each in the shape `ls_commit` leaves for its kind. */
 const storedOverrides: JsonObject = {
   [`block:${roomA}`]: { kind: 'block', target: roomA, value: 'night', when: iso(10), created: iso(10), who: null, via: 'app' },
   [`channels:${sourceA}`]: {
@@ -244,7 +224,6 @@ const storedOverrides: JsonObject = {
   'mode:sara': { kind: 'mode', target: 'sara', value: 'on', when: iso(60), created: iso(60), who: null, via: 'remote' },
 };
 
-/** The house's helpers, registry and labels, the overrides sensor and the remote and lamp stores. */
 export function syntheticSource(): ConfigSource {
   const states: Record<string, EntityState> = {
     'input_datetime.ls_house_day_start': helper('07:00:00'),

@@ -1,14 +1,7 @@
 /**
- * Fake bulbs for the reconciler tests: each bulb's power, level, colour and
- * firmware effect, moved by the publishes it receives the way the candle
- * firmware moves them. A level or an On command ends a running candle; Off
- * ends it too. A publish can be dropped, as a lost Zigbee message is, or
- * fail, as a publish Home Assistant refuses does: the bulb never gets it and
- * the sender is told. A bulb's wall power can be cut and restored: it comes
- * back showing what it showed, without the candle.
- *
- * What a bulb reports is its power, level and colour, never its effect: the
- * firmware does not report the candle.
+ * Fake bulbs for the reconciler tests, moved by the publishes they receive the way
+ * the candle firmware moves them: a level, On or Off ends a running candle. A bulb
+ * reports power, level and colour, never its effect.
  */
 import type { BulbGroups } from '../../src/adapter/codecs/bulb-groups.ts';
 import type { Publish } from '../../src/adapter/encode.ts';
@@ -22,7 +15,6 @@ import { toKelvin, toColourChannel, toLevel } from '../../src/adapter/codecs/ids
 export type FakeLight = { power: 'off' } | { power: 'on'; level: Level; colour: Colour | undefined; effect: 'none' | 'candle' };
 export type FakeBulb = { reach: 'unreachable' } | { reach: 'reachable'; light: FakeLight };
 
-/** A lit bulb as a test writes it. */
 export function lit(level: number, colour: Colour | undefined, effect: 'none' | 'candle' = 'none'): FakeLight {
   return { power: 'on', level: toLevel(level), colour, effect };
 }
@@ -91,7 +83,6 @@ export class FakeBulbs {
     this.bulbs.set(bulb, shown);
   }
 
-  /** What the bulbs and switches report, as the reconciler observes them. */
   observed(bridge: BridgeState = 'connected'): Observed {
     const bulbs: Record<BulbId, ObservedBulb> = {};
     for (const [bulb, shown] of this.bulbs) bulbs[bulb] = reported(shown);
@@ -120,7 +111,6 @@ function rgbOf(text: string): Colour {
   return { kind: 'rgb', rgb: { red, green, blue } };
 }
 
-/** A bulb's report: its power, level and colour; the effect is not reported. */
 function reported(shown: FakeBulb): ObservedBulb {
   if (shown.reach === 'unreachable') return shown;
   const light = shown.light;

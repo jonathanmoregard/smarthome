@@ -40,7 +40,6 @@ function proxyRgb(ctx: HouseView, proxy: string): JsonValue[] | undefined {
   return reported === undefined || !jinjaTruthy(reported) ? undefined : jinjaListOf(reported);
 }
 
-/** What a light entity's attributes say, read with the mirror's type tests. */
 export interface LampReading {
   brightness: number | undefined;
   colourTemp: boolean;
@@ -61,7 +60,6 @@ export function lampReading(ctx: HouseView, entity: string): LampReading {
   };
 }
 
-/** A row's stored profile: whether it names effect channels, and its effect. */
 export interface UiProfile {
   namesEffectChannels: boolean;
   effect: string;
@@ -76,12 +74,9 @@ export function uiProfile(ctx: HouseView, store: string): UiProfile {
 }
 
 /**
- * Does a saved profile name any effect channels? A saved value, read
- * leniently with a default (user directive 2026-11-19): the captured mirror
- * reads `profile.get('effect_channels', ['brightness','color'])` under Jinja
- * truthiness, so an absent key takes the default (true), and any present value
- * -- null, a non-list, a list of non-strings -- is its Jinja truthiness. It
- * never raises.
+ * Does a saved profile name any effect channels? The captured
+ * `profile.get('effect_channels', ['brightness','color'])` under Jinja
+ * truthiness, so an absent key is true. Never raises.
  */
 function namesEffectChannels(profile: JsonObject): boolean {
   const channels = Object.hasOwn(profile, 'effect_channels') ? profile.effect_channels : DEFAULT_PROFILE_EFFECT_CHANNELS;
@@ -92,14 +87,10 @@ function namesEffectChannels(profile: JsonObject): boolean {
 const DEFAULT_PROFILE_EFFECT = 'Normal light';
 
 /**
- * A saved profile's effect. A saved value, read leniently with a default (user
- * directive 2026-11-19): an absent key is the captured
- * `profile.get('effect','Normal light')` default, and a present non-string
- * (null, a number, a boolean, a list, a mapping) takes the same default rather
- * than raising. The captured mirror would publish such a value as its Python
- * repr, which no effect list holds; a non-string names no catalog effect, so the
- * lamp's own resolver claims no effect channels for it, and 'Normal light' is
- * what the lamp actually shows. It never raises.
+ * A saved profile's effect, the captured `profile.get('effect','Normal light')`.
+ * A present non-string takes the default too rather than raising: the captured
+ * mirror would publish its Python repr, which names no catalog effect, so the
+ * lamp shows the normal light anyway.
  */
 function savedEffect(profile: JsonObject): string {
   return typeof profile.effect === 'string' ? profile.effect : DEFAULT_PROFILE_EFFECT;
@@ -120,7 +111,6 @@ export function ownRange(low: RangeBound, high: RangeBound): PercentRange | unde
   return percentRangeOf(low, high);
 }
 
-/** A switch's stored range bounds, read leniently from `sensor.ls_overrides`. */
 export function storedRangeBounds(ctx: HouseView, entity: string): { min: RangeBound; max: RangeBound } {
   const previous = object(object(ctx.attr('sensor.ls_overrides', 'switch_ranges'))[entity]);
   return { min: previous.min, max: previous.max };
@@ -129,8 +119,7 @@ export function storedRangeBounds(ctx: HouseView, entity: string): { min: RangeB
 
 /**
  * The proxy's `color_temp_kelvin`: a number (or numeric text) is itself, and
- * anything else -- absent, `null`, unreadable -- is {@link NO_PROXY_KELVIN}
- * (2026-11-21: a value a person can edit recovers to a default). Never raises.
+ * anything else is {@link NO_PROXY_KELVIN}, since a person can edit it. Never raises.
  */
 export function proxyKelvin(ctx: HouseView, proxy: string): number {
   const kelvin = parseFinite(ctx.attr(proxy, 'color_temp_kelvin'));

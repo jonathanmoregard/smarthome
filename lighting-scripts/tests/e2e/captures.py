@@ -1,13 +1,9 @@
 """What the captured scripts and automations do, read from their structure (test-only).
 
-`reads_after_profile_save` backs the port's saved-profile mirror (`env.harnessed`, point 3), which writes a
-template light when the run returns rather than as the script saves its store. That is exact as long as no run
-reads a template light (`light.ls_*`) after saving a profile in it. Each entry point (every script and
-automation) is followed in order: its steps, the scripts it calls in place (an `ls_override` event runs
-`ls_commit` in place too), and each loop body twice, so a read early in the body follows the save of the pass
-before. Each script's run is summarised once: its first save, its first read, and the reads after a save.
-Templates are parsed with Jinja, not searched as text. An action the checker cannot name counts as a read: it
-might be one.
+The port's saved-profile mirror (`env.harnessed`) writes a template light when the run returns, not when the script
+saves its store, so it is exact only while no run reads a template light (`light.ls_*`) after saving a profile.
+`reads_after_profile_save` finds such runs: called scripts are followed in place, each loop body twice (a read early
+in the body follows the save of the pass before), and an action it cannot name counts as a read.
 """
 from __future__ import annotations
 from collections.abc import Iterator, Mapping
@@ -44,7 +40,6 @@ def reads_after_profile_save(scripts: Mapping[str, dict], automations: Mapping[s
 
 
 def profile_savers(scripts: Mapping[str, dict], automations: Mapping[str, dict]) -> list[str]:
-    """The entry points whose run saves a profile."""
     walk = _Walk(scripts)
     return [entry for entry, steps in _entry_points(scripts, automations) if walk.steps(steps, entry).save]
 
@@ -58,7 +53,6 @@ def _entry_points(scripts, automations) -> Iterator[tuple[str, list]]:
 
 @dataclass(frozen=True)
 class _Run:
-    """A stretch of a run, as far as this check needs it."""
     save: str | None = None    # where its first profile save is
     read: str | None = None    # where its first template-light read is (or an action that cannot be named)
     reads_after_save: tuple[tuple[str, str], ...] = ()
@@ -70,7 +64,6 @@ class _Run:
 
 
 class _Walk:
-    """Runs of steps; a script's run is worked out once and reused wherever it is called."""
 
     def __init__(self, scripts: Mapping[str, dict]):
         self.scripts = scripts

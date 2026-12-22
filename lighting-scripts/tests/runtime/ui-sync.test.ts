@@ -8,11 +8,8 @@ import { CATALOG, houseView, syntheticStates } from './fixtures/house-view.ts';
 
 /**
  * The dashboard's proxies and discovery configs kept in step with what Home
- * Assistant shows (moved from `uiMessages` and `effects_ui_catalog`): a
- * profile editor's channels from its source light, every row's availability
- * from its source, and each discovery row's effect list from the catalog's
- * choices. Each is sent only where the proxy, or the discovered light, shows
- * otherwise; a start sends every channel.
+ * Assistant shows. Each is sent only where the proxy, or the discovered light,
+ * shows otherwise; a start sends every channel.
  */
 
 const NOW = '2026-09-21T12:00:00Z';
@@ -61,7 +58,6 @@ const sent = (alias: string, channel: string, payload: string) =>
   ({ kind: 'control sync', topic: `house/v1/effect_preview/${alias}/set/${channel}`, payload });
 
 test('a profile editor is sent each channel its proxy shows otherwise', () => {
-  // Break: the profile editors are left out (the gap this closes), or a channel the proxy already shows is sent.
   const writes = uiSyncWrites(house(states => {
     shown(states);
     states[EDITOR_PROXY] = { state: 'off', attributes: { brightness: 120, color_mode: 'color_temp', color_temp_kelvin: 4000, effect: 'Normal Light' } };
@@ -72,12 +68,10 @@ test('a profile editor is sent each channel its proxy shows otherwise', () => {
 });
 
 test('nothing is sent when every proxy and discovered light shows what it should', () => {
-  // Break: a channel is sent every turn, whatever the proxy shows.
   assert.deepEqual(uiSyncWrites(house(inStep), false), []);
 });
 
 test('a row whose source is unavailable is sent offline and nothing else; back, online', () => {
-  // Break: the availability channel is not published, or an unavailable row's channels are still sent.
   const gone = uiSyncWrites(house(states => { inStep(states); states[EDITOR] = { state: 'unavailable', attributes: {} }; }), false);
   assert.deepEqual(gone, [sent('lamp_a2_day', 'availability', 'offline')]);
   const back = uiSyncWrites(house(states => { inStep(states); states[LIVE_PROXY] = { ...states[LIVE_PROXY]!, state: 'unavailable' }; }), false);
@@ -85,7 +79,7 @@ test('a row whose source is unavailable is sent offline and nothing else; back, 
 });
 
 test('a start sends every channel of each profile editor, and every row its availability', () => {
-  // Break: a start leaves a proxy that already looks right unsent, so a proxy Home Assistant restored stale stays stale.
+  // Home Assistant may restore a proxy stale, so a start sends it even where it already looks right.
   assert.deepEqual(uiSyncWrites(house(inStep), true), [
     sent('lamp_a2_day', 'availability', 'online'), sent('lamp_a2_day', 'power', 'ON'), sent('lamp_a2_day', 'effect', 'Candle'),
     sent('lamp_a2_day', 'brightness', '120'), sent('lamp_a2_day', 'temperature', '370'), sent('room_a_all', 'availability', 'online'),
@@ -93,7 +87,6 @@ test('a start sends every channel of each profile editor, and every row its avai
 });
 
 test('a discovered light whose effect list is not the catalog\'s choices is republished with them', () => {
-  // Break: the effect-list publish no longer runs (the gap this closes), or it runs when the list already matches.
   const choices = ['Normal Light', 'Candle', 'Fireplace'];
   const writes = uiSyncWrites(house(inStep, { ui_choices: choices }), false);
   assert.deepEqual(writes, [{
@@ -102,7 +95,6 @@ test('a discovered light whose effect list is not the catalog\'s choices is repu
 });
 
 test('a malformed row or discovery row is passed over, and the others are still sent', () => {
-  // Break: one bad row in the catalog stops the whole sync (or the turn).
   const writes = uiSyncWrites(house(states => { inStep(states); states[EDITOR] = { state: 'unavailable', attributes: {} }; }, {
     ui_rows: [{ proxy: 'light.ep_nothing' }, 7, { source: EDITOR, proxy: EDITOR_PROXY, store: STORE, members: [], topics: topics('lamp_a2_day', CHANNELS) }],
     ui_discovery: [{ entity: DISCOVERED }, 'x'],
@@ -111,13 +103,12 @@ test('a malformed row or discovery row is passed over, and the others are still 
 });
 
 test('a discovery row whose light Home Assistant does not report is not republished, turn after turn', () => {
-  // Break: an unreported light's effect list reads as missing, so its config is republished every turn.
   const writes = uiSyncWrites(house(states => { inStep(states); delete states[DISCOVERED]; }), false);
   assert.deepEqual(writes.filter(write => write.kind === 'discovery'), []);
 });
 
 test("the mode's mirror is the one the catalog's mode names", () => {
-  // M5 carry-over: the mode's name is the household's, so the code names no mirror. Break: a mirror name built in.
+  // The mode's name is the household's, so the code names no mirror.
   const base = houseView(syntheticStates(states => {
     states['input_boolean.ls_evening_mode_mirror'] = { state: 'off', attributes: {} };
   }), NOW);

@@ -23,11 +23,9 @@ import { syntheticHouse } from './fixtures/synthetic-house.ts';
 import type { LightingState } from '../../src/domain/lighting-state.ts';
 
 /**
- * The reconciler's core rule, on the synthetic house's bulbs (`light.lamp_a1`:
- * `bulb-a1` runs the candle firmware, `bulb-a2` does not; `light.lamp_a2`:
- * `bulb-a3`; `light.lamp_b1`: `bulb-b1`) and fake bulbs that behave as the
- * candle firmware does. Each pass observes the bulbs, sends what differs, and
- * records what was sent.
+ * The reconciler's core rule on the synthetic house's bulbs, which fake bulbs move as the candle firmware does
+ * (`bulb-a1` runs it; the others are stock). Each pass observes the bulbs, sends what differs, and records what was
+ * sent.
  */
 
 const config: Config = syntheticHouse().config;
@@ -72,7 +70,6 @@ function pass(bulbs: FakeBulbs, target: LightingState, beliefs: Beliefs, now: In
   return { beliefs: after, sends, sent };
 }
 
-/** The bulb or switch a send goes to. */
 const to = (send: Send) => send.kind === 'switch' ? send.switch : send.bulb;
 /** What each publish to `bulb` carried: the stop, the light, or the candle's start. */
 const kinds = (sent: readonly Publish[], bulb: BulbId) => sentTo(sent, bulb).map(payload => 'effect' in payload ? payload.effect : 'light');
@@ -89,7 +86,6 @@ function sentTo(sent: readonly Publish[], bulb: BulbId) {
 }
 
 test('a cold start sends each bulb its light, then the candle\'s start', () => {
-  // Break: the start is sent before the light (the light would end it), a stock bulb is started, or a bulb is skipped.
   const bulbs = new FakeBulbs(topics);
   const { sent } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
   assert.deepEqual(bulbs.shows(bulbA1), { reach: 'reachable', light: lit(100, WARM, 'candle') });
@@ -100,7 +96,6 @@ test('a cold start sends each bulb its light, then the candle\'s start', () => {
 });
 
 test('a steady state sends nothing across ten passes', () => {
-  // Break: a belief is not recorded, or an observation inside the tolerances counts as a difference.
   let { bulbs, beliefs } = steady();
   for (let n = 1; n <= 10; n++) {
     const next = pass(bulbs, EVENING, beliefs, at(n * 60));
@@ -110,7 +105,6 @@ test('a steady state sends nothing across ten passes', () => {
 });
 
 test('a level change under a candle sends the light, then the start again', () => {
-  // Break: the level is sent alone (the firmware ends the candle on it), or the start is not sent again.
   const { bulbs, beliefs } = steady();
   const brighter: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(120, WARM, candle) } };
   const { sends, sent } = pass(bulbs, brighter, beliefs, at(60));
@@ -120,14 +114,12 @@ test('a level change under a candle sends the light, then the start again', () =
 });
 
 test('re-selecting the running candle keeps it running', () => {
-  // Break: an unchanged candle is started again (the owner: "keep running").
   const { bulbs, beliefs } = steady();
   assert.deepEqual(pass(bulbs, EVENING, beliefs, at(60)).sends, []);
   assert.equal(bulbs.received.filter(({ publish }) => 'effect' in publish.payload).length, 1);
 });
 
 test('leaving the candle sends the stop first', () => {
-  // Break: the stop is left out, or sent after the light.
   const { bulbs, beliefs } = steady();
   const plain: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(100, WARM) } };
   const { sends, sent } = pass(bulbs, plain, beliefs, at(60));
@@ -137,7 +129,6 @@ test('leaving the candle sends the stop first', () => {
 });
 
 test('a candle bulb with no belief is sent the stop before normal light; a stock bulb is not', () => {
-  // Break: the stop needs a belief, so a candle left running from before a restart, or under a forgotten belief, runs on.
   const plain: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(100, WARM) } };
   const bulbs = new FakeBulbs(topics);
   bulbs.set(bulbA1, { reach: 'reachable', light: lit(100, WARM, 'candle') });
@@ -151,7 +142,6 @@ test('a candle bulb with no belief is sent the stop before normal light; a stock
 });
 
 test('a colour change under a candle sends the light, then the start again', () => {
-  // Break: the colour is sent alone (the firmware ends the candle on it), or the start is not sent again.
   const { bulbs, beliefs } = steady();
   const deeper: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(100, kelvin(2200), candle) } };
   const { sent } = pass(bulbs, deeper, beliefs, at(60));
@@ -160,7 +150,6 @@ test('a colour change under a candle sends the light, then the start again', () 
 });
 
 test('a running candle whose reported level and colour flicker is left running', () => {
-  // Break: a settled candle bulb is checked against its report, so the firmware's flicker restarts the candle every pass.
   let { bulbs, beliefs } = steady();
   for (const [n, level, green] of [[1, 80, 110], [2, 112, 140], [3, 60, 90]] as const) {
     bulbs.set(bulbA1, { reach: 'reachable', light: lit(level, { kind: 'rgb', rgb: { red: toColourChannel(255),
@@ -173,7 +162,6 @@ test('a running candle whose reported level and colour flicker is left running',
 });
 
 test('a bulb that reports something else after settling is sent its target again', () => {
-  // Break: the observation is never compared, so a bulb changed behind our back stays wrong.
   const { bulbs, beliefs } = steady();
   bulbs.set(bulbA3, { reach: 'reachable', light: lit(40, kelvin(3003)) });
   const { sends } = pass(bulbs, EVENING, beliefs, at(60));
@@ -182,7 +170,6 @@ test('a bulb that reports something else after settling is sent its target again
 });
 
 test('a report inside the settle window is not a difference', () => {
-  // Break: a bulb still moving to what it was sent is sent it again.
   const bulbs = new FakeBulbs(topics);
   bulbs.switches.set(plugA, 'on');
   const { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -193,7 +180,6 @@ test('a report inside the settle window is not a difference', () => {
 });
 
 test('a report within the tolerances is not a difference', () => {
-  // Break: the level, kelvin or xy tolerance is not applied, so mired rounding re-sends a bulb forever.
   const { bulbs, beliefs } = steady();
   bulbs.set(bulbA3, { reach: 'reachable', light: lit(152, kelvin(3040)) });
   bulbs.set(bulbA2, { reach: 'reachable', light: lit(98, { kind: 'rgb', rgb: { red: toColourChannel(255), green: toColourChannel(128), blue: toColourChannel(2) } }) });
@@ -203,7 +189,6 @@ test('a report within the tolerances is not a difference', () => {
 });
 
 test('an unreachable bulb is sent nothing', () => {
-  // Break: a bulb switched off at the wall is sent its light, which it cannot receive.
   const bulbs = new FakeBulbs(topics);
   bulbs.set(bulbA3, { reach: 'unreachable' });
   const { sends } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -212,8 +197,8 @@ test('an unreachable bulb is sent nothing', () => {
 });
 
 test('a reachable bulb that reports off under a lit target is sent its light', () => {
-  // Break: a reachable bulb reporting off is skipped. The owner (2026-11-23): only unreachable bulbs and a disconnected
-  // bridge are left alone; a person's off is a hold in the lighting state, so anything else leaving a bulb off is undone.
+  // Only unreachable bulbs and a disconnected bridge are left alone; a person's off is a hold in the lighting state, so
+  // anything else leaving a bulb off is undone.
   const cold = new FakeBulbs(topics);
   cold.set(bulbA3, { reach: 'reachable', light: { power: 'off' } });
   assert.equal(pass(cold, EVENING, NO_BELIEFS, at(0)).sends.some(send => send.kind === 'bulb' && send.bulb === bulbA3), true);
@@ -225,7 +210,6 @@ test('a reachable bulb that reports off under a lit target is sent its light', (
 });
 
 test('a candle bulb switched off from outside is sent its light, then the start again', () => {
-  // Break: power is not compared for a bulb believed to run the candle, so a candle switched off stays off.
   const { bulbs, beliefs } = steady();
   bulbs.set(bulbA1, { reach: 'reachable', light: { power: 'off' } });
   const { sends, sent } = pass(bulbs, EVENING, beliefs, at(60));
@@ -235,7 +219,6 @@ test('a candle bulb switched off from outside is sent its light, then the start 
 });
 
 test('a lamp with a bulb out of reach does not restart the candle on its live bulb', () => {
-  // Break: a lamp counts as unsent while one bulb cannot be reached, so every pass restarts the candle on the others.
   const bulbs = new FakeBulbs(topics);
   bulbs.set(bulbA2, { reach: 'unreachable' });
   let { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -272,14 +255,12 @@ test('a bulb reported changed is forgotten, but not one our own put-back lit', (
 });
 
 test('a disconnected bridge sends the bulbs nothing', () => {
-  // Break: publishes go out while Zigbee2MQTT is away, and are lost.
   const bulbs = new FakeBulbs(topics);
   const sends = nextSends(EVENING, config, bulbs.observed('disconnected'), NO_BELIEFS, at(0));
   assert.equal(sends.some(send => send.kind === 'bulb'), false);
 });
 
 test('a failed send is sent again once its first backoff has passed, and is not taken as shown', () => {
-  // Break: a failed send is recorded as shown (the bulb is never sent its light again), or retried at once, every pass.
   const bulbs = new FakeBulbs(topics);
   const failing = (publish: Publish) => publish.topic === topics[bulbA3];
   const first = pass(bulbs, EVENING, NO_BELIEFS, at(0), { failing });
@@ -290,7 +271,6 @@ test('a failed send is sent again once its first backoff has passed, and is not 
 });
 
 test('a lamp with no colour is sent its level alone, and its bulbs\' colour is no difference', () => {
-  // Break: a colour is invented for the lamp, or the colour the bulb keeps counts as a difference.
   const { bulbs, beliefs } = steady();
   const colourless: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: on(80, undefined) } };
   const first = pass(bulbs, colourless, beliefs, at(60));
@@ -300,7 +280,6 @@ test('a lamp with no colour is sent its level alone, and its bulbs\' colour is n
 });
 
 test('a switch is sent its target when it reports otherwise, and an unreachable one nothing', () => {
-  // Break: a switch is never compared with its report, or one that cannot be reached is sent a command.
   const bulbs = new FakeBulbs(topics);
   bulbs.switches.set(plugA, 'off');
   assert.deepEqual(nextSends(EVENING, config, bulbs.observed(), NO_BELIEFS, at(0)).filter(send => send.kind === 'switch'),
@@ -312,7 +291,6 @@ test('a switch is sent its target when it reports otherwise, and an unreachable 
 });
 
 test('a scheduled fade goes out over its step, a manual change over the manual fade, the candle over the effect start\'s fade', () => {
-  // Break: a fade step is sent at once, or a candle lamp's light does not get the effect start's fade.
   const bulbs = new FakeBulbs(topics);
   const fading: LightingState = {
     lamps: { [lampA1]: on(100, WARM, candle), [lampA2]: on(150, kelvin(3000), normal, { kind: 'scheduled fade', over: toSeconds(60) }), [lampB1]: on(90, WARM) },
@@ -333,8 +311,7 @@ test('an off by a room\'s power switch goes out with no fade; any other off over
 });
 
 test('the next wake is a retry only: a settling send asks for none, the minute tick looks again', () => {
-  // Review fix 4. Break: the wake asked for covers a send settling (a wake the loop does not use: it would move
-  // the house's clock under the harness's checkpoints), or forgets the retry a failed send is owed.
+  // A wake for a settling send would move the house's clock under the harness's checkpoints.
   const bulbs = new FakeBulbs(topics);
   const settling = pass(bulbs, EVENING, NO_BELIEFS, at(0)).beliefs;
   assert.equal(nextRetry(settling, at(0)), undefined);
@@ -349,12 +326,9 @@ test('the fades are 0.2 s for a manual change and 0.4 s into an effect start', (
   assert.equal(EFFECT_START_FADE, 0.4);
 });
 
-// --- M4: retries, parking, the flap limit, power-on, restart -------------------------------------------------------
-
 const toStart = (publish: Publish) => 'effect' in publish.payload && publish.payload.effect === 'channel_change';
 
 test('a lost start is sent again alone', () => {
-  // Break: the start's failure fails the whole send (the light goes out again), or it is taken as running.
   const bulbs = new FakeBulbs(topics);
   bulbs.switches.set(plugA, 'on');
   const first = pass(bulbs, EVENING, NO_BELIEFS, at(0), { failing: publish => publish.topic === topics[bulbA1] && toStart(publish) });
@@ -367,8 +341,6 @@ test('a lost start is sent again alone', () => {
 });
 
 test('a single bulb power-cycled under a lit lamp gets its light and effect back with the short fade', () => {
-  // Review Focus 2. Break: the bulb keeps the light it had when it lost power (its belief says it shows the light,
-  // the candle included, which it lost), or comes back over the scheduled fade's step instead of the short fade.
   let { bulbs, beliefs } = steady();
   const step = { kind: 'scheduled fade', over: toSeconds(60) } as const;
   const fading = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(level, WARM, candle, step),
@@ -392,7 +364,6 @@ test('a single bulb power-cycled under a lit lamp gets its light and effect back
 });
 
 test('a bulb we switched on is not back on; one switched on from outside is', () => {
-  // Break: our own switch-on reads as a power-on (sent again with the short fade), or an outside one is missed.
   const offA3: LightingState = { ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: OFF } };
   const { bulbs, beliefs } = steady(offA3);
   const before = bulbs.observed();
@@ -422,7 +393,6 @@ test('a dead bulb gets five sends, then silence', () => {
 });
 
 test('a parked bulb is logged once', () => {
-  // Break: the bulb is reported every pass it stays parked, or never.
   const bulbs = new FakeBulbs(topics);
   const failing = (publish: Publish) => publish.topic === topics[bulbA3];
   let beliefs = NO_BELIEFS;
@@ -445,7 +415,6 @@ function parkedA3(bulbs: FakeBulbs): Beliefs {
 }
 
 test('a parked bulb is released when it comes back on', () => {
-  // Break: a parked bulb stays parked after its power-on, so a bulb given up on while off at the wall is never lit again.
   const bulbs = new FakeBulbs(topics);
   const parked = parkedA3(bulbs);
   bulbs.cut(bulbA3);
@@ -459,7 +428,6 @@ test('a parked bulb is released when it comes back on', () => {
 });
 
 test('a parked bulb is released when its light changes', () => {
-  // Reconciler spec 3.8. Break: a bulb given up on misses every later block until it is power-cycled.
   const bulbs = new FakeBulbs(topics);
   const parked = parkedA3(bulbs);
   assert.deepEqual(pass(bulbs, EVENING, parked, at(60)).sends.filter(send => to(send) === bulbA3), []);
@@ -469,7 +437,6 @@ test('a parked bulb is released when its light changes', () => {
 });
 
 test('flapping is capped at six in ten minutes', () => {
-  // Break: a bulb something keeps changing is put back forever, or the cap counts put-backs older than the window.
   const putBack = (every: number, times: number): number => {
     let { bulbs, beliefs } = steady();
     let count = 0;
@@ -490,9 +457,7 @@ const a2At = (level: number, warmth: number): LightingState => ({ ...EVENING, la
 const sendsTo = (sends: readonly Send[], bulb: BulbId): Send[] => sends.filter(send => to(send) === bulb);
 
 test('live trial 2026-11-24: a settled bulb whose report has not moved since the send is not put back', () => {
-  // The bedroom bulbs reported a remote step up to 3.4 s after its send. The reconciler took the send as settled at
-  // 2.2 s, read the step before's report as a bulb refusing its light, sent the same light again, and six such
-  // put-backs parked both bulbs while they worked. Break: a report from before the send is read as the bulb's answer.
+  // A bulb can report a remote step up to 3.4 s after its send.
   let { bulbs, beliefs } = steady(a2At(242, 4405));
   const before = bulbs.shows(bulbA3);
   beliefs = pass(bulbs, a2At(254, 4651), beliefs, at(10)).beliefs;
@@ -507,7 +472,6 @@ test('live trial 2026-11-24: a settled bulb whose report has not moved since the
 
 test('live trial 2026-11-24: an earlier step\'s report landing just after the send is not put back before the bulbs can answer', () => {
   // The report of the step before can land after the next step's send, so it differs from the report at that send.
-  // Break: a send settles before a bulb's slowest report (3.4 s measured), and that late report reads as a refusal.
   let { bulbs, beliefs } = steady(a2At(230, 4166));
   const older = bulbs.shows(bulbA3);
   beliefs = pass(bulbs, a2At(242, 4405), beliefs, at(10)).beliefs;
@@ -519,7 +483,6 @@ test('live trial 2026-11-24: an earlier step\'s report landing just after the se
 });
 
 test('a bulb that never answers is sent its light again once the report wait is over, and still parks', () => {
-  // Break: waiting for a report that never comes leaves a bulb that lost its send unlit for good, or never parks it.
   let { bulbs, beliefs } = steady(a2At(242, 4405));
   const lostToA3 = (publish: Publish) => publish.topic === topics[bulbA3];
   let sent = 0;
@@ -533,8 +496,6 @@ test('a bulb that never answers is sent its light again once the report wait is 
 });
 
 test('a group failure invalidates every member', () => {
-  // Break: a failed group publish leaves its members' beliefs as they were, so a member that may run a leftover candle
-  // is not stopped, or only one member is sent again.
   const group = { topic: toMqttTopic('zigbee2mqtt/group-a1/set'), members: [bulbA1, bulbA2] };
   const groups: BulbGroups = [group];
   const plain = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(level, WARM) } });
@@ -550,8 +511,6 @@ test('a group failure invalidates every member', () => {
 });
 
 test('a restart re-sends nothing a bulb already shows', () => {
-  // Review Focus 1. Break: with no beliefs every bulb is sent its light again (a flash mid-fade), or the candle, which
-  // is not reported, is never started, or started every pass.
   const bulbs = new FakeBulbs(topics);
   bulbs.switches.set(plugA, 'on');
   bulbs.set(bulbA1, { reach: 'reachable', light: lit(100, WARM, 'candle') });
@@ -569,18 +528,16 @@ test('a restart re-sends nothing a bulb already shows', () => {
   assert.deepEqual(kinds(pass(bulbs, plain, NO_BELIEFS, at(120)).sent, bulbA1), ['stop_effect', 'light']);
 });
 
-// --- Review fixes 1 and 2: a switch read against the last look and our send -------------------------------------
-// A press between our send and the next look is caught by the switch's change being a turn of its own (host.test.ts,
-// "a plug sent on, seen on, then seen off"), not by Home Assistant's `last_changed`, which runs on its own clock.
+// A switch is read against the last look and our send. A press between our send and the next look is caught by the
+// switch's change being a turn of its own (host.test.ts), not by Home Assistant's `last_changed`, which runs on its
+// own clock.
 
-/** The plug at `power`. */
 function plugShows(bulbs: FakeBulbs, power: 'on' | 'off'): Observed {
   bulbs.switches.set(plugA, power);
   return bulbs.observed();
 }
 
 test('a send that landed is ours, and a later press is a press', () => {
-  // Break: our own landing is taken for a press, or the record of it outlives the landing and hides the next press.
   const bulbs = new FakeBulbs(topics);
   const before = plugShows(bulbs, 'off');
   const { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -593,7 +550,6 @@ test('a send that landed is ours, and a later press is a press', () => {
 });
 
 test('a send that never landed is dropped when the target moves off it, and a later press to that power is a press', () => {
-  // Review fix 2. Break: the record of the lost on stays, so a person's press to on is read as ours and sent back off.
   const bulbs = new FakeBulbs(topics);
   const before = plugShows(bulbs, 'off');
   const { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0), { lost: () => true });
@@ -609,8 +565,6 @@ test('a send that never landed is dropped when the target moves off it, and a la
 });
 
 test('a plug that drops out and comes back while our send is open is a return, not a press, and gets its target', () => {
-  // Amendment 8.1. Break: a plug back from unavailable is read as changed since the last look and held as a press,
-  // so the reconciler never sends it its target.
   const bulbs = new FakeBulbs(topics);
   plugShows(bulbs, 'off');
   const { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0), { lost: () => true });
@@ -625,8 +579,6 @@ test('a plug that drops out and comes back while our send is open is a return, n
 });
 
 test('a switch is read against the last look and our send', () => {
-  // Break: a switch not yet showing our open send is taken for a press, or our landing is, or a landing leaves the
-  // send open.
   const bulbs = new FakeBulbs(topics);
   const before = plugShows(bulbs, 'off');
   const { beliefs } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -638,7 +590,6 @@ test('a switch is read against the last look and our send', () => {
 });
 
 test('a switch that changed with no send of ours is a press; one we switched is not', () => {
-  // Break: a plug's own button is taken for a difference to undo, or our own switching for a press.
   const bulbs = new FakeBulbs(topics);
   bulbs.switches.set(plugA, 'off');
   const before: Observed = bulbs.observed();
@@ -653,8 +604,6 @@ test('a switch that changed with no send of ours is a press; one we switched is 
 });
 
 test('a switch send stays open until the switch shows it: sent again on the backoff, parked after the last attempt', () => {
-  // Closeout r1 A1/B1. Break: a send Home Assistant took is taken as landed, so a plug that missed it is never sent
-  // again; or it is sent at every pass with no backoff; or a plug that never switches is sent forever.
   const bulbs = new FakeBulbs(topics);
   plugShows(bulbs, 'off');
   let beliefs = NO_BELIEFS;
@@ -676,8 +625,6 @@ test('a switch send stays open until the switch shows it: sent again on the back
 });
 
 test('a look that shows a switch differing from our open send is no press: the switch has not switched yet', () => {
-  // Closeout r1 A1/B1, the read. Break: a switch not yet showing our send, against a last look that showed otherwise,
-  // is taken for its own button and held there.
   const bulbs = new FakeBulbs(topics);
   const before = plugShows(bulbs, 'on');
   const open: Beliefs = { ...NO_BELIEFS, switches: { [plugA]: { kind: 'open', power: 'on', sentAt: at(0), attempts: 1, retryAt: at(1) } } };
@@ -686,11 +633,11 @@ test('a look that shows a switch differing from our open send is no press: the s
     'control: with no send of ours it is a press');
 });
 
-/* Close-out round 1 reproducers: `todo` with the finding's id while the defect stands; the fixer drops the mark. */
+/* Closeout reproducers. A defect that still stands is marked `todo`, so the suite stays green. */
 
 test('closeout r1 A2: a level set behind our back under a running candle is put back, the candle with it', { todo: 'owner decision: candle unobservable' }, () => {
-  // Break: a bulb believed to run the candle is checked for its power only, so a level the firmware took from
-  // someone else (which ends the candle) is never seen, and ten passes send nothing.
+  // A bulb believed to run the candle is checked for its power only, so a level the firmware took from someone else
+  // (which ends the candle) is never seen.
   let { bulbs, beliefs } = steady();
   bulbs.set(bulbA1, { reach: 'reachable', light: lit(60, WARM, 'none') });
   const sent: Send[] = [];
@@ -704,8 +651,7 @@ test('closeout r1 A2: a level set behind our back under a running candle is put 
 });
 
 test('closeout r1 A2: a wall power cycle no look saw as out of reach gets the candle back', { todo: 'owner decision: candle unobservable' }, () => {
-  // Break: the bulb comes back from the cycle showing the candle's light without the candle; its report is on, as
-  // the belief expects, so ten passes send nothing.
+  // The bulb comes back showing the candle's light without the candle; its report is on, as the belief expects.
   let { bulbs, beliefs } = steady();
   bulbs.cut(bulbA1);
   bulbs.restore(bulbA1);
@@ -718,8 +664,6 @@ test('closeout r1 A2: a wall power cycle no look saw as out of reach gets the ca
   assert.deepEqual(bulbs.shows(bulbA1), { reach: 'reachable', light: lit(100, WARM, 'candle') },
     `sends to bulb-a1 over ten passes: ${sent.filter(send => to(send) === bulbA1).length}`);
 });
-
-/* Close-out round 2 reproducers: `todo` with the finding's id while the defect stands; the fixer drops the mark. */
 
 test('closeout r2 A3: a bulb parked by put-backs whose wall power returns before Home Assistant saw it unavailable gets its light back on its announce', () => {
   // Break: the power-on light comes in as an on-to-on report, which `unexplained` does not read as back on, and a
@@ -744,10 +688,7 @@ test('closeout r2 A3: a bulb parked by put-backs whose wall power returns before
 });
 
 test("closeout r3 B8: a plug that changed just before our send, stamped by Home Assistant's clock 3 s ahead, is no press", () => {
-  // Break: switchPressed compares Home Assistant's `last_changed` with our clock's `sentAt`. The plug went off at our
-  // clock's -1 s; Home Assistant, 3 s ahead, stamps it +2 s. Our turn at 0 sees it off and sends on; the next look
-  // shows it the same, not yet switched, and the stamp reads as a change after our send. The stamp is no longer read:
-  // a switch's change is a turn of its own, read against the look before it.
+  // The plug went off at our clock's -1 s; Home Assistant, 3 s ahead, stamps it +2 s, after our send.
   const bulbs = new FakeBulbs(topics);
   const before = plugShows(bulbs, 'off');
   const { beliefs, sends } = pass(bulbs, EVENING, NO_BELIEFS, at(0));
@@ -758,15 +699,14 @@ test("closeout r3 B8: a plug that changed just before our send, stamped by Home 
 });
 
 /*
- * Pacing (2026-11-24): a bulb is sent nothing within MIN_GAP of its last send. A remote's burst of presses otherwise
- * puts a group broadcast on the network per press, past the coordinator's broadcast budget, and Zigbee2MQTT drops the
- * ones it refuses. A held send is made once the gap is over, with the target as it is then.
+ * Pacing: a bulb is sent nothing within MIN_GAP of its last send. A remote's burst of presses otherwise puts a group
+ * broadcast on the network per press, past the coordinator's broadcast budget, and Zigbee2MQTT drops the ones it
+ * refuses. A held send is made once the gap is over, with the target as it is then.
  */
 
 const brighter = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA2]: on(level, kelvin(3000)) } });
 
 test('a change within the gap is held, and sent once with the newest target when the gap is over', () => {
-  // Break: the held change is sent at once, or dropped, or sent with the target it had when it was held.
   let { bulbs, beliefs } = steady();
   beliefs = pass(bulbs, brighter(160), beliefs, at(60)).beliefs;
   const held = nextPlan(brighter(170), config, bulbs.observed(), beliefs, at(60.3));
@@ -781,7 +721,6 @@ test('a change within the gap is held, and sent once with the newest target when
 });
 
 test('presses at 0, 0.3 and 0.6 s make one send at once and one when the gap is over', () => {
-  // Break: each press is its own send (three broadcasts), or the last press is lost.
   let { bulbs, beliefs } = steady();
   const before = bulbs.received.length;
   for (const [offset, level] of [[0, 160], [0.3, 170], [0.6, 180]] as const) beliefs = pass(bulbs, brighter(level), beliefs, at(60 + offset)).beliefs;
@@ -792,7 +731,6 @@ test('presses at 0, 0.3 and 0.6 s make one send at once and one when the gap is 
 });
 
 test('a held change under a candle is sent as its light, then the start, never the start alone', () => {
-  // Break: the held send is made from the belief of the light alone, and the start goes out without the new level.
   let { bulbs, beliefs } = steady();
   const candleAt = (level: number): LightingState => ({ ...EVENING, lamps: { ...EVENING.lamps, [lampA1]: on(level, WARM, candle) } });
   beliefs = pass(bulbs, candleAt(120), beliefs, at(60)).beliefs;
@@ -803,7 +741,6 @@ test('a held change under a candle is sent as its light, then the start, never t
 });
 
 test('a first send, and one after the gap, is not held', () => {
-  // Break: every send waits the gap, so a single press lags by it.
   let { bulbs, beliefs } = steady();
   const first = nextPlan(brighter(160), config, bulbs.observed(), beliefs, at(60));
   assert.deepEqual(first.sends.map(to), [bulbA3]);
@@ -815,7 +752,6 @@ test('a first send, and one after the gap, is not held', () => {
 });
 
 test('a held change leaves the beliefs as they were', () => {
-  // Break: a held send is believed sent (it never went out), so its newest target is taken as shown and never sent.
   let { bulbs, beliefs } = steady();
   beliefs = pass(bulbs, brighter(160), beliefs, at(60)).beliefs;
   const held = pass(bulbs, brighter(170), beliefs, at(60.3));

@@ -141,9 +141,8 @@ let
             --option trusted-public-keys "$NIX_WRAPPER_TRUSTED_KEYS" \
             "$NIX_WRAPPER_PRECOPY_PATH"
         fi
-        # Disposable tests use a nonstandard StoreDir, unlike production.
-        # Validate exact production argv above, then translate hydration into
-        # equivalent signed cache copies against the disposable store.
+        # Tests use a nonstandard StoreDir: validate the production argv above,
+        # then hydrate by an equivalent signed copy into the disposable store.
         exec ${pkgs.nix}/bin/nix copy \
           --refresh \
           --from "$NIX_WRAPPER_BUILD_SOURCE_URL" \
@@ -269,9 +268,8 @@ pkgs.runCommand "smarthome-hydrator-harness"
     nativeBuildInputs = with pkgs; [ bash coreutils gnugrep jq nix ];
   } ''
     export HOME="$PWD/home"
-    # Wall-clock ceiling per hydration. No case asserts a timeout; --attempts
-    # bounds retries. A loaded CI runner must not turn a slow answer into a
-    # failure.
+    # Per-hydration ceiling, generous for a loaded CI runner. No case asserts a
+    # timeout; --attempts bounds the retries.
     BUDGET=60
 
     TARGET_STORE="$PWD/target-store"
@@ -315,10 +313,8 @@ pkgs.runCommand "smarthome-hydrator-harness"
       }
     }
 
-    # Instantiate every fixture in the disposable store. Referencing outer
-    # derivations here would give nested Nix paths from the build chroot's
-    # unrelated store/database and make the test exercise fixture lookup, not
-    # hydration.
+    # Instantiate every fixture in the disposable store: outer derivations would
+    # bring paths from the build chroot's unrelated store.
     SIGNED_DRV=$(${pkgs.nix}/bin/nix-instantiate -E '
       derivation {
         name = "smarthome-hydrator-signed-leaf";

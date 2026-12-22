@@ -1,8 +1,8 @@
 /**
- * The journal: the reconciler's beliefs as text, so a restart of the process
- * knows what each bulb was sent and sends nothing a bulb already shows, and the
- * share of the house the process drove, so a room handed over while it was down
- * is taken as found.
+ * The journal: the reconciler's beliefs as text, so a restart knows what each
+ * bulb was sent and sends nothing a bulb already shows, and the share of the
+ * house the process drove, so a room handed over while it was down is taken as
+ * found.
  *
  * Reading recovers, never raises: the journal is a saved file the process
  * writes, and a missing or garbled one is no beliefs, which costs one send to
@@ -32,7 +32,6 @@ const VERSION = 1;
  */
 export type JournalRecord = { beliefs: Beliefs; share: Share; firmware: KnownFirmware };
 
-/** The record as journal text. */
 export function saveJournal(record: JournalRecord): string {
   const share = record.share.kind === 'house' ? record.share : { kind: 'rooms', rooms: [...record.share.rooms].sort() };
   return JSON.stringify({ version: VERSION, bulbs: record.beliefs.bulbs, switches: record.beliefs.switches, share, firmware: record.firmware });

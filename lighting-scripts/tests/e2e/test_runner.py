@@ -1,9 +1,7 @@
 """Backends settle each step and report checkpoints.
 
-The unguarded cases drive `Session` in this process with a stand-in simulator
-(synthetic names only). The guarded cases run the real backends, each in its
-own process, through `run_backend`/`run_both`; they read every catalog name at
-run time and never write one into this file.
+The unguarded cases drive `Session` in this process with a stand-in simulator (synthetic names only). The guarded
+cases run the real backends, each in its own process, and read every catalog name at run time.
 """
 from __future__ import annotations
 from collections import deque
@@ -400,10 +398,9 @@ class ScriptStarts(unittest.TestCase):
 @unittest.skipUnless(env.reference_available(), 'private reference or HA wrapper missing')
 class RealBackends(unittest.TestCase):
     def test_continuation_runs_at_its_instant(self):
-        # The port's one delayed continuation is its wake: a press reads into the turn at once, and the turn asks
-        # to run again when the power burst's window closes, 600 ms later (the old gesture script's power_done).
-        # Each press of the placed remote, as the house's mqtt triggers send it, until one opens a burst; its wake
-        # is drained within the step at its own instant. Only the first wake's writes are checked.
+        # The port's one delayed continuation is its wake: a press is read at once, and the turn asks to run again
+        # when the power burst's 600 ms window closes. Each press of the placed remote is sent until one opens a burst;
+        # only the first wake's writes are checked.
         from tests.e2e.runner import describe_house
         from tests.e2e.scenarios import placed_remote
         remote = placed_remote(describe_house())

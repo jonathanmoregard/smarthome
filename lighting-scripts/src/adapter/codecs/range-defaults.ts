@@ -1,9 +1,9 @@
 /**
  * The range defaults codec: the house's bright and cosy ranges, read from the
  * dashboard's four range helpers (`input_number.ls_range_<profile>_<end>`) as
- * today's `switch_lamps_validate_house_defaults` reads them. Each end is the
- * helper's state as a number (`Number`, so an empty state is 0); a range is
- * read only when both ends are percents and the low end is not above the high.
+ * `switch_lamps_validate_house_defaults` reads them. Each end is the helper's
+ * state as a number (`Number`, so an empty state is 0); a range is read only
+ * when both ends are percents and the low end is not above the high.
  */
 import type { PercentRange } from '../../domain/types/light.ts';
 import { percentRangeOf } from './ids.ts';

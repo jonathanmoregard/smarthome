@@ -1,38 +1,12 @@
-// Guard: the domain speaks in domain types, not in plain `string` and `number`.
+// Guard: exported `src/domain` signatures use domain types (labelled sums,
+// range types, branded ids), not plain `string` or `number`. Every type under
+// `src/` that an export reaches is scanned too (`Pick<X, ...>` scans all of X),
+// and an inferred return type counts, with the site at the function.
 //
-// Spec v3 rule 0.3: a closed set is a labelled sum type, a numeric range is a
-// range type and an identifier is a branded id. Plain `string`/`number` in an
-// exported `src/domain` signature is allowed only where the allowlist says why
-// the value really is open (spec v3 section 3.4).
-//
-// What counts as a site, read with the TypeScript compiler API (no regex):
-// every `string` or `number` keyword in
-// - an exported function's type parameters, parameters and return type;
-// - an exported variable's type annotation, or the signature of the function it
-//   is initialised with;
-// - an exported type alias or interface, members and heritage included;
-// - and, transitively, every type alias, interface, class or enum declared
-//   under `src/` that one of those names. A plain field one type away is as
-//   much part of the signature as a plain parameter, wherever the type is
-//   declared (a codec result in `src/adapter/codecs`, a host type in `src/host.ts`).
-//   Following is by name: an interface is read whole even when it is reached
-//   through `Pick<...>`.
-// - the inferred return type of any of those functions written without one:
-//   a plain `string`/`number` in it is a site at the function, followed into
-//   unions, arrays, tuples and anonymous objects, with named types followed to
-//   their declarations as above.
-// Function bodies and unexported declarations nothing exported reaches are not
-// sites: the guard reads what a signature says, or what the checker says it returns.
-//
-// `domain-types.allow.json` holds two kinds of entry:
-// - `allow`: `{ file, symbol, reason }`. Covers the sites of one symbol (and
-//   everything under it: `Lamp` covers `Lamp.level`). The reason is required.
-//   An entry that covers no site fails, so it cannot linger and later excuse
-//   a new site under its name.
-// - `ceilings`: `{ file, ceiling, reason }`. A ratchet, not a permission: the
-//   file holds exactly that many sites no `allow` entry covers. A rise fails,
-//   and so does a fall until the ceiling is lowered to the new count, so slack
-//   never absorbs a later rise.
+// `domain-types.allow.json`: an `allow` entry `{ file, symbol, reason }` covers
+// a symbol and its members, and fails when it covers nothing. A `ceilings`
+// entry `{ file, ceiling, reason }` must equal the file's uncovered count
+// exactly, so slack never absorbs a later rise.
 //
 // Usage: node scripts/domain-types.mjs [--root <dir>] [--allow <file>] [--list]
 // `--list` prints every uncovered site, not only those in files over their ceiling.
@@ -130,11 +104,9 @@ function symbolPath(node, top) {
 }
 
 /**
- * A plain `string`/`number` in a type the checker inferred: the return type of
- * a function with no annotation. There is no keyword to point at, so the site
- * is the function, with the path down to the plain member (`lampView.return.level`).
- * A named type is followed to its declaration, as a written reference is; a
- * branded id is an intersection and a literal is a closed set, so neither is plain.
+ * Sites in an inferred return type, named by the path to the member
+ * (`lampView.return.level`). A branded id is an intersection and a literal a
+ * closed set: neither is plain.
  */
 function scanInferred(type, fn, top, path, seen) {
   if (seen.has(type)) return;
@@ -185,8 +157,6 @@ for (const source of program.getSourceFiles()) {
   }
 }
 
-// --- The allowlist ---------------------------------------------------------
-
 let allowDocument;
 try {
   allowDocument = JSON.parse(readFileSync(ALLOW, 'utf8'));
@@ -221,8 +191,6 @@ for (const site of ordered) {
   if (entry !== undefined) used.add(entry);
   else uncovered.set(site.file, [...(uncovered.get(site.file) ?? []), site]);
 }
-
-// --- Report ----------------------------------------------------------------
 
 const files = [...new Set([...uncovered.keys(), ...ceilings.keys()])].sort();
 const width = Math.max(...files.map(file => file.length), 8);

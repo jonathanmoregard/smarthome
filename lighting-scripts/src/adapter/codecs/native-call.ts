@@ -1,27 +1,15 @@
 /**
- * A person's light call read as today's native-control plan reads it
- * (`planNativeControls` and `nativeColor` in
- * `src/legacy/domain/native-controls.ts`, moved): the lamps the call reaches
- * and the rooms it names whole, and the colour it asks for.
+ * A person's light call read as the native-control plan reads it: the lamps the
+ * call reaches, the rooms it names whole, and the colour it asks for.
  *
- * The targets: the entities named (a text list split on commas), every entity
- * in each area and in each area of each floor, each device's entities and
- * each label's. They reach a lamp
- * when they name the lamp or one of its bulbs, directly, through a catalog
- * group, or through a Home Assistant group or zone (nested, and only an
- * entity Home Assistant reports). An area names its room whole, and so does a
- * catalog group holding every lamp of a room; a Home Assistant group does
- * not. A floor names each of its areas, as Home Assistant expands it. A
- * target that is not text raises.
+ * A target reaches a lamp when it names the lamp or one of its bulbs, directly,
+ * through a catalog group, or through a Home Assistant group or zone (nested,
+ * only entities Home Assistant reports). An area names its room whole, and so
+ * does a catalog group holding every lamp of a room; a Home Assistant group
+ * does not. A floor names each of its areas, as Home Assistant expands it.
  *
- * The colour: the first colour key the call holds, in today's order; a key
- * whose value cannot be read raises. `color_temp` (mireds) is read after
- * `kelvin`, which today's plan left to Home Assistant.
- *
- * The targets and the colour are read from the call once, where the input is
- * named (`callTargets`, `parseCallColour`); what they reach, and an rgbw or
- * rgbww colour's white, are read against the house when the input is
- * (`callReach`, `callColour`).
+ * The colour is the first colour key the call holds; `color_temp` (mireds) is
+ * read after `kelvin`.
  */
 import { roundEven } from '../../domain/blend.ts';
 import type { Config } from '../../domain/config.ts';
@@ -43,7 +31,7 @@ function whiteOf(cold: Rgb, warm: Rgb, channels: readonly number[], index: 0 | 1
   return (cold[index] * nth(channels, 3) + warm[index] * nth(channels, 4)) / 255;
 }
 
-/** A colour temperature as rgb (today's `rgbValue`, Tanner Helland's fit). */
+/** A colour temperature as rgb (Tanner Helland's fit). */
 function kelvinRgb(kelvin: number): Rgb {
   const t = kelvin / 100;
   const r = t <= 66 ? 255 : 329.698727446 * ((t - 60) ** -0.1332047592);
@@ -53,7 +41,6 @@ function kelvinRgb(kelvin: number): Rgb {
   return [roundEven(clamped(r)), roundEven(clamped(g)), roundEven(clamped(b))];
 }
 
-/** What a light call targets: its areas, its floors, the entities it names, its devices and its labels. */
 export type CallTargets = {
   areas: readonly RoomId[]; floors: readonly FloorId[]; entities: readonly EntityId[]; devices: readonly DeviceId[]; labels: readonly LabelId[];
 };
@@ -102,7 +89,6 @@ function listed(lists: Record<string, string[]> | undefined, key: string): strin
   return list === undefined ? [] : list;
 }
 
-/** A catalog group's lamps; a source that is no catalog group has none. */
 function catalogGroup(house: HouseView, source: string): LampId[] {
   const members = house.catalog.groups[source];
   return members === undefined ? [] : members.map(toLampId);
@@ -172,7 +158,6 @@ function rgbColour(channels: readonly number[]): Colour {
   return { kind: 'rgb', rgb: { red: channel(0), green: channel(1), blue: channel(2) } };
 }
 
-/** A key's list of exactly `length` numbers, or a raise. */
 function numbers(sd: JsonObject, key: string, length: number): number[] {
   const values = requireArray(sd, key, 'light call');
   if (values.length !== length) throw new ParseError(`light call: ${key} must contain ${length} values`);
@@ -198,7 +183,7 @@ function xyRgb(x: number, y: number): number[] {
   return gamma.map(v => roundEven(v / peak * 255));
 }
 
-/** A lamp that reports no white range: today's `| int(6500)` and `| int(2000)` defaults. */
+/** The white range with no lamp to read: the `| int(6500)` and `| int(2000)` defaults, as in `lampKelvinRange`. */
 const UNKNOWN_WHITE_RANGE = { max: 6500, min: 2000 };
 
 /**

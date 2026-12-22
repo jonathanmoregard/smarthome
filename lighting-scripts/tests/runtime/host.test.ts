@@ -36,11 +36,10 @@ class FakeHa implements HaClient {
   readonly calls: ServiceCall[] = [];
   readonly bulbs: FakeBulbs = world();
   states: Record<string, EntityState> = syntheticStates();
-  /** Calls that fail, and the moment each call is made, to hold it there. */
   failing: (call: ServiceCall) => boolean = () => false;
   /** Out of reach: every call rejects as the client does when the connection is down. */
   unreachable = false;
-  during: (call: ServiceCall) => Promise<void> = async () => {};
+  during: (call: ServiceCall) => Promise<void> = async () => {};  // awaited as each call is made, so a test can hold the call there
 
   constructor() {
     writeBack(this.bulbs, this.states);
@@ -62,7 +61,6 @@ class FakeHa implements HaClient {
     return context;
   }
 
-  /** A probe is answered, unless Home Assistant is out of reach. */
   async probe(): Promise<void> {
     if (this.unreachable) throw new Unreachable('Home Assistant is disconnected');
   }
@@ -78,7 +76,6 @@ class FakeHa implements HaClient {
   }
 }
 
-/** A journal in memory, with every text it was saved, in order. */
 class MemoryJournal implements Journal {
   readonly saved: string[] = [];
   private text: string | undefined = undefined;
@@ -86,7 +83,6 @@ class MemoryJournal implements Journal {
   async save(text: string): Promise<void> { this.text = text; this.saved.push(text); }
 }
 
-/** Timers the test fires: each set timer, and whether it was cancelled. */
 class FakeTimers {
   readonly set: { delayMs: number; wake: () => void; cancelled: boolean; fired: boolean }[] = [];
   start(delayMs: number, wake: () => void): () => void {
@@ -94,7 +90,6 @@ class FakeTimers {
     this.set.push(timer);
     return () => { timer.cancelled = true; };
   }
-  /** The timers still to fire: neither cancelled nor spent. */
   live() { return this.set.filter(timer => !timer.cancelled && !timer.fired); }
 }
 
@@ -125,7 +120,6 @@ function effectsTo(ha: FakeHa, bulb: BulbId): string[] {
 }
 
 test('inputs run one at a time', async () => {
-  // Break: a second input's turn starts while the first is still sending, so both read the house before either wrote.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   let inside = 0, overlapped = false;
   ha.during = async () => { inside++; if (inside > 1) overlapped = true; await new Promise(resolve => setImmediate(resolve)); inside--; };
@@ -146,7 +140,6 @@ test('inputs run one at a time', async () => {
 });
 
 test("a send's failure reaches afterSend", async () => {
-  // Break: the host takes every call as made, so a bulb whose publish failed is believed to show its light.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, journal = new MemoryJournal();
   ha.failing = call => call.data.topic === 'zigbee2mqtt/bulb-a3';
   const host = await open(ha, journal, now).host;
@@ -159,7 +152,6 @@ test("a send's failure reaches afterSend", async () => {
 });
 
 test('the journal is saved after each bulb send', async () => {
-  // Break: the journal is saved once at the end of the turn, so a crash part-way through loses what was sent.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, journal = new MemoryJournal();
   const host = await open(ha, journal, now).host;
   host.accept({ kind: 'started' });
@@ -174,7 +166,6 @@ test('the journal is saved after each bulb send', async () => {
 });
 
 test("one timer is set for the turn's wake time and replaced by the next turn", async () => {
-  // Break: each turn adds a timer, so the house is woken once per earlier turn; or a fired timer wakes nothing.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const { host: opening, timers } = open(ha, new MemoryJournal(), now);
   const host = await opening;
@@ -196,8 +187,7 @@ test("one timer is set for the turn's wake time and replaced by the next turn", 
 });
 
 test('a restart loads the journal and sends nothing the bulbs already show', async () => {
-  // Break: the journal is not read, so the candle-firmware bulb, whose report cannot show a candle, is sent its stop
-  // and its light again at every restart.
+  // The candle bulb's report cannot show a candle, so only the journal says it runs.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, journal = new MemoryJournal();
   const first = await open(ha, journal, now).host;
   first.accept({ kind: 'started' });
@@ -222,8 +212,6 @@ test('a restart loads the journal and sends nothing the bulbs already show', asy
 });
 
 test('a turn that throws still leaves a wake set', async () => {
-  // Review 5. Break: the timer is armed after the turn's sends only, so a turn that throws (here a state Home
-  // Assistant sent with no attributes) leaves the fired timer spent, and retries and fade steps wait for the next tick.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const { host: opening, timers, logged } = open(ha, new MemoryJournal(), now);
   const host = await opening;
@@ -238,7 +226,7 @@ test('a turn that throws still leaves a wake set', async () => {
   await host.close();
 });
 
-/* A plug's state change is a live input (owner Q6): a changed power runs a turn at once, read against the last look. */
+/* A plug's state change is a live input: a changed power runs a turn at once, read against the last look. */
 
 const PLUG_A = 'switch.plug_a';
 /** The plug's power as Home Assistant reports it, with an attribute that may move on its own. */
@@ -253,8 +241,6 @@ const plugHolds = (ha: FakeHa) => ha.calls.flatMap(call => {
 const plugSwitched = (ha: FakeHa) => ha.calls.filter(call => /^homeassistant\.turn_/.test(call.service) && call.target?.entity_id === PLUG_A);
 
 test("a house read does not undo a newer state: a plug back off is not read as on again", async () => {
-  // Review 4. Break: the read, started before the plug went back off, is put back whole over the newer event, so the
-  // next turn sees the plug on against the off its last look saw, takes it for its own button, and holds it on.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -263,7 +249,7 @@ test("a house read does not undo a newer state: a plug back off is not read as o
     ({ entity_id: PLUG_A, state, attributes: {}, last_changed: `2026-09-21T${time}Z`, last_updated: `2026-09-21T${time}Z` });
   const stale = ha.mirror();
   stale.state[PLUG_A] = plug('on', '12:00:05');
-  // Each change is the plug's own button, a turn of its own (owner Q6): held on, then off.
+  // Each change is the plug's own button, a turn of its own: held on, then off.
   host.stateChanged(PLUG_A, plug('on', '12:00:05'));
   host.stateChanged(PLUG_A, plug('off', '12:00:20'));
   await host.idle();
@@ -278,7 +264,6 @@ test("a house read does not undo a newer state: a plug back off is not read as o
   await host.close();
 });
 
-/** A host started at `time`, Home Assistant's plug at `power`. */
 async function plugHost(time: string, power: 'on' | 'off') {
   const ha = new FakeHa(), now = { time: at(time) }, journal = new MemoryJournal();
   ha.states[PLUG_A] = plugState(power);
@@ -286,7 +271,6 @@ async function plugHost(time: string, power: 'on' | 'off') {
   const host = await opening;
   host.accept({ kind: 'started' });
   await host.idle();
-  /** Home Assistant reports the plug at `power`: its state and the event. */
   const reports = async (state: EntityState) => {
     ha.states[PLUG_A] = state;
     host.stateChanged(PLUG_A, state);
@@ -296,8 +280,6 @@ async function plugHost(time: string, power: 'on' | 'off') {
 }
 
 test("a plug's own button runs a turn at once: the press is held and not sent back", async () => {
-  // Owner Q6. Break: a plug's event only updates the mirror, so the press waits for the next tick, which may be a
-  // minute away; or it is read as a difference to undo and the plug is sent back off.
   const { ha, host, timers, reports } = await plugHost('12:00:00', 'off');
   assert.deepEqual(plugSwitched(ha), [], 'control: the day block wants the plug off, and it shows off');
   const turns = timers.set.length;
@@ -309,7 +291,6 @@ test("a plug's own button runs a turn at once: the press is held and not sent ba
 });
 
 test("a plug event with the power the last look saw runs no turn", async () => {
-  // Owner Q6. Break: every plug event runs a turn, its attribute reports (link quality, power draw) included.
   const { ha, host, timers, reports } = await plugHost('12:00:00', 'off');
   const turns = timers.set.length, calls = ha.calls.length;
   await reports(plugState('off', 42));
@@ -319,8 +300,6 @@ test("a plug event with the power the last look saw runs no turn", async () => {
 });
 
 test("our own switching's landing closes the send and sends nothing", async () => {
-  // Owner Q6. Break: our landing, seen against the last look (off), is taken for the plug's own button and held; or
-  // the send stays open after the plug shows it.
   const { ha, host, journal, timers, reports } = await plugHost('22:10:40', 'off');
   assert.deepEqual(plugSwitched(ha).map(call => call.service), ['homeassistant.turn_on'], "control: the cosy fade's range wants the plug on");
   assert.equal(loadBeliefs(journal.saved.at(-1)).switches[toSwitchId(PLUG_A)]?.kind, 'open', 'control: our send is open');
@@ -333,9 +312,6 @@ test("our own switching's landing closes the send and sends nothing", async () =
 });
 
 test("a plug sent on, seen on, then seen off: the off is its own button", async () => {
-  // Owner Q6; replaces the press read from Home Assistant's `last_changed` between our send and the next look. Break:
-  // the off is read against our send (still open, or the look before it), taken for the plug not yet switched, and
-  // the on is sent again.
   const { ha, host, reports } = await plugHost('22:10:40', 'off');
   await reports(plugState('on'));
   assert.deepEqual(plugHolds(ha), [], 'control: our landing is no press');
@@ -346,8 +322,6 @@ test("a plug sent on, seen on, then seen off: the off is its own button", async 
 });
 
 test("our own call's echo is dropped, though it arrives before the call is answered; a person's reaches the lighting", async () => {
-  // Layer check 1 (was the client's). Break: a mode change our own call made comes back through the bridge and is
-  // taken for a person's, or every bridge run of that automation is dropped, a person's with it.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -377,8 +351,6 @@ test("our own call's echo is dropped, though it arrives before the call is answe
 const kinds = (journal: MemoryJournal) => Object.values(loadBeliefs(journal.saved.at(-1)).bulbs).map(belief => belief.kind);
 
 test('a disconnect mid-fade counts no failure and pauses; the reconnect sends the fade where it is now', async () => {
-  // Review 1. Break: while Home Assistant is down every publish counts as a bulb's failure, so the fading bulbs are
-  // retried and parked, stay at their last step, and the reconnect sends them nothing; or the wakes run on regardless.
   const ha = new FakeHa(), now = { time: at('16:50:00') }, journal = new MemoryJournal();
   const { host: opening, timers, logged } = open(ha, journal, now);
   const host = await opening;
@@ -435,8 +407,6 @@ test('a reconnect unparks every parked bulb and sends it its light', async () =>
 });
 
 test("a bridge event announcing a bulb is a turn that sends it its light; the bridge's other events are none", async () => {
-  // Closeout r2 A3. Break: the announce never reaches a turn, or it is read against a catalog other than the host's,
-  // or any bridge event (a join, a garbled payload) runs one.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const { host: opening, timers } = open(ha, new MemoryJournal(), now);
   const host = await opening;
@@ -461,10 +431,8 @@ test("a bridge event announcing a bulb is a turn that sends it its light; the br
 
 
 test('a save made as Home Assistant goes out of reach survives the reconnect and lands', async () => {
-  // Re-review 1. Break: the reconnect reads the profiles again from what Home Assistant still holds, the Model takes
-  // the old profile over the save, and the save is never written.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
-  // Home Assistant has the store, an input_text helper: a save to one it lacks is held (close-out r4 ruling B6).
+  // Home Assistant has the store, an input_text helper: a save to one it lacks is held.
   ha.states['input_text.ls_house_day'] = { state: '', attributes: {} };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -487,8 +455,6 @@ test('a save made as Home Assistant goes out of reach survives the reconnect and
 });
 
 test('a button pressed while Home Assistant is coming back is applied after the reconnect', async () => {
-  // Re-review 3. Break: the press arrives after the connection is up but before the reconnect has run, finds the
-  // host paused, and is dropped without a word.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -506,8 +472,6 @@ test('a button pressed while Home Assistant is coming back is applied after the 
 });
 
 test("our write is stamped when Home Assistant answered it, so a read started during the call does not undo it", async () => {
-  // Re-review 5. Break: the write is stamped with the turn's start, before the read started, so the read's older copy
-  // is taken over it.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -527,8 +491,6 @@ test("our write is stamped when Home Assistant answered it, so a read started du
 });
 
 test('a held input that throws is logged, and the press held after it is still applied', async () => {
-  // Final review 1. Break: the held inputs run as one step, so the first that throws ends it, and the press held after
-  // it is lost without a word.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, logged: string[] = [];
   let broken = false;
   ha.during = async call => { if (call.data.topic === 'zigbee2mqtt/bulb-b1') broken = true; };
@@ -552,11 +514,6 @@ test('a held input that throws is logged, and the press held after it is still a
   await host.close();
 });
 
-/*
- * Close-out round 1 reproducers. Each is marked `todo` with its finding's id while the defect stands, so the suite
- * stays green; the fixer drops the mark once the fix makes it pass.
- */
-
 const PLUG = 'switch.plug_a';
 const plugCalls = (ha: FakeHa, service: string) => ha.calls.filter(call => call.service === service && call.target?.entity_id === PLUG);
 
@@ -575,8 +532,7 @@ function deafPlug(): FakeHa {
 }
 
 test('closeout r1 A1/B1: a switch call Home Assistant took but the plug missed is sent again', async () => {
-  // Break: the host puts the switch's sent power into the mirror the moment Home Assistant answers, so the plug reads
-  // as on target and is never sent again. The day block at 12:00 lights room-a at 220 (86%), outside plug_a's 20..60.
+  // The day block at 12:00 lights room-a at 220 (86%), outside plug_a's 20..60.
   const ha = deafPlug(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -594,8 +550,6 @@ test('closeout r1 A1/B1: a switch call Home Assistant took but the plug missed i
 });
 
 test('closeout r1 A1/B1: a full read of a plug that missed our call is no press, and the plug is sent its target', async () => {
-  // Break: the mirror took the missed off as landed, so the read's real on reads as the plug's own button, and the
-  // plug is held on against its range rule.
   const ha = deafPlug(), now = { time: at('12:00:00') };
   const host = await open(ha, new MemoryJournal(), now).host;
   host.accept({ kind: 'started' });
@@ -620,7 +574,6 @@ test('closeout r1 A1/B1: a full read of a plug that missed our call is no press,
 });
 
 test('closeout r1 A3: a host whose every turn throws stops its heartbeat, so the watchdog hands the room back', async () => {
-  // Break: the heartbeat pauses only while Home Assistant is out of reach, so a port that drives nothing beats on.
   // The catalog lists one device under two remotes: it parses, and decodeRemotes throws on every turn.
   const broken = parseCatalog({ ...CATALOG, remotes: { 'room-a': { device_id: 'remote-a', source: 'remote-a' },
     unplaced: { device_id: 'remote-a', source: 'remote-b' } } });
@@ -643,9 +596,6 @@ test('closeout r1 A3: a host whose every turn throws stops its heartbeat, so the
 });
 
 test('three turns in a row whose every call Home Assistant refuses stop the heartbeat, until a call is taken', async () => {
-  // Closeout r2 B2's residual case. Break: only thrown turns count, so a Home Assistant that refuses every call of the
-  // turns (not out of reach) but takes the beat keeps the rooms on a port that does nothing; or a turn with nothing
-  // to make resumes it; or the stop is not said, or is said at every refused turn after the third.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, logged: string[] = [];
   const host = await Host.open({ ha, journal: new MemoryJournal(), clock: () => now.time,
     log: { info: () => {}, warn: () => {}, error: message => logged.push(message) }, timer: () => () => {}, rooms: { kind: 'house' } },
@@ -673,8 +623,6 @@ test('three turns in a row whose every call Home Assistant refuses stop the hear
 });
 
 test('a host that stopped its heartbeat after turns that threw resumes it at the first turn that succeeds, saying once that it stopped', async () => {
-  // Break: the heartbeat stays stopped once stopped, so a fixed catalog never takes the rooms back; or a turn's throw
-  // alone stops it; or the stop is not logged, or is logged at every failed turn after the third.
   const broken = parseCatalog({ ...CATALOG, remotes: { 'room-a': { device_id: 'remote-a', source: 'remote-a' },
     unplaced: { device_id: 'remote-a', source: 'remote-b' } } });
   const ha = new FakeHa(), now = { time: at('12:00:00') }, logged: string[] = [];
@@ -697,8 +645,6 @@ test('a host that stopped its heartbeat after turns that threw resumes it at the
 });
 
 test('closeout r1 A4: a catalog reload with a new bulb sends that bulb its light at the wake', async () => {
-  // Break: the wake main.ts sends after a reload keeps the Model's Config, decoded from the old catalog, so the new
-  // bulb is not in any lamp until a helper changes or the process restarts.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   ha.states['bulb-a4'] = { state: 'off', attributes: {} };
   const host = await open(ha, new MemoryJournal(), now).host;
@@ -721,8 +667,6 @@ test('closeout r1 A4: a catalog reload with a new bulb sends that bulb its light
 });
 
 test('closeout r1 B4: a turn that hands a room back saves the journal, so a restart takes the room as found', async () => {
-  // Break: the journal is saved only after a bulb publish, so the turn that hands room-a back (no publish) is never
-  // saved; the next start reads room-a as driven all along and trusts beliefs the old scripts made stale.
   const ha = new FakeHa(), now = { time: at('12:00:00') }, journal = new MemoryJournal();
   const portSwitch = 'input_boolean.ls_room-a_on_port';
   const live = (power: 'on' | 'off', time: string): EntityState =>
@@ -758,9 +702,8 @@ test('closeout r1 B4: a turn that hands a room back saves the journal, so a rest
 });
 
 test("what the port's writes leave in Home Assistant is read from the typed write, never from a call's service name", () => {
-  // Closeout r1 B5. Break: the mirror, the outbox's laying or its settling flattens a write to a service call again
-  // and re-reads its meaning from the service's name. Only the wire (ha-client.ts, encode.ts) and the house's own
-  // events (inputs.ts) name services; a fake Home Assistant's handling lives in tests/runtime/support.
+  // Only the wire (ha-client.ts, encode.ts) and the house's own events (inputs.ts) name services; a fake Home
+  // Assistant's handling lives in tests/runtime/support.
   for (const file of ['adapter/codecs/house.ts', 'adapter/codecs/writes.ts', 'adapter/outbox.ts', 'adapter/loop.ts', 'host.ts']) {
     const source = readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
     assert.deepEqual(source.split('\n').filter(line => /\.service\s*(===|!==|\))|\.test\([^)]*\.service/.test(line)), [], file);
@@ -768,7 +711,6 @@ test("what the port's writes leave in Home Assistant is read from the typed writ
 });
 
 test("a bulb's candle build heard after the start re-derives the lighting: its lamp's candle starts", async () => {
-  // Break: the firmware is read once at the start, or a bulb's report runs no turn, so a candle bulb heard late stays stock.
   const ha = new FakeHa(), now = { time: at('18:00:00') }, timers = new FakeTimers();
   const host = await open(ha, new MemoryJournal(), now, timers, { heard: false }).host;
   host.accept({ kind: 'started' });
@@ -783,8 +725,6 @@ test("a bulb's candle build heard after the start re-derives the lighting: its l
 });
 
 test('a bulb heard on a stock build while its candle runs is sent the stop: no candle is left running', async () => {
-  // Break: a stock report is not taken, or the reconciler sends the stock bulb only its light, so the candle the
-  // firmware ran before stays on.
   const ha = new FakeHa(), now = { time: at('18:00:00') }, journal = new MemoryJournal();
   const host = await open(ha, journal, now).host;
   host.accept({ kind: 'started' });
@@ -799,7 +739,6 @@ test('a bulb heard on a stock build while its candle runs is sent the stop: no c
 });
 
 test('a message that names no version, as from a bulb out of reach, keeps the firmware last heard', async () => {
-  // Break: a message with no version, or -1, reads as stock, so a candle bulb that drops off and back loses its candle.
   const ha = new FakeHa(), now = { time: at('18:00:00') }, journal = new MemoryJournal();
   const host = await open(ha, journal, now).host;
   host.accept({ kind: 'started' });
@@ -821,11 +760,8 @@ test('a message that names no version, as from a bulb out of reach, keeps the fi
 });
 
 test('review C1: a bulb nothing is held about, firmware not heard, running a leftover candle under a normal light, is stopped once it reports the candle', async () => {
-  // Claim: with an empty journal and the firmware not heard, the bulb is taken for stock, so a candle left running
-  // under a normal lit target is sent no stop; and none once it reports the candle build either. Refuted for the
-  // second half: until the report it is stock and shows its target, so nothing is sent (the window the firmware ask
-  // closes); the report makes it a candle bulb nothing is held about, and reconcile.ts's unknownSend sends it the stop.
-  // Break: a report of the candle build does not make the reconciler send the stop to a bulb it holds nothing about.
+  // Taken for stock until it reports, the bulb shows its target and is sent nothing; the candle build's report makes
+  // reconcile.ts's unknownSend send it the stop.
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const probe = await open(ha, new MemoryJournal(), now, undefined, { heard: false }).host;
   probe.accept({ kind: 'started' });
@@ -853,10 +789,8 @@ test('review C1: a bulb nothing is held about, firmware not heard, running a lef
 });
 
 test('review C2: the first start after the deploy, on a journal with no firmware, leaves a running candle alone', async () => {
-  // Reproduced, then fixed: a journal written before firmware was kept holds beliefs but no firmware, so the first
-  // start took the candle bulb for stock and sent the stop, restarting the candle only once the bulb answered its ask.
-  // Now a journal with no firmware field reads each bulb its beliefs show running the candle as a candle bulb.
-  // Break: the stop goes out at the first start (the candle blinks off for each bulb until it reports).
+  // A journal with no firmware field reads each bulb whose beliefs show the candle running as a candle bulb, so no
+  // stop goes out before the bulbs report.
   const ha = new FakeHa(), now = { time: at('18:00:00') }, before = new MemoryJournal();
   const old = await open(ha, before, now).host;
   old.accept({ kind: 'started' });
@@ -885,8 +819,7 @@ test('review C2: the first start after the deploy, on a journal with no firmware
 });
 
 test('a bulb heard before Home Assistant went away is not taken as listened to after it is back', async () => {
-  // Close-out r2. Break: Home Assistant's MQTT subscriptions do not outlive it, the bulb is never heard again, and every
-  // send to it reads as silent: sent again and again, then parked, while it takes each one.
+  // Home Assistant's MQTT subscriptions do not outlive it, so after a reconnect a bulb's silence proves nothing.
   // `answering`: bulb-a1 answers each send on its own topic, as Zigbee2MQTT does once it delivered one.
   const run = async (answering: boolean): Promise<number> => {
     const ha = new FakeHa(), now = { time: at('12:00:00') };

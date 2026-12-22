@@ -29,10 +29,7 @@ import { bridged } from './support/inputs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
- * Close-out round 3 reproducers (`.superpowers/sdd/2026-11-22-m2-m6-build/closeout-r3-{A,B}.md`; verdicts in
- * closeout-r3-verdicts.md). Each defect that reproduced is a test marked `todo` with its id while it stands; the fixer
- * makes it pass and drops the mark. B8's reproducer is in reconcile.test.ts, beside the switch-press tests. The
- * synthetic house, Monday 2026-09-21, UTC: `room-a` (light.lamp_a1: bulb-a1, bulb-a2; light.lamp_a2: bulb-a3;
+ * The synthetic house, Monday 2026-09-21, UTC: `room-a` (light.lamp_a1: bulb-a1, bulb-a2; light.lamp_a2: bulb-a3;
  * switch.plug_a), `room-b` (light.lamp_b1: bulb-b1).
  */
 
@@ -42,8 +39,6 @@ const roomA = toRoomId('room-a');
 const HOUSE: RoomsGiven = { kind: 'house' };
 const AREAS = { 'light.lamp_a1': 'room-a', 'light.lamp_a2': 'room-a', 'light.lamp_b1': 'room-b', 'switch.plug_a': 'room-a', 'remote-a': 'room-a' };
 const BULBS = ['bulb-a1', 'bulb-a2', 'bulb-a3', 'bulb-b1'] as BulbId[];
-
-/* Home Assistant's websocket, as tests/runtime/host-client.test.ts fakes it, answering as `answer` says. */
 
 class SocketPort extends EventTarget {
   OPEN = 1; readyState = 1; haVersion = '2026.7.4'; frames: Record<string, unknown>[] = [];
@@ -57,12 +52,10 @@ class SocketPort extends EventTarget {
 }
 
 test('closeout r3 A1/B1, B4: a guarded call Home Assistant stopped at its guard rejects', async () => {
-  // Break: the client takes a guarded call's success as the write made, without reading the script's response. Home
-  // Assistant 2026.7.4 answers execute_script with success whether the guard stopped the script or not
-  // (helpers/script.py:474-487, components/websocket_api/commands.py:1216-1222); the guard script's `stop` with
-  // `response_variable` says which: `{guard: 'written'}`, or `{guard: 'refused', seen: <the stamp it saw>}`. The
-  // socket answers as Home Assistant's own handle_execute_script answered that script, run offline.
-  // B4: this is the client-level pin of what Home Assistant really answers.
+  // Break: the client takes a guarded call's success as the write made. Home Assistant 2026.7.4 answers execute_script
+  // with success whether the guard stopped the script or not (helpers/script.py:474-487,
+  // components/websocket_api/commands.py:1216-1222); the guard's `stop` response says which: `{guard: 'written'}` or
+  // `{guard: 'refused', seen: <the stamp it saw>}`. The socket answers as handle_execute_script did, run offline.
   const stale = { service: 'variable.update_sensor', target: { entity_id: 'sensor.ls_overrides' },
     data: { value: 'r2', attributes: { overrides: {} }, replace_attributes: false },
     guard: { entity: 'sensor.ls_overrides', lastUpdated: '2026-09-21T11:59:00.123456+00:00' } };
@@ -88,8 +81,6 @@ test('closeout r3 A1/B1, B4: a guarded call Home Assistant stopped at its guard 
   assert.match(answer.message, /2026-09-21T11:59:30\.654321\+00:00/, 'the refusal names the stamp Home Assistant saw');
 });
 
-/* The loop alone, as closeout-r2.test.ts runs it: each output taken, the house left as the test sets it. */
-
 /** Turns over `states` in the whole house, each settled with every output taken. */
 function loop(states: Record<string, EntityState>) {
   writeBack(world(), states);
@@ -103,9 +94,8 @@ function loop(states: Record<string, EntityState>) {
 }
 
 test("closeout r3 A2/B3: a start before Home Assistant has the overrides sensor does not delete the sensor's ranges once it has", () => {
-  // Break: the whole house's Model takes its overlays and ranges from the sensor at the start only
-  // (src/adapter/codecs/model.ts:44; followingSensor returns it as is for the house, model.ts:143), so an absent
-  // sensor reads as none, and the next turn writes the stored ones' deletion (src/adapter/codecs/writes.ts:193-200).
+  // Break: the whole house's Model takes its overlays and ranges from the sensor at the start only, so an absent
+  // sensor reads as none, and the next turn writes the stored ones' deletion.
   const plugA = toSwitchId('switch.plug_a');
   const wake = (absentAtStart: boolean) => {
     const states = syntheticStates(), sensor = states['sensor.ls_overrides']!, turn = loop(states);
@@ -124,8 +114,7 @@ test("closeout r3 A2/B3: a start before Home Assistant has the overrides sensor 
 
 test('closeout r3 A2/B3 (ruling): while the overrides sensor is unread the port writes it nothing, still lights, and reads it once it comes', () => {
   // Break: an absent (or restored-unavailable) sensor reads as an empty one, so a hold made meanwhile is written over
-  // what the sensor holds once Home Assistant has loaded it; or the port stops lighting while it waits; or, once read,
-  // the Model keeps the empty overlays instead of the sensor's.
+  // what the sensor holds once Home Assistant has loaded it.
   const plugA = toSwitchId('switch.plug_a');
   const sensorWrites = (turn: Turn) => turn.outputs.filter(output => output.kind === 'sensor');
   const publishes = (turn: Turn) => turn.outputs.filter(output => output.kind === 'publish').length;
@@ -144,8 +133,6 @@ test('closeout r3 A2/B3 (ruling): while the overrides sensor is unread the port 
     assert.deepEqual(sensorWrites(read), [], `${unread}: once read, nothing of the sensor's is deleted`);
   }
 });
-
-/* The host over a fake Home Assistant, as closeout-r2.test.ts runs it. */
 
 class FakeHa implements HaClient {
   readonly calls: ServiceCall[] = [];
@@ -172,7 +159,6 @@ class FakeHa implements HaClient {
     return `context-${this.calls.length}`;
   }
 
-  /** A probe is answered. */
   async probe(): Promise<void> {}
 
   mirror(): HouseMirror {
@@ -199,10 +185,10 @@ async function open(ha: FakeHa, rooms: RoomsGiven, clock: () => Instant, timer: 
 }
 
 test('closeout r3 B6: a call Home Assistant never answers stops the heartbeat, so its watchdog hands the rooms back', async t => {
-  // Break: the host awaits each call with no bound (src/host.ts:114), so its queue waits for good, while paused()
-  // (src/host.ts:182) stays false and main()'s heartbeat, a call of its own (src/main.ts:68), keeps beating. Home
-  // Assistant's websocket call_service awaits the service with no timeout of its own (components/websocket_api/
-  // commands.py, handle_call_service: `blocking=True`); an MQTT publish is bounded at 10 s, other services are not.
+  // Break: the host awaits each call with no bound, so its queue waits for good, while paused() stays false and
+  // main()'s heartbeat, a call of its own, keeps beating. Home Assistant's websocket call_service awaits the service
+  // with no timeout of its own (components/websocket_api/commands.py, handle_call_service: `blocking=True`); an MQTT
+  // publish is bounded at 10 s, other services are not.
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-09-21T12:00:00Z') });
   const ha = new FakeHa();
   ha.hangs = call => call.service === 'mqtt.publish';
@@ -222,8 +208,6 @@ test('closeout r3 B6: a call Home Assistant never answers stops the heartbeat, s
 });
 
 test('closeout r3 B6 (ruling): a call unanswered for 15 s is refused, and an answer after that is logged and ignored', async t => {
-  // Break: a call Home Assistant never answers is waited on for good; or it is refused sooner than 15 s; or its late
-  // answer is taken (the call resolves twice, or is believed made) or is dropped without a word.
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const timer: HostIo['timer'] = (ms, wake) => { const handle = setTimeout(wake, ms); return () => clearTimeout(handle); };
   const answers: ((context: string) => void)[] = [], late: string[] = [];
@@ -251,7 +235,6 @@ test('closeout r3 B6 (ruling): a call unanswered for 15 s is refused, and an ans
 });
 
 test('closeout r3 B6 (ruling): a publish Home Assistant never answers is refused, the queue moves on, and the bulb is sent again', async t => {
-  // Break: the queue waits on the hung publish for good; or the timed-out publish counts as made, and the bulb is not sent again.
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-09-21T12:00:00Z') });
   const ha = new FakeHa();
   let hung = 0;
@@ -274,9 +257,8 @@ test('closeout r3 B6 (ruling): a publish Home Assistant never answers is refused
 });
 
 test('closeout r3 B10: a listed room with no port switch helper is not silent', async () => {
-  // Break: portSwitchesOn reads a missing `input_boolean.ls_<room>_on_port` as off (src/adapter/codecs/rooms.ts:56),
-  // so the listed room is never handed over; refuseUnknownRooms (src/adapter/live-rooms.ts:51) checks only that the
-  // room has lamps, and nothing logs the helper's absence.
+  // Break: portSwitchesOn reads a missing `input_boolean.ls_<room>_on_port` as off, so the listed room is never handed
+  // over; refuseUnknownRooms checks only that the room has lamps, and nothing logs the helper's absence.
   const started = async (change: (states: Record<string, EntityState>) => void) => {
     const ha = new FakeHa(syntheticStates(change));
     const { host, logged } = await open(ha, { kind: 'listed', rooms: new Set([roomA]) }, () => at('12:00:00'));
@@ -303,10 +285,10 @@ function mainChild(mode: 'gap' | 'gap-control' | 'during-read'): { bulbA: number
 }
 
 test('closeout r3 B7: a state change between the house read and the state_changed subscription reaches the mirror', () => {
-  // Break: main() reads the house (src/main.ts:51) and subscribes to state_changed only later (src/main.ts:60), after
-  // Host.open and the homeassistant_started subscription; Home Assistant hands an event only to the subscriptions live
-  // when it fires, so a change in between never reaches the mirror until a whole read. Here room-a is handed to the port
-  // in that gap; a bridged recovery tick follows.
+  // Break: main() reads the house and subscribes to state_changed only later, after Host.open and the
+  // homeassistant_started subscription; Home Assistant hands an event only to the subscriptions live when it fires, so
+  // a change in between never reaches the mirror until a whole read. Here room-a is handed to the port in that gap; a
+  // bridged recovery tick follows.
   assert.ok(mainChild('gap-control').bulbA > 0, 'control: handed over once subscribed, the tick drives room-a');
   const gap = mainChild('gap');
   assert.ok(gap.bulbA > 0, `handed over in the gap, the tick drives room-a: ${gap.bulbA} publishes to bulb-a`);
@@ -318,8 +300,6 @@ test('closeout r3 B7 (ruling): state changes that come while the house is read a
   const during = mainChild('during-read');
   assert.ok(during.bulbA > 0, `switched off then on during the read, the tick drives room-a: ${during.bulbA} publishes to bulb-a`);
 });
-
-/* The rollout's lamp change bridge, exported from the captured detector and rendered as Home Assistant renders it. */
 
 const EXPORT = fileURLToPath(new URL('../../scripts/export-bridge.py', import.meta.url));
 const RENDER = fileURLToPath(new URL('./support/render-conditions.py', import.meta.url));
@@ -357,16 +337,16 @@ function passes(conditions: JsonObject[], service: string, serviceData: JsonObje
 }
 
 test("closeout r3 B2: the rollout's lamp change bridge passes a person's call that names a port room by area, device or label", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: LAMP_CHANGE_ON_PORT reads only service_data.entity_id (scripts/export-bridge.py:120-124); a call with no
-  // entity_id is not the port's, though callReach reads area_id, device_id and label_id (src/adapter/codecs/native-call.ts:66-71).
+  // Break: the bridge reads only service_data.entity_id, so a call with no entity_id is not the port's, though
+  // callReach reads area_id, device_id and label_id.
   const { status, stderr, conditions } = rolloutDetector();
   assert.equal(status, 0, stderr);
   assert.equal(passes(conditions, 'turn_off', { entity_id: 'light.lamp_a2' }), true, 'control: by entity_id it passes');
-  // Reach is the port's alone (close-out r3 ruling, B2): the bridge passes a person's call into a room not on the port
-  // too, and the port drops that room ("closeout r3 B2 (ruling)" below). What the bridge still decides is a person's light call.
+  // Reach is the port's alone: the bridge passes a person's call into a room not on the port too, and the port drops
+  // that room ("closeout r3 B2 (ruling)" below). What the bridge still decides is a person's light call.
   assert.equal(passes(conditions, 'turn_off', { entity_id: 'light.lamp_b1' }), true, 'control: reach is the port\'s, so a room not on the port is passed');
   assert.equal(passes(conditions, 'turn_off', { entity_id: 'light.lamp_a2' }, null), false, 'control: a call no person made is not passed');
-  // Close-out r4 ruling A2/B4: a person's toggle is passed too; the port resolves it per lamp.
+  // A person's toggle is passed too; the port resolves it per lamp.
   assert.equal(passes(conditions, 'toggle', { entity_id: 'light.lamp_a2' }), true, "control: a person's toggle is passed");
   assert.equal(passes(conditions, 'reload', { entity_id: 'light.lamp_a2' }), false, 'control: a light call other than turn_on, turn_off or toggle is not passed');
   const by = Object.fromEntries((['area_id', 'device_id', 'label_id'] as const).map(key =>
@@ -375,11 +355,7 @@ test("closeout r3 B2: the rollout's lamp change bridge passes a person's call th
 });
 
 test("closeout r3 B5: the rendered rollout lamp change conditions pass a person's turn_off for a port room", { skip: WITHOUT_CAPTURES }, () => {
-  // Pin for B5: export-bridge-rollout.test.ts:126 checks only that the text `service == 'turn_on'` is gone; a widened
-  // filter that still drops turn_off passes it. This renders the conditions, and passes today. With TURN_ON_OR_OFF
-  // (export-bridge.py:67) as "trigger.event.data.service in ('turn_on', 'turn_off')[:1]" it fails on its last
-  // assertion, and with "trigger.event.data.service_name in ('turn_on', 'turn_off')" on the turn_on control, while
-  // every test in export-bridge-rollout.test.ts passes (closeout-r3-verdicts.md). The area_id half of B5's pin is B2's.
+  // Rendered, not matched as text: a widened filter that still drops turn_off would pass a text check.
   const { status, stderr, conditions } = rolloutDetector();
   assert.equal(status, 0, stderr);
   assert.equal(passes(conditions, 'turn_on', { entity_id: 'light.lamp_a2' }), true, 'control: turn_on passes');
@@ -388,8 +364,8 @@ test("closeout r3 B5: the rendered rollout lamp change conditions pass a person'
 });
 
 test("closeout r3 B9: a detector whose turn_on filter is worded otherwise is widened, or the export fails", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: passing_turn_off is a str.replace of one exact text (scripts/export-bridge.py:66-73); the same filter with
-  // double quotes is left as it is, and the export still exits 0.
+  // Break: the export rewrites one exact text of the turn_on filter, so the same filter with double quotes is left
+  // as it is, and the export still exits 0.
   const captured = JSON.parse(readFileSync(CAPTURED, 'utf8')) as { config: JsonObject };
   const condition = (captured.config.conditions as { value_template: string }[])[0]!.value_template;
   assert.match(condition, /service == 'turn_on'/, 'control: the capture has the exact wording the export replaces');

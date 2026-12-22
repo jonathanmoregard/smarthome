@@ -23,9 +23,8 @@ import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { NO_FIRMWARE } from '../../src/adapter/codecs/firmware.ts';
 
 /**
- * The rooms the live port drives (spec 5.4, plan M6 Task 1). A room is the port's when it is on the port's
- * `--live-rooms` list and its port switch is on; the old scripts drive the rest of the house, sharing the state
- * sensors with the port.
+ * The rooms the live port drives. A room is the port's when it is on the port's `--live-rooms` list and its port
+ * switch is on; the old scripts drive the rest of the house, sharing the state sensors with the port.
  */
 
 /** A made-up house: two rooms with one lamp each, a lamp the registry puts in no room, and a room with only a remote. */
@@ -54,7 +53,6 @@ test('a live-room list with an empty entry is refused', () => {
 });
 
 test("a live room that holds no lamp of the house is refused, naming it and the house's rooms; part of the house is a list", () => {
-  // Break: a misspelt room is driven by neither system; or a list that leaves rooms to the old scripts is refused.
   assert.doesNotThrow(() => refuseUnknownRooms(parseLiveRooms('studio'), config));
   assert.doesNotThrow(() => refuseUnknownRooms(parseLiveRooms(''), config));
   assert.throws(() => refuseUnknownRooms(parseLiveRooms('studio,den,stduio'), config),
@@ -63,8 +61,6 @@ test("a live room that holds no lamp of the house is refused, naming it and the 
 });
 
 test('a live room with no port switch helper in Home Assistant is refused at start, naming the helper', () => {
-  // Closeout r3 B10. Break: the missing helper reads as a room not handed over, so the old scripts keep driving it and
-  // the port idles there with nothing said.
   const helpers = { 'input_boolean.ls_studio_on_port': { state: 'off', attributes: {} } };
   assert.doesNotThrow(() => refuseRoomsWithoutSwitch(parseLiveRooms('studio'), helpers), 'an off switch is a room not yet handed over');
   assert.doesNotThrow(() => refuseRoomsWithoutSwitch(parseLiveRooms(''), {}));
@@ -73,17 +69,13 @@ test('a live room with no port switch helper in Home Assistant is refused at sta
 });
 
 test("the house's lamps are the config's: a house_schedule label decides which rooms hold one", () => {
-  // Closeout r2 B10. Break: the live rooms read the catalog's lamps, a second idea of the house beside the config's.
   const labelled = decodeConfig({ states: {}, rooms: parseRooms({ 'light.studio': 'studio', 'light.porch': 'porch' }),
     labels: { house_schedule: ['light.studio', 'light.porch'] }, timezone: undefined, firmware: NO_FIRMWARE }, catalog);
   assert.deepEqual([...lampRooms(labelled)].sort(), ['porch', 'studio']);
   assert.doesNotThrow(() => refuseUnknownRooms(parseLiveRooms('porch'), labelled));
 });
 
-/**
- * The synthetic house shared with the old scripts: `room-a` (two lamps, `plug_a`, `remote-a`) and `room-b` (one
- * lamp). Monday 2026-09-21, UTC; the day block lights every lamp at 220 and 4000 K.
- */
+/** The synthetic house shared with the old scripts, on Monday 2026-09-21, UTC. */
 const roomA = toRoomId('room-a'), roomB = toRoomId('room-b');
 const portSwitch = (room: string) => `input_boolean.ls_${room}_on_port`;
 const RUNTIME = 'sensor.ls_effects_runtime', CACHE_A = `sensor.ls_cache_${roomA}`;
@@ -151,13 +143,11 @@ const pressInRoomA: HaInput = bridged('ls_remote_command', { command: 'toggle', 
 const holdRoomB: HaInput = bridged('ls_override_block', { scope: roomB, block: 'night' });
 
 test('a lamp in a room that is not live is sent nothing', () => {
-  // Break: the reconciler is handed the whole house's lamps, and the port fights the old scripts in room-a.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   assert.deepEqual(bulbsSent(shared.turn('12:00:00', { kind: 'started' })), ['zigbee2mqtt/bulb-b1']);
 });
 
 test("a bulb's announce in a room that is not live sends it nothing; in a live room, its light", () => {
-  // Closeout r2 A3. Break: the announce bypasses the share, and the port fights the old scripts over a bulb they drive.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   assert.deepEqual(bulbsSent(shared.turn('12:01:00', { kind: 'bulb announced', bulb: id.bulb('bulb-a1') })), []);
@@ -168,14 +158,12 @@ test("a bulb's announce in a room that is not live sends it nothing; in a live r
 });
 
 test("a room whose port switch is off is not the port's: switching it off hands the room back", () => {
-  // Break: the list alone decides, so the watchdog's switch-off, or a person's, does not stop the port.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'off' }), listed(roomA, roomB));
   const sent = bulbsSent(shared.turn('12:00:00', { kind: 'started' }));
   assert.deepEqual(sent, ['zigbee2mqtt/bulb-a1', 'zigbee2mqtt/bulb-a2', 'zigbee2mqtt/bulb-a3']);
 });
 
 test('an input for a room that is not live changes nothing', () => {
-  // Break: the port acts on a press the old scripts also act on: the room's power is toggled twice, or written by both.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   const model = structuredClone(shared.state!.model);
@@ -185,8 +173,7 @@ test('an input for a room that is not live changes nothing', () => {
 });
 
 test('a house-wide input changes nothing while a room is still on the old scripts: they commit it', () => {
-  // Rollout manifest: Sara mode, the house's block and clearing every overlay are the old scripts'. Break: both
-  // systems commit the same toggle, or the port clears the old rooms' holds.
+  // Sara mode, the house's block and clearing every overlay are the old scripts'.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   for (const input of [{ kind: 'dashboard script', script: { kind: 'toggle mode' } }, { kind: 'dashboard script', script: { kind: 'clear overlays' } },
@@ -196,7 +183,6 @@ test('a house-wide input changes nothing while a room is still on the old script
 });
 
 test("the port's rooms follow a hold over the house the old scripts commit", () => {
-  // Break: the port keeps the Model it read at start, so its rooms never see the old scripts' house-wide commits.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   const overrides = states['sensor.ls_overrides']!.attributes.overrides as JsonObject;
   delete overrides['block:house']; delete overrides[`block:${roomA}`];
@@ -213,8 +199,6 @@ test("the port's rooms follow a hold over the house the old scripts commit", () 
 });
 
 test("another room's stored overlays are byte-identical after a turn", () => {
-  // Review Focus 4, spec 4.4. Break: the port's write drops or rewrites what the old scripts keep for room-a, or the
-  // house-wide hold they committed.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   const before = JSON.stringify((states['sensor.ls_overrides']!.attributes.overrides as JsonObject)[`block:${roomA}`]);
   const house = JSON.stringify((states['sensor.ls_overrides']!.attributes.overrides as JsonObject)['block:house']);
@@ -229,8 +213,6 @@ test("another room's stored overlays are byte-identical after a turn", () => {
 });
 
 test("a room handed to the port is sent its lamps again: the old scripts may have stopped a firmware candle meanwhile", () => {
-  // The candle is not reported by the bulb, so only what the port last sent says it runs. Break: the port trusts it
-  // after the old scripts drove the room, and the candle stays stopped.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   delete (states['sensor.ls_overrides']!.attributes.overrides as JsonObject)[`block:${roomA}`];
   const shared = new Shared(states, listed(roomA));
@@ -250,8 +232,6 @@ const candleOnA1: HaInput = bridged('automation.lighting_schedule_lamp_change_de
   data: { domain: 'light', service: 'turn_on', service_data: { entity_id: 'light.lamp_a1', effect: 'candle' } } } } });
 
 test("a room's plug is taken as found when the room is handed over: the old scripts' change before is no press", () => {
-  // Review finding 1. Break: the old scripts' block-time switch of plug_a, made while room-a was theirs, reads as a
-  // press once the room is the port's, and the port holds the plug against the schedule.
   const shared = new Shared(sharedStates({ [roomA]: 'off', [roomB]: 'on' }), listed(roomA));
   shared.turn('12:00:00', { kind: 'started' });
   const overlays = structuredClone(shared.state!.model.overlays);
@@ -268,8 +248,7 @@ test("a room's plug is taken as found when the room is handed over: the old scri
 });
 
 test("a port switch whose last change moves while it stays on hands nothing over: Home Assistant only started again", () => {
-  // Review finding 7. Break: a restart of Home Assistant moves every switch's `last_changed`, the port takes each
-  // live room for newly handed over, forgets what it sent, and starts the room's candles again.
+  // A restart of Home Assistant moves every switch's `last_changed`.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   delete (states['sensor.ls_overrides']!.attributes.overrides as JsonObject)[`block:${roomA}`];
   const shared = new Shared(states, listed(roomA));
@@ -280,8 +259,6 @@ test("a port switch whose last change moves while it stays on hands nothing over
 });
 
 test("at a start, a room the journal's process did not drive is taken as found: what it sent there says nothing", () => {
-  // Review finding 8. Break: room-a was handed over while the port was down, the journal still says the candle runs,
-  // and the port leaves the candle the old scripts stopped meanwhile.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   delete (states['sensor.ls_overrides']!.attributes.overrides as JsonObject)[`block:${roomA}`];
   const first = new Shared(states, listed(roomA));
@@ -297,9 +274,7 @@ test("at a start, a room the journal's process did not drive is taken as found: 
 });
 
 test("the port's own overlay still on its way holds its room while the old scripts drive the rest", () => {
-  // Review finding 5. Break: while some room is the old scripts', the overlays are read from the store each turn, and
-  // the port's write still waiting is not in the house it reads, so its room goes back to the schedule until the
-  // write lands.
+  // While some room is the old scripts', the overlays are read from the store each turn.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   const held = shared.turn('12:01:00', holdRoomB, ['sensor']);
@@ -310,8 +285,6 @@ test("the port's own overlay still on its way holds its room while the old scrip
 });
 
 test("a newer write to the overrides sensor keeps what the one still waiting held", () => {
-  // Review finding 5. Break: with the waiting write laid over the house, the next write is made from that, holds only
-  // the newer change, replaces the waiting one, and the hold is never written.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomA, roomB));
   shared.turn('12:00:00', { kind: 'started' });
   shared.turn('12:01:00', holdRoomB, ['sensor']);
@@ -322,8 +295,6 @@ test("a newer write to the overrides sensor keeps what the one still waiting hel
 });
 
 test("the port's write of the overrides sensor is made only over the store it read, while the old scripts write it too", () => {
-  // Review finding 2. Break: the write lands over an old scripts' commit made since the read, and the commit is lost;
-  // or the port's harness, the whole house's, guards its writes and its flow moves.
   const write = (given: RoomsGiven) => {
     const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), given);
     shared.turn('12:00:00', { kind: 'started' });
@@ -347,12 +318,10 @@ function oldCommit(shared: Shared, time: string, change: (attributes: JsonObject
 }
 
 test("a write refused because the old scripts committed since is made again over their commit, not dropped", () => {
-  // Review finding 2. Break: the refused write counts as superseded by the newer commit and the port's hold is lost;
-  // or it is sent again as it was, over the old read, and refused until it is parked.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   shared.turn('12:01:00', holdRoomB, ['sensor']);
-  // B3: the commit holds room-a, which the port does not drive, and switches off room-b's lamp, which it does.
+  // The commit holds room-a, which the port does not drive, and switches off room-b's lamp, which it does.
   const lampB1 = 'channels:native:light.lamp_b1';
   oldCommit(shared, '12:01:05', attributes => {
     (attributes.overrides as JsonObject)[`block:${roomA}`] = { kind: 'block', target: roomA, value: 'day', when: '2026-09-21T12:01:05+00:00',
@@ -372,8 +341,6 @@ test("a write refused because the old scripts committed since is made again over
 });
 
 test('a refused write is made again over a newer read even when what it writes is the same', () => {
-  // Review finding 2. Break: writes are told apart by their attributes alone, so the write waiting keeps its old
-  // read and is refused at every try.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   shared.turn('12:01:00', holdRoomB, ['sensor']);
@@ -383,14 +350,11 @@ test('a refused write is made again over a newer read even when what it writes i
 
 test('the dashboard is left to the old scripts while a room is still theirs', () => {
   // README "Rooms on the port": the block selects, the mode mirror and the controls' proxies have one publisher.
-  // Break: the port and the old scripts both publish the dashboard, each from its own view.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   assert.deepEqual(shared.turn('12:00:00', { kind: 'started' }).outputs.filter(output => output.kind === 'dashboard'), []);
 });
 
 test("a remote's helpers and a block light's store of a room that is not live are not written", () => {
-  // Break: the port's clock closes room-a's remote chord and writes its helpers, or it writes room-a's saved block
-  // light, both the old scripts'.
   const states = sharedStates({ [roomA]: 'on', [roomB]: 'on' });
   states[`timer.ls_${roomA}_remote_chord`] = { state: 'active', attributes: { duration: '0:00:03', finishes_at: '2026-09-21T12:00:30+00:00' } };
   const shared = new Shared(states, listed(roomB));
@@ -401,8 +365,8 @@ test("a remote's helpers and a block light's store of a room that is not live ar
 });
 
 test('the whole house is the port\'s only by `--live-rooms all`, never by listing every room', () => {
-  // Review finding 4. Break: handing over the last lamp room flips the turn to the whole house while the old
-  // house-wide automations still run: two writers of the dashboard, the mode and the house's overlays.
+  // Break: listing every lamp room makes the port the whole house's while the old house-wide automations still run:
+  // two writers of the dashboard, the mode and the house's overlays.
   assert.deepEqual(roomsGiven(['--live', '--live-rooms', 'all']), { kind: 'house' });
   assert.deepEqual(roomsGiven(['--live-rooms', 'studio']), { kind: 'listed', rooms: new Set(['studio']) });
   const run = (given: RoomsGiven) => {
@@ -415,7 +379,6 @@ test('the whole house is the port\'s only by `--live-rooms all`, never by listin
 });
 
 test('with every lamp room listed, a lamp in no room and a plug in a room with no lamp stay the old scripts\'', () => {
-  // Review finding 4. Break: the share turns to the house, and things in no listed room get both drivers.
   const house = houseView(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), '2026-09-21T12:00:00Z');
   const every = lampRooms(decodeConfig({ states: house.state, rooms: house.rooms, labels: {}, timezone: undefined, firmware: SYNTHETIC_FIRMWARE }, house.catalog));
   assert.deepEqual([...every].sort(), [roomA, roomB]);
@@ -469,8 +432,6 @@ test("carried 9: a room cache's gradients are never written by the port", () => 
 });
 
 test("a dropped input's turn still leaves a switch of a room that is not live to the old scripts", () => {
-  // Break: the turn's own messages (a plug's own button) are filtered only when the input reads, so an unreadable
-  // input lets the port take room-a's plug press as an override of its own.
   const plug = id.switch('switch.plug_a');
   const run = (input: HaInput) => {
     const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
@@ -484,12 +445,8 @@ test("a dropped input's turn still leaves a switch of a room that is not live to
   assert.equal(run({ kind: 'wake' }).state.model.overlays.switches[plug], undefined);
 });
 
-/* Close-out round 1 reproducers: `todo` with the finding's id while the defect stands; the fixer drops the mark. */
-
 test("closeout r1 B2/B3: an old scripts' commit to the port's own room, made after a refused write, is not undone by it", () => {
-  // B3: the test above checks the commit is kept only for block:room-a, a room the port does not drive. Break (B2):
-  // the refused write's whole `overrides` is laid over the newer read, so the old scripts' house hold, which they
-  // commit to every room (block:room-b included), is taken back to the port's older hold and written again.
+  // The old scripts commit their house hold to every room, block:room-b included.
   const shared = new Shared(sharedStates({ [roomA]: 'on', [roomB]: 'on' }), listed(roomB));
   shared.turn('12:00:00', { kind: 'started' });
   shared.turn('12:01:00', holdRoomB, ['sensor']);

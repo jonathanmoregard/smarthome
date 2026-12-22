@@ -1,6 +1,6 @@
 # vm-home-server: complete standalone host, trust, and service-stack contract.
 #
-# Run after flake wiring:
+# Run:
 #   nix build --no-link .#checks.x86_64-linux.vm-home-server -L
 {
   pkgsSystem,
@@ -265,27 +265,15 @@ pkgsSystem.testers.runNixOSTest {
     assert values["deploySecretDeclared"] is False, values
     assert values["appDeploySecretDeclared"] is False, values
 
-    # Home Assistant answers plain HTTP on the wired LAN so the household
-    # keeps working without Tailscale, while the tailnet keeps getting TLS
-    # from Tailscale Serve and never plain 8123.
     assert values["haLanInterface"] == "enp1s0", values
-    # Only the IPv4 wildcard widens. A per-interface firewall rule does not
-    # restrict the source, and IPv6 has no NAT, so binding a routable IPv6
-    # address would leave "not exposed to the Internet" resting on the
-    # router's inbound filter instead of on this configuration.
     assert values["haServerHost"] == ["0.0.0.0", "::1"], values
     assert values["haLanPorts"] == [8123], values
     assert 443 in values["haTailnetPorts"], values
     assert 8123 not in values["haTailnetPorts"], values
-    # A trusted interface takes a blanket accept ahead of the per-port rule.
     assert "tailscale0" not in values["haTrustedInterfaces"], values
-    # LAN clients connect directly, so no LAN address may forge X-Forwarded-For.
     assert values["haTrustedProxies"] == ["127.0.0.1", "::1"], values
 
     home_server.wait_for_unit("sshd.service")
-    # switch-to-configuration activates every logind user and exits 4 if a
-    # user manager is mid-teardown (operator logging out during a deploy).
-    # Lingering keeps the operator's manager up so logouts cannot race it.
     home_server.succeed("loginctl show-user jonathan -P Linger | grep -Fx yes")
     operator_uid = home_server.succeed("id -u jonathan").strip()
     home_server.wait_for_unit(f"user@{operator_uid}.service")
@@ -296,9 +284,8 @@ pkgsSystem.testers.runNixOSTest {
 
     home_server.succeed("systemctl show agenix.service -P Result | grep -Fx success")
 
-    # Without network the tunnel never connects. It must keep retrying and
-    # never end up failed, or every deploy would roll back while Cloudflare is
-    # unreachable.
+    # Without network the tunnel never connects; it must keep retrying, never
+    # failed.
     tunnel_unit = "cloudflared-home-assistant.service"
     home_server.wait_for_unit(tunnel_unit)
     home_server.sleep(90)

@@ -1,21 +1,12 @@
 # ha-tailscale-proxy: local-only Home Assistant accounts over the tailnet,
 # and still not over the Cloudflare Tunnel.
 #
-# Tailscale Serve and cloudflared both reach Home Assistant from loopback with
-# the client's address in X-Forwarded-For, and Home Assistant does not count a
-# tailnet 100.x address as local. The tailnet proxy sits between Serve and
-# Home Assistant and replaces that header with 127.0.0.1. This runs the real
-# module and the real Home Assistant, creates a local-only resident, and signs
-# it in both ways, as each proxy delivers the request:
-#
-#   1. to the port Tailscale Serve targets in production, with the device's
-#      100.x address: admitted, for the login flow, REST and WebSocket;
-#   2. straight to Home Assistant with a public address, as cloudflared does:
-#      refused, for all three;
-#   3. straight to Home Assistant with the 100.x address, as Serve did before:
-#      refused, which is the fault the proxy exists for.
-#
-# Then it reads the proxy's device log and its listeners.
+# Runs the real module and Home Assistant, creates a local-only resident, and
+# signs it in as each proxy delivers the request: through the port Tailscale
+# Serve targets, with the device's 100.x address (admitted); straight to Home
+# Assistant with a public address, as cloudflared does (refused); and straight
+# with the 100.x address (refused: the fault the proxy exists for). Then it
+# reads the proxy's device log and its listeners.
 #
 #   nix build --no-link -L .#checks.x86_64-linux.ha-tailscale-proxy
 {
@@ -59,10 +50,9 @@ pkgsSystem.testers.runNixOSTest {
     )
     print(out)
 
-    # One line per request, carrying which device made it. The client sent
-    # every proxied request as 100.84.77.8 with that device's tailnet user.
-    # nginx hands its syslog lines to journald, which stores them
-    # asynchronously; sync before a read that is not retried.
+    # One line per request. The client sent every proxied request as 100.84.77.8
+    # with that device's tailnet user. journald stores nginx's syslog lines
+    # asynchronously, so sync before a read that is not retried.
     log = server.succeed(
         "journalctl --sync && journalctl -t ha_tailnet_access -o cat --no-pager"
     )

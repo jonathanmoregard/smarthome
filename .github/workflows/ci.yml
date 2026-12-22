@@ -74,18 +74,9 @@ jobs:
           persist-credentials: false
       - name: Install Nix
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      # `nix flake check` enumerates `checks` from the flake itself, so a check
-      # cannot be declared and never built. The list this replaced was
-      # hand-maintained and had silently drifted: `pair-zigbee` was declared in
-      # flake.nix and absent here, so as far as CI was concerned it had never
-      # run. The same list also had to be edited by hand to add
-      # `zigbee2mqtt-watchdog` next to the check itself -- that is the drift
-      # mechanism rather than a second omission, and it is what this removes.
-      # `classify-paths.sh` routes every non-docs path into this one lane, so
-      # building the whole `checks` set is what this lane already meant to do.
-      #
-      # The toplevel build stays explicit: `nix flake check` only evaluates
-      # `nixosConfigurations`, it does not realise the system closure.
+      # `nix flake check` builds every check the flake declares, so none can be
+      # declared and never run. It only evaluates `nixosConfigurations`, so the
+      # toplevel is built explicitly.
       - name: Build all flake checks and the home-server closure
         run: |
           nix flake check -L
@@ -116,10 +107,8 @@ jobs:
         run: npm run check
       - name: Test
         run: npm test
-      # The audit tooling tests build their own fixtures, so they run anywhere.
-      # `npm run audit:responses` itself is capture-only and deliberately absent,
-      # as is `npm run parity`: both need private, gitignored household captures
-      # that never leave the capture host, so neither can run on a GitHub runner.
+      # `npm run audit:responses` and `npm run parity` need private household
+      # captures, so only the audit tooling's self-contained tests run here.
       - name: Audit tooling tests
         run: python3 -m unittest discover -s tests/tools -p 'test_*.py'
 

@@ -4,9 +4,9 @@ import { decodeRangeDefaults } from '../../src/adapter/codecs/range-defaults.ts'
 import type { EntityState } from '../../src/adapter/ha-client.ts';
 
 /**
- * The range defaults codec (Amendment 7.2): the house's bright and cosy
- * ranges from the dashboard's four `input_number.ls_range_<profile>_<end>`
- * helpers, read as today's `switch_lamps_validate_house_defaults` reads them.
+ * The range defaults codec: the house's bright and cosy ranges from the
+ * dashboard's four `input_number.ls_range_<profile>_<end>` helpers, read as the
+ * old `switch_lamps_validate_house_defaults` reads them.
  */
 
 const state = (value: string): EntityState => ({ state: value, attributes: {} });
@@ -25,12 +25,10 @@ function helpers(changes: Record<string, EntityState | undefined> = {}): Record<
 }
 
 test('both ranges read from their helpers', () => {
-  // Break: the ends are swapped, a profile reads the other's helpers, or the text is not read as a number.
   assert.deepEqual(decodeRangeDefaults(helpers()), { bright: { low: 60, high: 100 }, cosy: { low: 5, high: 40 } });
 });
 
 test('a range missing a helper, or holding no number, gives no defaults', () => {
-  // Break: a missing end reads as 0 or 100, or one good range is saved alone.
   assert.equal(decodeRangeDefaults(helpers({ 'input_number.ls_range_cosy_max': undefined })), undefined);
   assert.equal(decodeRangeDefaults(helpers({ 'input_number.ls_range_bright_min': state('unknown') })), undefined);
   assert.equal(decodeRangeDefaults(helpers({ 'input_number.ls_range_bright_min': state('120') })), undefined);
@@ -41,7 +39,7 @@ test('a range whose low end is above its high end gives no defaults', () => {
 });
 
 test("an empty helper reads as 0, as JavaScript's Number reads it today", () => {
-  // Kept as today's adapter read it: `Number('')` is 0. Break: the codec changes what an empty helper means.
+  // `Number('')` is 0.
   assert.deepEqual(decodeRangeDefaults(helpers({ 'input_number.ls_range_cosy_min': state('') })),
     { bright: { low: 60, high: 100 }, cosy: { low: 0, high: 40 } });
 });

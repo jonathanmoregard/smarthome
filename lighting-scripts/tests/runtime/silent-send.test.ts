@@ -43,7 +43,6 @@ function sentOff(beliefs: Beliefs, now: Instant): { beliefs: Beliefs; sends: Sen
 }
 
 test('a send the bulb never answered on its own topic is a failed send, retried on the backoff', () => {
-  // Break: silence past the report wait counts as an answer, the stale off shows the target, and the bulb stays lit.
   const { beliefs, sends } = sentOff(backOn(NO_BELIEFS, [bulbB1]), at(0));
   assert.equal(sends.length, 1, 'the back-on bulb is sent its off');
   const heard = { [bulbB1]: at(-30) };
@@ -56,7 +55,6 @@ test('a send the bulb never answered on its own topic is a failed send, retried 
 });
 
 test('a send the bulb answered on its own topic is believed', () => {
-  // Break: a successful send whose answer repeats the report is taken for silence and sent again and again.
   const { beliefs } = sentOff(backOn(NO_BELIEFS, [bulbB1]), at(0));
   const answered = unheard(beliefs, { [bulbB1]: at(1) }, waited(0));
   assert.equal(answered.bulbs[bulbB1]?.kind, 'sent');
@@ -64,7 +62,6 @@ test('a send the bulb answered on its own topic is believed', () => {
 });
 
 test('a bulb never heard this run keeps the report wait: its topic may not be listened to', () => {
-  // Break: every send to a bulb whose topic is not subscribed fails, and the bulb is parked.
   const { beliefs } = sentOff(backOn(NO_BELIEFS, [bulbB1]), at(0));
   assert.equal(unheard(beliefs, {}, waited(0)).bulbs[bulbB1]?.kind, 'sent');
 });
@@ -89,7 +86,6 @@ test('the candle start alone is not waited on: Zigbee2MQTT publishes no state fo
 });
 
 test('a bulb that announced itself is sent only once the hold is over', () => {
-  // Break: the send races Zigbee2MQTT's republish of the cached report, which then reads as the send's answer.
   const announced = backOn(NO_BELIEFS, [bulbB1], at(ANNOUNCE_HOLD));
   const early = nextPlan(TARGET, config, STALE_OFF, announced, at(1));
   assert.deepEqual(early.sends, []);

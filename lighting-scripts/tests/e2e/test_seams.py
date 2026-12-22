@@ -1,8 +1,7 @@
 """Seams scenarios need: the house description, seeds, wall power, remotes, helper services.
 
-The unguarded cases use synthetic names only (`bulb_a`, `input_text.x`). The
-guarded cases run the real backends and read every catalog name at run time;
-none is written into this file.
+The unguarded cases use synthetic names only (`bulb_a`, `input_text.x`); the guarded cases run the real backends
+and read every catalog name at run time.
 """
 from __future__ import annotations
 from datetime import datetime
@@ -118,8 +117,8 @@ class Seeds(unittest.TestCase):
         self.assertEqual(sim.state['light.ls_x_day']['state'], 'off')
 
     def test_a_profile_store_changed_by_a_step_goes_through_its_template_light(self):
-        # Ruling 63: a step writing the store reaches the template light as a seed does, and the change is
-        # routed with the store's new text.
+        # A step writing the store reaches the template light as a seed does, and the change is routed with the
+        # store's new text.
         follow = {'automation_follow': {'triggers': [{'trigger': 'state', 'entity_id': 'input_text.ls_x_day'}],
                                         'actions': []}}
         sim = ProfileStandIn({'automation_follow': lambda sim, trigger: None}, state={
@@ -149,7 +148,7 @@ class Seeds(unittest.TestCase):
         self.assertEqual((sim.state['input_text.x']['state'], sim.state['input_number.y']['state']), ('{"a": 1}', '3'))
 
     def test_a_seed_on_any_light_or_switch_is_refused(self):
-        # The world is built before the seeds, so a light or switch it does not know would be half seeded (ruling 41).
+        # The world is built before the seeds, so a light or switch it does not know would be half seeded.
         for entity in ('light.unknown_x', 'switch.unknown_x'):
             with self.subTest(entity=entity), self.assertRaises(BackendError) as raised:
                 session(StandIn(), {}, world('bulb_a'), seeds=[Seed(entity, 'on', {})])
@@ -162,8 +161,8 @@ def probe_helper(entity, room, lamp, block, setting, state='x'):
 
 class Describe(unittest.TestCase):
     def test_the_candle_probe_gives_each_candle_capable_lamp_a_candle_in_cosy(self):
-        # Ruling 56: the lamp's own cosy store when it has one, else its room's (with the room's own light on),
-        # else the house's; the house's starts put the probe's instant in cosy. Captured attributes are kept.
+        # The lamp's own cosy store when it has one, else its room's (with the room's own light on), else the
+        # house's; the house's starts put the probe's instant in cosy. Captured attributes are kept.
         lamps = (LampInfo('light.lamp_a1', 'room_a', ('bulb_a1',), True),
                  LampInfo('light.lamp_b1', 'room_b', ('bulb_b1',), True),
                  LampInfo('light.lamp_c1', 'room_c', ('bulb_c1',), True),
@@ -329,8 +328,6 @@ class Power(unittest.TestCase):
         self.assertEqual(checkpoints[-1].bulbs['bulb_a'], On(254, None, 'none'))
 
 
-# --- helper services: the reference sim writes state text as the port's sim does --------------------------
-
 SERVICE_CASES = [
     ('input_number.set_value', {'entity_id': 'input_number.n'}, {'value': value})
     for value in (0, -1, 3, 1.5, 2.0, -0.0, 1e-7, 0.000001, 1e21, 123456789012345680000.0, 0.1 + 0.2)
@@ -443,8 +440,6 @@ class HelperServices(unittest.TestCase):
                 sim.service(service, {'entity_id': 'input_number.n'}, data)
 
 
-# --- the real backends ------------------------------------------------------------------------------------
-
 @unittest.skipUnless(env.reference_available(), 'private reference or HA wrapper missing')
 class RealBackends(unittest.TestCase):
     @classmethod
@@ -541,10 +536,8 @@ class RealBackends(unittest.TestCase):
                 self.assertEqual(final.dashboard['switch_ranges'][plug]['profile'], 'bright')
 
     def test_remote_press_switches_its_room_on_both_backends(self):
-        # Judged by what the bulbs show, not by which scripts ran: the port reads a press in one turn and starts
-        # no gesture or command script. Every press of every remote, each followed by a settled gap. A remote
-        # whose device has an area switches the power of its room's lamps, and of no other, with some press; one
-        # whose device has none switches nothing; and both backends switch the same bulbs the same way each press.
+        # Judged by what the bulbs show, not by which scripts ran: the port reads a press in one turn and starts no
+        # gesture or command script.
         from tests.e2e.runner import run_backend
         presses = [(remote, press) for remote in self.house.remotes for press in remote.presses]
         steps = [HaStart()]

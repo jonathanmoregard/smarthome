@@ -1,12 +1,7 @@
 /**
- * What a turn writes back to Home Assistant: the Model's changes through the
- * M1 codecs (the overrides sensor, each changed remote's helpers, each changed
- * lamp's and plug's profile store, a block light's store saved from the dashboard), and
- * the dashboard view's changes (each scope's block selector, the mode mirror,
- * and the live controls' sync messages, moved from `uiMessages`), and the
- * proxies and discovered lights Home Assistant shows otherwise (the profile
- * editors, each row's availability, the effect list). Nothing is written when
- * nothing changed.
+ * What a turn writes back to Home Assistant: the Model's changes, the dashboard
+ * view's changes, and what the proxies and discovered lights show otherwise.
+ * Nothing is written when nothing changed.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { ControlShown, DashboardView } from '../../domain/dashboard.ts';
@@ -94,13 +89,10 @@ export function leftBy(output: Output): Left | undefined {
   }
 }
 
-/** One remote helper of a room set to a value. */
 export type HelperWrite = { entity: string; value: HelperValue };
 
-/** A store helper (a lamp's profile, or a block's light) set to its new text. */
 export type StoreWrite = { entity: string; text: string };
 
-/** A block light's store saved from the dashboard: the save written over the stored text. */
 export function configStoreWrite(light: BlockLight, change: LampProfileChange, house: HouseView): StoreWrite {
   const entity = blockLightStore(light), found = storeText(house, entity);
   return { entity, text: encodeLampProfile(savedLampProfile(decodeLampProfile(found), change), found) };
@@ -109,7 +101,6 @@ export function configStoreWrite(light: BlockLight, change: LampProfileChange, h
 export type DashboardWrite =
   | { kind: 'block selector'; entity: string; option: string }
   | { kind: 'mode mirror'; entity: string; on: boolean }
-  /** The all-off control set to whether every plant light is held off. */
   | { kind: 'plants all-off'; entity: string; on: boolean }
   /** One retained MQTT message to a control's proxy. */
   | { kind: 'control sync'; topic: string; payload: string }
@@ -117,19 +108,13 @@ export type DashboardWrite =
   | { kind: 'discovery'; topic: string; payload: string };
 
 /**
- * What the proxies and the discovered lights show otherwise, moved from
- * `uiMessages` and `effects_ui_catalog`. It covers:
- * 1. each row's availability, from whether its source reports on or off;
- * 2. each available profile editor's power, effect, brightness and colour,
- *    as its source light shows them;
- * 3. each discovered light's effect list: the catalog's choices (a light Home
- *    Assistant does not report is left until it does).
- *
- * Each is compared with what Home Assistant shows, as today, so nothing is
- * sent when the proxy already shows it. `force` (a start) sends every
- * row's availability and every editor's channels. A live control's channels
- * come from the dashboard view ({@link dashboardWrites}). A malformed row,
- * or a channel a row has no topic for, is passed over.
+ * What the proxies and the discovered lights show otherwise: each row's
+ * availability, each available profile editor's channels (the effect from its
+ * saved profile, the rest from its source light), and each discovered light's
+ * effect list (a light Home Assistant does not report is left until it does).
+ * Nothing is sent that the proxy already shows, except that `force` (a start)
+ * sends every row's availability and every editor's channels. A live control's
+ * channels come from {@link dashboardWrites}.
  */
 export function uiSyncWrites(house: HouseView, force: boolean): DashboardWrite[] {
   const writes: DashboardWrite[] = [];
@@ -143,7 +128,6 @@ export function uiSyncWrites(house: HouseView, force: boolean): DashboardWrite[]
   return writes;
 }
 
-/** One row's availability and, for an available profile editor, each channel its proxy shows otherwise (today's rules). */
 function rowSync(house: HouseView, row: UiRow, proxy: string, force: boolean): DashboardWrite[] {
   const writes: DashboardWrite[] = [];
   const send = (channel: string, payload: string) => {
@@ -185,22 +169,20 @@ export function plantsAllOffWrite(view: DashboardView, house: HouseView): Dashbo
     : { kind: 'plants all-off', entity: PLANTS_ALL_OFF, on: view.plantsAllOff };
 }
 
-/** A source or proxy that reports on or off is available. */
 function reportsPower(state: string): boolean {
   return state === 'on' || state === 'off';
 }
 
-/** The Model's writes: the overrides sensor's changes, each changed remote's helpers and each changed lamp or plug profile store. */
 export type ModelWrites = { sensor: SensorChanges | undefined; helpers: HelperWrite[]; stores: StoreWrite[] };
 
 /**
  * The writes that take Home Assistant from what it holds to `after`. The
  * sensor is written when its attributes, read with the Model written in,
- * differ from the ones Home Assistant reports (the codec keeps every untouched entry's bytes): the write is the
- * whole difference from that, key by key, made again each turn, so a newer one never drops what an older one still waiting held;
- * a remote's helpers when its state changed this turn; a lamp's or a plug's
- * store when its profile did. The overrides sensor and the remotes' helpers are written only for what `share`
- * drives: the old scripts write the rest.
+ * differ from the ones Home Assistant reports; the write is the whole
+ * difference, key by key, made again each turn, so a newer write never drops
+ * what an older one still waiting held. A remote's helpers are written when its
+ * state changed this turn, a store when its profile did. The sensor and the
+ * helpers are written only for what `share` drives: the old scripts write the rest.
  */
 export function modelWrites(before: Model, after: Model, house: HouseView, reported: HouseView, now: Instant, share: Share,
   plantSwitchOff: DashboardView['plantSwitchOff']): ModelWrites {
@@ -237,12 +219,11 @@ export function modelWrites(before: Model, after: Model, house: HouseView, repor
   return { sensor, helpers, stores: [...stores, ...switchStores] };
 }
 
-/** A live control's row: its control and the proxy topic of each channel. */
 export type ControlRow = { control: string; topics: Partial<Record<string, string>> };
 
 type Channel = 'power' | 'brightness' | 'temperature' | 'rgb' | 'effect';
 
-/** What a control shows, as the proxy's channel payloads: today's `uiMessages` texts. */
+/** What a control shows, as the proxy's channel payloads. */
 function channels(light: ControlShown): Record<Channel, string | undefined> {
   if (light.power === 'off') return { power: 'OFF', brightness: undefined, temperature: undefined, rgb: undefined, effect: undefined };
   const colour = light.colour;
@@ -255,7 +236,6 @@ function channels(light: ControlShown): Record<Channel, string | undefined> {
   };
 }
 
-/** The dashboard's effect choices when the catalog names none (today's `uiChoices`). */
 const DEFAULT_CHOICES: readonly string[] = ['Normal Light', 'Candle'];
 
 /**
@@ -272,7 +252,6 @@ export function sensorWriteOver(write: SensorChanges, shown: EntityState | undef
   return { entity: write.entity, revision: write.revision, attributes, basis: share.kind === 'house' ? undefined : shown?.last_updated };
 }
 
-/** One of the sensor's mapping attributes as Home Assistant shows it; none, or not a mapping, is empty. */
 function mapOf(shown: EntityState | undefined, attribute: string): JsonObject {
   const value = shown?.attributes[attribute];
   return isObject(value) ? value : {};

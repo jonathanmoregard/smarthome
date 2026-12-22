@@ -1,15 +1,9 @@
 """The environment both e2e backends load through.
 
-The setup is lifted from `tests/parity/run.py` (`execute`): the preserved
-reference is staged into a temporary directory, the captured live scripts and
-automations are normalised into a candidate directory, and `dry_harness` is
-imported from the stage. For the port, `adapters.simulator` then patches
-`DrySim` so every script run crosses the TypeScript RPC instead of the Jinja
-interpreter.
-
-One backend per process: `adapters.simulator` replaces `DrySim` methods on the
-imported class, so a process that has run the port must never be trusted to
-run the reference. `open_sim` refuses the second backend with `BackendMixed`.
+As in `tests/parity/run.py` (`execute`), the preserved reference is staged into a temporary directory and
+`dry_harness` is imported from the stage. For the port, `adapters.simulator` then patches `DrySim` so every script
+run crosses the TypeScript RPC. The patch changes the imported class, so a process that has run the port must never
+run the reference: `open_sim` refuses a second backend with `BackendMixed`.
 """
 from __future__ import annotations
 from collections.abc import Iterator
@@ -32,24 +26,21 @@ if TYPE_CHECKING:
 
 Backend = Literal['reference', 'port']
 
-# The names `run.py` exports the live candidate under (run.py:154-155).
-# `dry_harness` reads LIGHTING_CANDIDATE once, at import.
+# The names `run.py` exports the live candidate under. `dry_harness` reads LIGHTING_CANDIDATE once, at import.
 CANDIDATE_VARIABLES = ('LIGHTING_CANDIDATE', 'LIGHTING_CORE_DIR', 'INPUT_CANDIDATE')
-# The staged directory holding `dry_harness` (one of the run.py:142-144 paths).
 DRY_HARNESS_DIR = 'lighting-algebra/tests'
 # Modules imported from a stage. They bind the stage path at import, so a
 # later `open_sim` must import them again from its own stage.
 STAGED_MODULES = ('dry_harness', 'harness')
 LIVE = ROOT / 'reference' / 'live'
-# The simulators move their clock this far before each ls_commit, so two commits never share an instant
-# (dry_harness `DrySim.run`; adapters, in the patched run and in the ls_commit callback).
+# The simulators move their clock this far before each ls_commit (`DrySim.run`), so two commits never share an instant.
 SIM_COMMIT_NUDGE = .000001
-# The nudge both backends take instead (ruling 53): the port's clock counts milliseconds, so it never saw 1 µs,
-# and the reference ran a step at an instant the port could not reach. HA never runs two commits 1 µs apart.
+# The nudge both backends take instead: the port's clock counts milliseconds and cannot reach 1 µs. HA never runs
+# two commits 1 µs apart.
 COMMIT_NUDGE = 0.001
 PROFILE_STORE, TEMPLATE_LIGHT = 'input_text.', 'light.'   # a block light's store and its template light
 # What the reference's template-light shim (`harness.Sim.store`) shows for a field a profile leaves out. Its
-# own values, kept; only the colours it derived are replaced (ruling 54).
+# own values, kept; only the colours it derived are replaced.
 SHIM_DEFAULTS = {'on': True, 'b': 150, 'k': 3000, 'h': 0, 's': 0}
 
 
@@ -128,11 +119,9 @@ def open_sim(backend: Backend) -> Iterator['DrySim']:
 def harnessed(sim: 'DrySim', backend: Backend) -> 'DrySim':
     """`sim` with the clock and the template lights both backends share, set on the instance.
 
-    1. Advance: the commit nudge is `COMMIT_NUDGE`; every other advance is as asked.
-    2. Store: a saved profile writes its store and its template light, coloured as HA colours a light.
-    3. On the port, a profile a script saves reaches its template light when the run returns. The reference's
-       own service routes it through `store` as the script runs. That is the same state: the only captured
-       script that saves a profile (`ls_store`, from `effects_set`) reads no template light after it.
+    The commit nudge becomes `COMMIT_NUDGE`. A saved profile writes its store and its template light, coloured as HA
+    colours a light. On the port the template light is written when the run returns, not as the script saves: the
+    same state only while no run reads a template light after saving a profile (`captures.reads_after_profile_save`).
     """
     advance = sim.advance
 

@@ -51,7 +51,7 @@ function cycles(edges: Map<string, string[]>): string[][] {
 }
 
 test('no domain module reaches itself through its imports', () => {
-  // M5 carry-over. Break: a type module imports one that imports it back (range.ts and the types it brands), or two
-  // concept modules lean on each other (switches.ts and lighting-state.ts).
+  // Break: a type module imports one that imports it back (range.ts and the types it brands), or two concept modules
+  // lean on each other (switches.ts and lighting-state.ts).
   assert.deepEqual(cycles(graph()), []);
 });

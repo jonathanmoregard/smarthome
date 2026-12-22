@@ -1,12 +1,7 @@
 /**
- * The blend between a room's cosy and day light: where a remote's brighter and
- * dimmer presses move a lamp, 0 at cosy, 1 at day, and beyond both, dimmer and
- * warmer below cosy and brighter and cooler above day.
- *
- * Moved from `src/legacy/domain/scale.ts` (`blend`, `scaleValue`); the
- * compiled gradient of `src/legacy/domain/gradient.ts` computed the same curve
- * piece by piece and cached it, and folds in here with no cache. The level
- * comes out whole, rounded half to even, as it was when sent.
+ * The blend between a room's cosy and day light, where a remote's brighter and
+ * dimmer presses move a lamp: 0 at cosy, 1 at day, dimmer and warmer below
+ * cosy, brighter and cooler above day. The level is rounded half to even.
  */
 import type { EffectName } from './effect.ts';
 import type { Brightness, Colour, RGB, SceneLight } from './types/light.ts';
@@ -14,22 +9,15 @@ import type { BlendPosition } from './types/range.ts';
 import { brightnessOrThrow, colourChannelOrThrow, kelvinOrThrow, progressOrThrow } from './types/range.ts';
 import type { Progress } from './types/schedule.ts';
 
-/** One end of the blend: the block's light for the lamp, lit or off. */
 export type BlendEnd = SceneLight;
 
 /**
- * The light at a position on the blend.
- *
- * Two lit ends: the curve between them, and past them. One end off
- * (2026-11-20, "Remote blend towards an off scene"): the colour is the lit
- * end's only; between the ends the level ramps up from {@link OFF_END_LEVEL}
- * at the off end to the lit end's; at the off end and past it the lamp is
- * off. Past the lit end its own rule applies (above day reads only the day
- * end; below cosy reads the off day end as {@link OFF_END_LEVEL}). Both ends
- * off, or a lit end with no colour: undefined, there is nothing to blend.
- *
- * The light runs the effect of the end the position is nearer (day from the
- * middle up); beside an off end, the lit end's.
+ * Two lit ends: the curve between them, and past them. One end off: the lit
+ * end's colour, the level ramping up from {@link OFF_END_LEVEL} at the off end
+ * to the lit end's, and off at and past the off end; past the lit end its own
+ * rule applies. Both ends off, or a lit end with no colour: undefined. The
+ * light runs the nearer end's effect (day from the middle up); beside an off
+ * end, the lit end's.
  */
 export function blend(day: BlendEnd, cosy: BlendEnd, position: BlendPosition, warmEnd: RGB): SceneLight | undefined {
   const p: number = position;
@@ -68,7 +56,6 @@ export function rampUp(level: Brightness, t: Progress): Brightness {
 /** A point on the curve before it becomes a light: the level is not yet whole. */
 type Anchor = { brightness: number; colour: Colour };
 
-/** Two lit ends: cosy at 0, day at 1, straight between them, and the rules past each end. */
 function onTheCurve(day: Anchor, cosy: Anchor, p: number, warmEnd: RGB): Anchor {
   if (p === 0) return cosy;
   if (p === 1) return day;
@@ -100,7 +87,6 @@ function belowCosy(cosy: Anchor, dayLevel: number, p: number, warmEnd: RGB): Anc
   };
 }
 
-/** A point on the curve as a lit light: the level held to 0..255 and rounded half to even. */
 function litAt(point: Anchor, effect: EffectName): SceneLight {
   return { power: 'on', brightness: brightnessOrThrow(roundEven(clamp(point.brightness, 0, 255))), colour: point.colour, effect };
 }
@@ -137,16 +123,11 @@ export function roundEven(value: number): number {
   return remainder === 0.5 ? (lower % 2 === 0 ? lower : lower + 1) : Math.round(value);
 }
 
-/**
- * The level an off end stands for: the ramp from an off end starts here, and
- * where a rule needs an off end's level to place a position, it reads this.
- * The lowest level a lit bulb shows.
- */
+/** The level an off end stands for, where a ramp from it starts: the lowest level a lit bulb shows. */
 export const OFF_END_LEVEL: Brightness = brightnessOrThrow(1);
 
 const OFF: SceneLight = { power: 'off' };
 
-/** Where the curve above day cools to. */
 const COOL_END: Colour = { kind: 'kelvin', kelvin: kelvinOrThrow(6500) };
 
 /** Where the curve below cosy turns from the cosy colour to the warm end, at -1. */

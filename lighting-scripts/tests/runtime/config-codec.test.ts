@@ -18,10 +18,10 @@ import type { LampProfileChange } from '../../src/domain/profiles.ts';
 
 /**
  * The config codec reads the helpers the dashboard edits and the registry's
- * rooms into `Config`. Wire shapes follow the existing helper tests: an
- * `input_datetime` state is `HH:MM:SS`, an `input_number` state is text, a
- * block light is `light.ls_<scope>_<block>` and its saved profile is the
- * `input_text.ls_<scope>_<block>` JSON. Ids are synthetic.
+ * rooms into `Config`. Wire shapes: an `input_datetime` state is `HH:MM:SS`,
+ * an `input_number` state is text, a block light is `light.ls_<scope>_<block>`
+ * and its saved profile is the `input_text.ls_<scope>_<block>` JSON. Ids are
+ * synthetic.
  */
 const catalogDocument = {
   members: { 'light.lamp_a': ['light.bulb_a1', 'light.bulb_a2'], 'light.lamp_b': ['light.bulb_b1'] },
@@ -63,7 +63,6 @@ const house = (config: Config, block: Block) => config.house[block];
 const roomBlock = (config: Config, block: Block) => config.rooms[roomA]!.blocks[block];
 
 test('the house schedule reads each block start, weekend start, fade and on/off', () => {
-  // Break: a block reads another block's helper, or the weekend start reads the weekday one.
   const config = decode();
   assert.deepEqual(house(config, 'cosy').weekdayStart, toTimeOfDay(18, 0));
   assert.deepEqual(house(config, 'day').weekendStart, toTimeOfDay(9, 0));
@@ -73,7 +72,6 @@ test('the house schedule reads each block start, weekend start, fade and on/off'
 
 for (const text of ['24:00:00', '12:60:00', 'garbage', '', 'unknown', 'unavailable']) {
   test(`a start of ${JSON.stringify(text)} is no start`, () => {
-    // Break: the hour or minute bound is dropped, or an unreadable helper yields a made-up time.
     assert.equal(decode({ 'input_datetime.ls_house_day_start': state(text) }).house.day.weekdayStart, undefined);
   });
 }
@@ -84,14 +82,12 @@ test('a missing start helper is no start', () => {
 
 for (const text of ['garbage', '', 'unknown', 'inf']) {
   test(`an unreadable fade ${JSON.stringify(text)} is twenty minutes`, () => {
-    // Break: the fade fallback changes, or an unreadable fade raises.
     assert.equal(DEFAULT_FADE, toMinutes(20));
     assert.equal(decode({ 'input_number.ls_house_day_fade': state(text) }).house.day.fade, DEFAULT_FADE);
   });
 }
 
 test('a room without its own timing follows the house, and with it reads its own helpers', () => {
-  // Break: the own-timing flag is not read, or any state but `on` counts as on.
   const timing = { 'input_datetime.ls_room-a_cosy_start': state('17:30:00'), 'input_datetime.ls_room-a_cosy_weekend': state('19:00:00'), 'input_number.ls_room-a_cosy_fade': state('45') };
   assert.deepEqual(roomBlock(decode(timing), 'cosy').timing, { follows: 'house' });
   for (const flag of ['off', 'unknown', 'true']) {
@@ -116,7 +112,6 @@ test('an off block light has no colour', () => {
 });
 
 test('a lit block light with no colour has none', () => {
-  // Break: a missing colour is replaced by white or a default temperature.
   const config = decode({ 'light.ls_house_cosy': state('on', { brightness: 120 }) });
   assert.deepEqual(house(config, 'cosy').light, { power: 'on', brightness: 120, colour: undefined, effect: 'Normal' });
   const twoChannels = decode({ 'light.ls_house_cosy': state('on', { brightness: 120, color_mode: 'rgb', rgb_color: [255, 150] }) });
@@ -131,8 +126,8 @@ test('an rgb block light reads its three channels', () => {
 });
 
 test("a block light's save is read as Home Assistant will show it: the fields saved, the rest as they were", () => {
-  // Amendment 7.2: the config a save leads to, read before the helper echo. Break: the save is not foreseen (the old
-  // light is read), a field the save left is changed, or a light switched on with no level reads as no light.
+  // Amendment 7.2: the config a save leads to, read before the helper echo. A light switched on with no level is
+  // still a light.
   const change = (fields: Partial<LampProfileChange>): LampProfileChange =>
     ({ own: undefined, power: undefined, brightness: undefined, colour: undefined, effect: undefined, ...fields });
   const before = source();
@@ -155,7 +150,6 @@ test("a block light's save is read as Home Assistant will show it: the fields sa
 });
 
 test('a block light that is missing or unreadable is no light', () => {
-  // Break: a missing or unavailable light is read as off, or an unreadable level raises.
   assert.equal(decode({ 'light.ls_house_cosy': undefined }).house.cosy.light, undefined);
   assert.equal(decode({ 'light.ls_house_cosy': state('unavailable') }).house.cosy.light, undefined);
   assert.equal(decode({ 'light.ls_house_cosy': state('on', { brightness: 'bright' }) }).house.cosy.light, undefined);
@@ -163,7 +157,6 @@ test('a block light that is missing or unreadable is no light', () => {
 });
 
 test('a block light names the effect its saved profile stores: the candle, and anything else is normal', () => {
-  // Break: the effect is read from the wrong block's profile, or any non-Candle name is kept.
   const effectOf = (config: Config, block: Block) => {
     const light = house(config, block).light;
     assert.equal(light?.power, 'on');
@@ -191,7 +184,6 @@ test('the switches in a block follow the house, or the room when it has its own 
 });
 
 test('a helper that is unavailable is its default', () => {
-  // Break: an unavailable helper raises, or reads as a value.
   const unavailable = (entity: string) => ({ [entity]: state('unavailable') });
   const config = decode({
     ...unavailable('input_number.ls_house_day_fade'),
@@ -219,8 +211,6 @@ test('a room reads its wake light from the helper timestamp and fade, and a miss
 });
 
 test("a room reads its bedtime alarm from its own helper's timestamp; an absent, unavailable or unreadable one is none", () => {
-  // Owner, 2026-12-14: the bedtime alarm is the room's, like its wake light. Break: the alarm is read off the wrong
-  // helper (the old house-wide one), or a helper holding no time gives a made-up instant.
   const helper = 'input_datetime.ls_room-a_bedtime_alarm';
   const alarm = (states?: Parameters<typeof decode>[0]) => decode(states).rooms[roomA]!.bedtimeAlarm;
   assert.equal(alarm({ [helper]: state('2026-12-04 22:20:00', { timestamp: 1_796_419_200 }) }), toInstant(1_796_419_200));
@@ -231,14 +221,13 @@ test("a room reads its bedtime alarm from its own helper's timestamp; an absent,
 });
 
 test('a date-and-time helper holding a timestamp no date can show is none', () => {
-  // CodeRabbit r2. Break: a finite timestamp past the date range (1e20) is taken, and the schedule's date formatting
-  // throws on it every turn.
+  // Break: a finite timestamp past the date range (1e20) is taken, and the schedule's date formatting throws on it
+  // every turn.
   assert.equal(decode({ 'input_datetime.ls_room-a_bedtime_alarm': state('x', { timestamp: 1e20 }) }).rooms[roomA]!.bedtimeAlarm, undefined);
   assert.equal(decode({ 'input_datetime.ls_room-a_wake': state('x', { timestamp: 1e20 }) }).rooms[roomA]!.wakeLight, undefined);
 });
 
 test('a remote with no room has none', () => {
-  // Break: a remote whose device the registry places in no room gets a made-up room.
   const config = decode();
   assert.equal(config.remotes[toRemoteId('device-remote-a')]!.room, roomA);
   assert.equal(config.remotes[toRemoteId('device-remote-b')]!.room, undefined);
@@ -260,8 +249,7 @@ test('the rooms are those of the lamps, switches and remotes, and the switches a
 });
 
 test('a switch with a saved range rule is a switch, whether or not it is labelled on/off', () => {
-  // Today's switch plan drives every switch with a saved range rule. Break: only the on/off label makes a switch,
-  // or a ranged switch is taken as labelled, or a labelled and ranged one is taken as range-only.
+  // The switch plan drives every switch with a saved range rule.
   const ranges = { 'switch.plug_a': { min: 10, max: 50 }, 'light.ranged_lamp': { min: 10, max: 50 }, 'switch.ranged': { min: 10, max: 50 } };
   const rooms = parseRooms({ 'light.lamp_a': 'room-a', 'switch.plug_a': 'room-a', 'switch.ranged': 'room-b' });
   const config = decode({ 'sensor.ls_overrides': state('0', { switch_ranges: ranges }) }, { rooms });
@@ -272,14 +260,12 @@ test('a switch with a saved range rule is a switch, whether or not it is labelle
 });
 
 test('a saved switch range under a key that is no light or switch is skipped, not raised', () => {
-  // Break: a garbage key becomes a switch, or throws.
   const ranges = { '': {}, 'sensor.not_a_switch': {}, 'garbage': {}, 'switch.ranged': {} };
   const config = decode({ 'sensor.ls_overrides': state('0', { switch_ranges: ranges }) });
   assert.deepEqual(Object.keys(config.switches).sort(), ['switch.plug_a', 'switch.ranged']);
 });
 
 test('a room is private when the private-rooms label names it', () => {
-  // Break: every room is private, or none, or the label is read by position.
   const config = decode({}, { labels: { on_off: ['switch.plug_a'], private_room: ['room-b'] } });
   assert.equal(config.rooms[roomA]!.private, false);
   assert.equal(config.rooms[roomB]!.private, true);
@@ -292,7 +278,6 @@ test('the timezone is the source\'s, and today\'s default zone when absent', () 
 });
 
 test('the warm end is the helper\'s three numbers, and 255, 126, 0 otherwise', () => {
-  // Break: a malformed warm end raises, or its default changes.
   const warm = (rgb: JsonObject[string] | undefined) =>
     decode({ 'light.candle_test_rgb_warm_end': state('on', rgb === undefined ? {} : { rgb_color: rgb }) }).warmEnd;
   assert.deepEqual(warm([200, 100, 50]), { red: 200, green: 100, blue: 50 });
@@ -303,7 +288,6 @@ test('the warm end is the helper\'s three numbers, and 255, 126, 0 otherwise', (
 });
 
 test('each overlay reset rule reads its own helper', () => {
-  // Break: two rules share a helper, the set time reads the age's switch, or the time helper is ignored.
   const reset = (changes: Record<string, EntityState>) => decode(changes).overlayReset;
   assert.deepEqual(reset({}), { atNextBlock: false, atSetTime: undefined, afterAge: undefined });
   assert.deepEqual(reset({ 'input_boolean.ls_ovr_next_block_on': state('on') }), { atNextBlock: true, atSetTime: undefined, afterAge: undefined });
@@ -335,12 +319,10 @@ test('the set-time rule on with an unreadable time is off', () => {
 });
 
 test('a bulb in two lamps is refused', () => {
-  // Break: the catalog accepts shared membership, so two lamps would send one bulb two lights.
   assert.throws(() => parseCatalog({ members: { 'light.lamp_a': ['light.bulb_a1'], 'light.lamp_b': ['light.bulb_a1'] } }), ParseError);
 });
 
 test('bulbTopics lists every bulb with a topic', () => {
-  // Break: a bulb is dropped, or given another bulb's topic.
   assert.deepEqual(bulbTopics(catalog()), {
     'light.bulb_a1': 'zigbee2mqtt/a1', 'light.bulb_a2': 'zigbee2mqtt/a2', 'light.bulb_b1': 'zigbee2mqtt/b1',
   });
@@ -349,7 +331,6 @@ test('bulbTopics lists every bulb with a topic', () => {
 });
 
 test('a switch rule no helper states is no rule: the plug is left alone', () => {
-  // Break: a missing, unknown or unavailable on/off helper decodes as off, which would switch the plug off.
   for (const text of [undefined, 'unknown', 'unavailable']) {
     const changes = { 'input_boolean.ls_house_day_on_off': text === undefined ? undefined : state(text) };
     assert.equal(decode(changes).house.day.switchesOn, undefined);
@@ -362,7 +343,6 @@ test('a room whose own on/off helper holds no state follows the house, even with
 });
 
 test('with the own-light flag on and the room light unreadable, the house light carries the room\'s effect', () => {
-  // Break: the effect is read from the house profile when the room's light is unreadable.
   const flagOn = {
     'input_boolean.ls_room-a_cosy_own_light': state('on'),
     'light.ls_room-a_cosy': state('unavailable'),
@@ -374,7 +354,6 @@ test('with the own-light flag on and the room light unreadable, the house light 
 });
 
 test('the rooms are those with a lamp, a switch or a saved switch range, not a remote alone', () => {
-  // Break: a room holding only a remote gets its own schedule, or a switch-range entity's room is left out.
   const two = parseCatalog({ ...catalogDocument, remotes: { c: { device_id: 'device-remote-c', source: 'source-c' } } });
   const rooms = parseRooms({ 'light.lamp_a': 'room-a', 'light.lamp_b': 'room-b', 'device-remote-c': 'room-c', 'switch.ranged': 'room-d' });
   const base = source({ 'sensor.ls_overrides': state('0', { switch_ranges: { 'switch.ranged': { min: 10, max: 50 } } }) }, { rooms, labels: {} });
@@ -382,7 +361,6 @@ test('the rooms are those with a lamp, a switch or a saved switch range, not a r
 });
 
 test('lamps are the house_schedule-labelled lights when the label is present, with their catalog bulbs', () => {
-  // Break: the lamp set comes from the catalog alone, so a labelled light outside it is lost or an unlabelled catalog lamp is kept.
   const config = decode({}, { labels: { house_schedule: ['light.lamp_a', 'light.other', 'switch.not_a_light'] } });
   assert.deepEqual(Object.keys(config.lamps).sort(), ['light.lamp_a', 'light.other']);
   assert.deepEqual(config.lamps[toLampId('light.other')]!.bulbs, []);
@@ -403,7 +381,6 @@ const plant = (config: Config): Switch | undefined => config.switches[toSwitchId
 const plantHoursOfPlug = (config: Config) => { const found = plant(config); return found?.kind === 'plant light' ? found.hours : undefined; };
 
 test('a plug labelled plant_light is a plant light following the default hours', () => {
-  // Break: the label is not read, or the plant light is taken for a lighting switch.
   const config = decodeConfig(plantSource(), catalog());
   assert.deepEqual(plant(config), { kind: 'plant light', room: roomA, hours: { follows: 'house' }, start: { follows: 'house' } });
   assert.deepEqual(config.switches[toSwitchId('switch.plug_a')], { kind: 'lighting', room: roomA, onOff: true });
@@ -411,7 +388,6 @@ test('a plug labelled plant_light is a plant light following the default hours',
 });
 
 test('one kind per plug: plant_light wins over on_off and a saved range', () => {
-  // Break: a plug that is also labelled on/off or ranged stays a lighting switch.
   const both = plantSource({ 'sensor.ls_overrides': state('0', { switch_ranges: { 'switch.plant_a': { min: 10, max: 50 } } }) });
   both.labels = { ...both.labels, on_off: ['switch.plug_a', 'switch.plant_a'] };
   assert.equal(plant(decodeConfig(both, catalog()))?.kind, 'plant light');
@@ -428,7 +404,6 @@ test('the default hours come from input_number.ls_plant_hours', () => {
 });
 
 test('own hours need the own-hours switch on', () => {
-  // Break: the own hours apply without the flag, or the flag is not read.
   const own = (flag: string, hours: string) => plantHoursOfPlug(decodeConfig(plantSource({
     'input_boolean.ls_plant_plant_a_own_hours': state(flag), 'input_number.ls_plant_plant_a_hours': state(hours) }), catalog()));
   assert.deepEqual(own('on', '8'), { follows: 'own', own: toPlantHours(8) });
@@ -436,7 +411,6 @@ test('own hours need the own-hours switch on', () => {
 });
 
 test('unreadable or out-of-range hours recover to a default or the nearest end', () => {
-  // Break: an unreadable helper raises or reads as zero, or an out-of-range one is refused.
   const hours = (text: string) => decodeConfig(plantSource({ 'input_number.ls_plant_hours': state(text) }), catalog()).plantHours;
   assert.equal(hours('unknown'), toPlantHours(12));
   assert.equal(hours('30'), toPlantHours(24));
@@ -450,7 +424,6 @@ test('unreadable or out-of-range hours recover to a default or the nearest end',
 const plantStartOfPlug = (config: Config) => { const found = plant(config); return found?.kind === 'plant light' ? found.start : undefined; };
 
 test('an own start needs the own-start switch on and a readable time', () => {
-  // Break: the start applies without the flag, the flag is not read, or an unreadable time raises or reads as midnight.
   const start = (flag: string, time: string) => plantStartOfPlug(decodeConfig(plantSource({
     'input_boolean.ls_plant_plant_a_own_start': state(flag), 'input_datetime.ls_plant_plant_a_start': state(time) }), catalog()));
   assert.deepEqual(start('on', '06:30:00'), { follows: 'own', own: toTimeOfDay(6, 30) });
@@ -460,8 +433,6 @@ test('an own start needs the own-start switch on and a readable time', () => {
 });
 
 test('the shared start comes from input_datetime.ls_plant_start; unreadable, there is none', () => {
-  // Break: the shared start is not read, is read from a day start, or an unreadable one raises or reads as midnight or
-  // as some made-up default.
   const shared = (changes: Record<string, EntityState | undefined>) => decodeConfig(plantSource(changes), catalog()).plantStart;
   assert.deepEqual(shared({ 'input_datetime.ls_plant_start': state('08:15:00') }), toTimeOfDay(8, 15));
   for (const text of ['unknown', 'unavailable', '', '25:00:00', '08:75:00']) {

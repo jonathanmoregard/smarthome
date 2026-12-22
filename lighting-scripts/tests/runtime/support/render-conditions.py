@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Render an automation's template conditions as Home Assistant 2026.7.4 decides them, for the close-out round 3
-reproducers (tests/runtime/closeout-r3.test.ts).
+"""Render an automation's template conditions as Home Assistant decides them, for tests/runtime/closeout-r*.test.ts.
 
-Reads one JSON object on stdin: {conditions, trigger, areas, on}. `areas` maps an entity, device or label id to its area
-(`area_id`); `on` lists the entities `is_state(..., 'on')` holds for. Jinja and `result_as_boolean` come from the Home
-Assistant closure (tests/parity/portability.py), the registry functions are stubs over `areas` and `on`, and `states`
-holds no running script. Prints one JSON line: each template condition's verdict, in order.
+Reads one JSON object on stdin: {conditions, trigger, areas, on}. `areas` maps an entity, device or label id to its
+area; `on` lists the entities `is_state(..., 'on')` holds for. Prints a JSON list of each template condition's verdict.
 """
 import json
 import sys

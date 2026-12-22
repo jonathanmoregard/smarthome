@@ -1,16 +1,7 @@
 /**
- * Zigbee groups: bulbs that get the same publish and together form a whole
- * group go as one publish to the group's topic.
- *
- * Which groups may stand in for their members is read here; sending a round
- * through them is the encoder's (`groupedPublishes` in `../encode.ts`).
- *
- * Moved from `planGroups` (the deleted `src/legacy/domain/grouping.ts`, today's
- * `effects_group_plan`) and the old group filter (`grouping.ts`): only
- * a verified group on a `/set` topic with two or more distinct members is
- * used; larger groups are tried first, then by topic; a topic two groups claim
- * with different members is not used; a bulb goes in at most one group; the
- * rest go one by one, in bulb order.
+ * Zigbee groups that may stand in for their members: bulbs that get the same
+ * publish and together form a whole group go as one publish to the group's
+ * topic (sent by `groupedPublishes` in `../encode.ts`).
  */
 import type { MqttTopic } from './ids.ts';
 import type { BulbId } from '../../domain/types/ids.ts';

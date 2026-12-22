@@ -1,8 +1,6 @@
 /**
- * What the dashboard shows of the Model: each scope's block selector, the
- * mode switch and each live control's light, moved from the schedule mirror
- * (`ls_room_plan`'s `mirror` and its mode mirror) and the UI sync (`uiMessages`
- * in `src/legacy/domain/ui-state.ts`). The adapter writes what changed.
+ * What the dashboard shows of the Model: each scope's block selector, the mode
+ * switch and each live control's light. The adapter writes what changed.
  */
 import type { EffectName } from './effect.ts';
 import { plantSwitchOffTimes } from './plant-lights.ts';
@@ -17,11 +15,7 @@ import type { Instant } from './types/time.ts';
 import type { LightingState } from './lighting-state.ts';
 import type { Model } from './update.ts';
 
-/**
- * The dashboard's view: the block each scope's selector shows (the held block,
- * or the scheduled one), whether the mode switch is on, whether all plant lights are held off, when each plant light's timer
- * switches it off, and each control's light.
- */
+/** `blockShown` is the held block, or else the scheduled one. */
 export type DashboardView = { blockShown: Record<RoomOrHouse, Block>; modeOn: boolean; plantsAllOff: boolean;
   plantSwitchOff: Partial<Record<SwitchId, Instant>>; controls: readonly DashboardControlView[] };
 
@@ -54,7 +48,6 @@ export type DashboardControlView = DashboardControl & { light: ControlShown };
  */
 export type ControlShown = { power: 'off' } | { power: 'on'; level: Level; colour: Colour | undefined; effect: EffectName | undefined };
 
-/** The light a control over a lamp or a room shows, from the lighting state of the lamps under it. */
 function controlShown(model: Model, lighting: LightingState, over: LampOrRoom): ControlShown {
   const lamps: LampId[] = over.kind === 'lamp' ? [over.lamp]
     : entriesOf(model.config.lamps).flatMap(([lamp, placed]) => placed.room === over.room ? [lamp] : []);

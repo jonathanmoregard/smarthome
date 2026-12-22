@@ -1,8 +1,6 @@
 """World model: the service calls a backend records become bulb and switch state.
 
-Synthetic names only (bulb_a, group/ab, plug_x, light.lamp_a). `from_sim` is
-checked against a stub catalog here, and against the private reference when it
-is present, without naming anything from it.
+Synthetic names only. `from_sim` is checked against a stub catalog, and against the private reference when present.
 """
 import json
 from types import SimpleNamespace

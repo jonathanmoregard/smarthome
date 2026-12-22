@@ -1,15 +1,11 @@
 /**
- * The rooms this process drives (spec 5.4).
+ * The rooms this process drives (spec 5.4): those named by `--live-rooms` whose port switch is on. The old scripts
+ * drive the rest and skip a room whose switch is on; a person, or Home Assistant's watchdog over the heartbeat, hands
+ * a room over or back by that switch.
  *
- * The harness runs the whole house. The live port drives the rooms named by `--live-rooms` whose port switch is on;
- * the old scripts drive the rest, and skip a room whose switch is on. The switch is where a person, or Home
- * Assistant's watchdog over the port's heartbeat, hands a room over or back.
- *
- * The setting is required. A missing list must not mean every room: during a room-by-room rollout the old scripts
- * still drive the rest of the house, and a port that silently took the whole house would fight them in every room.
- * An empty value is a real answer: the port drives no room and sends no lamp or switch command. The whole house is
- * the port's only by `--live-rooms all`, the full cutover; a list naming every room is still a list, so the old
- * house-wide automations keep the dashboard, the mode and the house's overlays until then.
+ * The flag is required: a missing list must not mean every room, or the port would fight the old scripts in every
+ * room. Only `--live-rooms all` gives the port the whole house; a list naming every room still leaves the dashboard,
+ * the mode and the house's overlays to the old house-wide automations.
  */
 import type { Config } from '../domain/config.ts';
 import type { RoomId } from '../domain/types/ids.ts';
@@ -21,7 +17,6 @@ import type { Msg, OverlayRequest } from '../domain/update.ts';
 
 export type LiveRooms = ReadonlySet<RoomId>;
 
-/** `--live-rooms <list>` from the arguments; the flag is required and its value may be `''`. */
 export function readLiveRoomsFlag(argv: readonly string[]): LiveRooms {
   const index = argv.indexOf(LIVE_ROOMS_FLAG);
   if (index < 0) return parseLiveRooms(undefined);
@@ -30,7 +25,7 @@ export function readLiveRoomsFlag(argv: readonly string[]): LiveRooms {
   return parseLiveRooms(value);
 }
 
-/** A comma-separated list of room ids (Home Assistant area ids); `''` is none. */
+/** Comma-separated Home Assistant area ids; `''` is none. */
 export function parseLiveRooms(raw: string | undefined): LiveRooms {
   if (raw === undefined) {
     throw new Error(`Missing ${LIVE_ROOMS_FLAG}: name the rooms this process drives, comma-separated, or give '' to drive none`);
@@ -58,7 +53,6 @@ export function refuseUnknownRooms(live: LiveRooms, config: Config): void {
   }
 }
 
-/** The rooms that hold a lamp of the house: the config's lamps, its one owner. */
 export function lampRooms(config: Config): LiveRooms {
   return new Set(entriesOf(config.lamps).flatMap(([, lamp]) => lamp.room === undefined ? [] : [lamp.room]));
 }
@@ -72,7 +66,6 @@ export function refuseRoomsWithoutSwitch(live: LiveRooms, state: Readonly<Record
   if (missing.length > 0) throw new Error(noPortSwitch(missing));
 }
 
-/** What a live room with no port switch is told as: the rooms, and the helpers to make. */
 export function noPortSwitch(missing: readonly RoomId[]): string {
   return `${LIVE_ROOMS_FLAG} names ${missing.join(', ')}, which ${missing.length === 1 ? 'has' : 'have'} no port switch `
     + `${missing.map(portSwitch).join(', ')} in Home Assistant; create it to hand the room over`;
@@ -81,7 +74,6 @@ export function noPortSwitch(missing: readonly RoomId[]): string {
 /** The rooms a process is given: the whole house (the harness), or those its command line lists (the live port). */
 export type RoomsGiven = { kind: 'house' } | { kind: 'listed'; rooms: LiveRooms };
 
-/** The rooms the command line gives: the whole house for `--live-rooms all`, else the list. */
 export function roomsGiven(argv: readonly string[]): RoomsGiven {
   const index = argv.indexOf(LIVE_ROOMS_FLAG);
   return index >= 0 && argv[index + 1] === ALL_ROOMS ? { kind: 'house' } : { kind: 'listed', rooms: readLiveRoomsFlag(argv) };
@@ -97,20 +89,16 @@ export function shareOf(given: RoomsGiven, handed: ReadonlySet<RoomId>): Share {
 
 export const LIVE_ROOMS_FLAG = '--live-rooms';
 
-/** The flag's value that gives the port the whole house: the full cutover. */
 const ALL_ROOMS = 'all';
 
-/** The rooms a heartbeat names: those the command line lists, or with the whole house, each room of the config's lamps. */
 export function beatRooms(given: RoomsGiven, config: Config): LiveRooms {
   return given.kind === 'listed' ? given.rooms : lampRooms(config);
 }
 
 /**
- * The part of a message the turn acts on, or none. The clock and the config read again always are the turn's. A
- * person's light call is the one owner of its reach: the bridge passes every one, and the turn takes the lamps and the
- * rooms it drives, leaving the rest to the old scripts. Another message about rooms is the turn's when it drives every
- * room the message is about; one about the house (the mode, the house's block, clearing every overlay, the range
- * defaults) only when the turn drives the whole house: the old scripts commit it, and the port follows it from the store.
+ * The part of a message the turn acts on, or none. A person's light call keeps only the lamps and rooms the turn
+ * drives; another room message needs every room it names driven; a house-wide one (mode, house block, clear all,
+ * range defaults) needs the whole house, because the old scripts commit it and the port follows it from the store.
  */
 export function ownPart(share: Share, msg: Msg, config: Config): Msg | undefined {
   const all = (rooms: readonly (RoomId | undefined)[]) => rooms.length > 0 && rooms.every(room => drives(share, room));

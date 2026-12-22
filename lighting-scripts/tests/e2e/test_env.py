@@ -110,7 +110,7 @@ class OpenSimTests(unittest.TestCase):
         self.assertEqual(result['counts'][0], result['counts'][1])
 
     def test_both_backends_nudge_a_commit_by_a_millisecond(self):
-        # Ruling 53: the simulators' 1 µs nudge before each ls_commit is below the port's millisecond clock.
+        # The simulators' 1 µs nudge before each ls_commit is below the port's millisecond clock.
         for backend in ('reference', 'port'):
             with self.subTest(backend=backend):
                 result = isolated(f'''
@@ -129,8 +129,8 @@ class OpenSimTests(unittest.TestCase):
                     self.assertAlmostEqual(step, expected, places=9)
 
     def test_a_stored_profile_gives_its_template_light_the_colour_ha_derives(self):
-        # Ruling 54, as live HA reports a template light: 2197 K is rgb [255, 146, 39], hs from the kelvin;
-        # an hs light has no kelvin.
+        # As live HA reports a template light: 2197 K is rgb [255, 146, 39], hs from the kelvin; an hs light has
+        # no kelvin.
         for backend in ('reference', 'port'):
             with self.subTest(backend=backend):
                 result = isolated(f'''
@@ -153,7 +153,7 @@ class OpenSimTests(unittest.TestCase):
                 self.assertEqual(night['rgb_color'], [255, 119, 51])
 
     def test_a_profile_a_script_saves_reaches_its_template_light_on_both_backends(self):
-        # Finding 5: the reference's own store mirrors a saved profile; the port's simulator writes the text only.
+        # The reference's own store mirrors a saved profile; the port's simulator writes the text only.
         for backend in ('reference', 'port'):
             with self.subTest(backend=backend):
                 result = isolated(f'''
@@ -181,8 +181,6 @@ class OpenSimTests(unittest.TestCase):
         ''')
         self.assertTrue(result['raised'])
 
-
-# --- the port's saved-profile mirror runs at the end of a run (env.harnessed, point 3) ----------------------
 
 WRITE_THEN_READ = {'a': {'sequence': [
     {'action': 'input_text.set_value', 'target': {'entity_id': '{{ store }}'}, 'data': {'value': '{{ v }}'}},

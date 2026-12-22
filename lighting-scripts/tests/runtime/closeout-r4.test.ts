@@ -34,17 +34,13 @@ import { bridged } from './support/inputs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
- * Close-out round 4 reproducers (`.superpowers/sdd/2026-11-22-m2-m6-build/closeout-r4-{A,B}.md`; verdicts in
- * closeout-r4-verdicts.md). Each defect that reproduced is a test marked `todo` with its id while it stands; the fixer
- * makes it pass and drops the mark. The synthetic house, Monday 2026-09-21, UTC: `room-a` (light.lamp_a1: bulb-a1,
- * bulb-a2; light.lamp_a2: bulb-a3; switch.plug_a, on while room-a's light is in its range, 17:06:40 to 22:11:40 on a
- * weekday), `room-b` (light.lamp_b1: bulb-b1).
+ * The synthetic house, Monday 2026-09-21, UTC: `room-a` (light.lamp_a1: bulb-a1, bulb-a2; light.lamp_a2: bulb-a3;
+ * switch.plug_a, on while room-a's light is in its range, 17:06:40 to 22:11:40 on a weekday), `room-b`
+ * (light.lamp_b1: bulb-b1).
  */
 
 const HOUSE: RoomsGiven = { kind: 'house' };
 const plugA = toSwitchId('switch.plug_a');
-
-/* The loop alone, as closeout-r3.test.ts runs it: each output taken, the house left as the test sets it. */
 
 /** Turns over `states` in the whole house, each settled with every output taken. */
 function loop(states: Record<string, EntityState>) {
@@ -61,9 +57,9 @@ function loop(states: Record<string, EntityState>) {
 const switchSends = (turn: Turn) => turn.outputs.flatMap(output => output.kind === 'switch' ? [`${output.switch} ${output.power}`] : []);
 
 test('closeout r4 A1: our switch-on that lands after the target moved off is not taken for a press', () => {
-  // Break: switchesSeen drops an open send once the target moves off its power (src/adapter/reconcile.ts:300), so when
-  // the send lands late, switchPressed finds no send of ours (reconcile.ts:251) and reads the plug's on as its own
-  // button (loop.ts:211, inputs.ts:727): the plug is held on and is sent no off.
+  // Break: switchesSeen drops an open send once the target moves off its power, so when the send lands late,
+  // switchPressed finds no send of ours and reads the plug's on as its own button: the plug is held on and is sent no
+  // off.
   const states = syntheticStates(change => {
     change['switch.plug_a'] = { state: 'off', attributes: {}, last_changed: '2026-09-21T20:00:00+00:00' };
   });
@@ -80,8 +76,8 @@ test('closeout r4 A1: our switch-on that lands after the target moved off is not
 });
 
 test("closeout r4 A1: a superseded send's late landing is judged by our clock, whatever Home Assistant stamps it", () => {
-  // Owner Q3/Q6. Break: the window is judged by Home Assistant's `last_changed`, which runs on another clock: stamped
-  // before our send (its clock behind ours), the landing reads as no landing of ours, and the plug is held on.
+  // Break: the window is judged by Home Assistant's `last_changed`, which runs on another clock: stamped before our
+  // send (its clock behind ours), the landing reads as no landing of ours, and the plug is held on.
   const states = syntheticStates(change => {
     change['switch.plug_a'] = { state: 'off', attributes: {}, last_changed: '2026-09-21T20:00:00+00:00' };
   });
@@ -95,9 +91,7 @@ test("closeout r4 A1: a superseded send's late landing is judged by our clock, w
 });
 
 test('closeout r4 A1 (ruling): past its window, a change to a superseded send\'s power is a press', () => {
-  // Ruling A1: a superseded switch send stays on its way only for a while after its target moved; after that a
-  // change to its power is the plug's own button, as before (reconcile.test.ts, 'a send that never landed is dropped
-  // when the target moves off it'). Break: the superseded send is kept for good, and a later press is undone.
+  // Break: the superseded send is kept for good, so a later press of the plug's own button is undone.
   const states = syntheticStates(change => {
     change['switch.plug_a'] = { state: 'off', attributes: {}, last_changed: '2026-09-21T20:00:00+00:00' };
   });
@@ -117,12 +111,10 @@ const personCall = (service: string, serviceData: JsonObject) => bridged('automa
 const heldLamps = (turn: Turn) => JSON.stringify(turn.state.model.overlays.lamps);
 
 test("closeout r4 A2/B4: a person's light.toggle, and a light call by floor_id, hold the lamps they reach", () => {
-  // Break: lightCall reads only `turn_on` and `turn_off` (src/adapter/codecs/inputs.ts:494), so a toggle is no call;
-  // callTargets reads entity_id, area_id, device_id and label_id (src/adapter/codecs/native-call.ts:58-61), and the
-  // house view has no floors, so a floor_id call reaches no lamp. Either way nothing is held and the next turn puts the
-  // lamp back. Home Assistant 2026.7.4 fires call_service with `service: 'toggle'` (components/light/__init__.py:549-553,
-  // const.py:900) and merges the target, floor_id included, into service_data (core.py:2860-2861, 2880-2887;
-  // helpers/config_validation.py:1328-1331).
+  // Break: lightCall reads only `turn_on` and `turn_off`, so a toggle is no call; the house view has no floors, so a
+  // floor_id call reaches no lamp. Home Assistant 2026.7.4 fires call_service with `service: 'toggle'`
+  // (components/light/__init__.py:549-553, const.py:900) and merges the target, floor_id included, into service_data
+  // (core.py:2860-2861, 2880-2887; helpers/config_validation.py:1328-1331).
   const run = (service: string, serviceData: JsonObject) => {
     const turn = loop(syntheticStates());
     turn('12:00:00', { kind: 'started' });
@@ -138,8 +130,6 @@ test("closeout r4 A2/B4: a person's light.toggle, and a light call by floor_id, 
 });
 
 test("closeout r4 A2/B4 (ruling): a person's toggle switches each lamp against what it shows", () => {
-  // Ruling A2/B4: the port resolves a toggle per lamp: a lamp shown lit goes off, and one shown off comes on. Break:
-  // a toggle is read as one power for every lamp it reaches, or as an off whatever the lamp shows.
   const states = syntheticStates();
   const turn = loop(states);
   turn('12:00:00', { kind: 'started' });
@@ -158,14 +148,10 @@ test("closeout r4 A2/B4 (ruling): a person's toggle switches each lamp against w
 });
 
 test('closeout r4 A2/B4 (ruling): the house read gives each floor its areas, from the area registry', () => {
-  // Ruling A2/B4: a floor_id target resolves to that floor's areas, each area's floor read from the area registry in
-  // the house read and decoded in the codecs. Break: the read drops the areas' floor_id, so a floor call reaches nothing.
   const read: HouseRead = { states: [], timezone: 'UTC', entities: [], devices: [], labels: [], sources: {},
     areas: [{ area_id: 'room-a', floor_id: 'ground' }, { area_id: 'room-b', floor_id: null }, { area_id: 'room-c', floor_id: 'ground' }] };
   assert.deepEqual(houseMirrorOf(read).floors, { ground: ['room-a', 'room-c'] });
 });
-
-/* The host over a fake Home Assistant, as closeout-r3.test.ts runs it. */
 
 const catalog = parseCatalog(CATALOG);
 const at = (time: string): Instant => toInstant(Date.parse(`2026-09-21T${time}Z`) / 1000);
@@ -239,10 +225,9 @@ async function open(ha: FakeHa, rooms: RoomsGiven, clock: () => Instant, timer: 
 }
 
 test("closeout r4 A3: a person's light call that comes while a bulb's publish fails is taken", async () => {
-  // Break: script() marks a run that came while the turn was calling, and drops it when any call of that turn failed
-  // (src/host.ts:72-74; bridgeVerdict, src/adapter/codecs/inputs.ts:697). A failed mqtt.publish cannot be a lamp change
-  // detector's echo (that triggers on call_service of domain light, and the port calls no light service), yet the
-  // person's turn_off is dropped and lamp_a2 is put back on.
+  // Break: script() drops a run that came while the turn was calling when any call of that turn failed
+  // (bridgeVerdict). A failed mqtt.publish cannot be a lamp change detector's echo: that triggers on call_service of
+  // domain light, and the port calls no light service.
   const run = async (publishFails: boolean) => {
     const ha = new FakeHa();
     const now = { time: at('12:00:00') };
@@ -278,10 +263,9 @@ test("closeout r4 A3: a person's light call that comes while a bulb's publish fa
 });
 
 test('closeout r4 A3 (ruling): a failed call drops only a run it may itself have made', () => {
-  // Ruling A3: a failed call affects only the echo rule for its own context. A switch call to a plug that is a light
-  // reaches the light domain (homeassistant.turn_<power> calls light.turn_<power> with the same context), and a mode
-  // mirror write may switch the mode, so a run of that kind that comes as such a call fails is still dropped.
-  // Break: a failed call drops no run, or every run, whatever it was.
+  // A failed call affects only the echo rule for its own context. A switch call to a plug that is a light reaches the
+  // light domain (homeassistant.turn_<power> calls light.turn_<power> with the same context), and a mode mirror write
+  // may switch the mode, so a run of that kind that comes as such a call fails is still dropped.
   const person = { trigger: { event: { context: { user_id: 'person-1', id: 'person-call' },
     data: { domain: 'light', service: 'turn_off', service_data: { entity_id: 'light.lamp_a2' } } } } };
   const mode = catalog.mode!;
@@ -298,9 +282,8 @@ test('closeout r4 A3 (ruling): a failed call drops only a run it may itself have
 });
 
 test('closeout r4 A4: a reloaded catalog that names one device for two remotes is rejected, and the running one kept', async () => {
-  // Break: the reload reads the catalog with parseDeployedCatalog alone (src/main.ts:104-107, 178), which does not see
-  // a device listed twice; decodeConfig does (src/adapter/codecs/config.ts:131-133), at every turn after the reload,
-  // so each turn throws, and the config the port ran on is gone.
+  // Break: the reload reads the catalog with parseDeployedCatalog alone, which does not see a device listed twice;
+  // decodeConfig does, at every turn after the reload, so each turn throws, and the config the port ran on is gone.
   const twice = { ...CATALOG, groups: {}, effects: {},
     remotes: { 'room-a': { device_id: 'remote-a', source: 'remote-a' }, unplaced: { device_id: 'remote-a', source: 'remote-b' } } };
   const ha = new FakeHa(), now = { time: at('12:00:00') };
@@ -338,9 +321,9 @@ function applied(states: Record<string, EntityState>, given: RoomsGiven) {
 }
 
 test('closeout r4 B1: a listed room keeps its hold while the overrides sensor is unavailable', () => {
-  // Break: with some room the old scripts', followingSensor decodes the sensor's attributes at every turn
-  // (src/adapter/codecs/model.ts:161-163) without asking whether it is read (model.ts:138-142): an unavailable sensor
-  // (Home Assistant restarting the variable integration) reads as no overlays, and the wake lights the held-off lamp.
+  // Break: with some room the old scripts', followingSensor decodes the sensor's attributes at every turn without
+  // asking whether it is read: an unavailable sensor (Home Assistant restarting the variable integration) reads as no
+  // overlays, and the wake lights the held-off lamp.
   const states = syntheticStates(change => {
     change['input_boolean.ls_room-a_on_port'] = { state: 'on', attributes: {}, last_changed: '2026-09-21T10:00:00+00:00' };
   });
@@ -362,9 +345,9 @@ test('closeout r4 B1: a listed room keeps its hold while the overrides sensor is
 });
 
 test('closeout r4 B2: once the watchdog hands the rooms back after unanswered calls, the heartbeat beats again', async t => {
-  // Break: the run of unanswered calls ends only with a call answered (src/adapter/ha-client.ts:192), and paused()
-  // reads it (src/host.ts:184). Once Home Assistant's watchdog has turned the port switch off, the turns drive no room
-  // and make no call, so the count stays at 3, paused() stays true, and main() never beats again (src/main.ts:164).
+  // Break: the run of unanswered calls ends only with a call answered, and paused() reads it. Once Home Assistant's
+  // watchdog has turned the port switch off, the turns drive no room and make no call, so the count stays at 3,
+  // paused() stays true, and main() never beats again.
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-09-21T12:00:00Z') });
   const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   const seconds = async (count: number) => { for (let second = 0; second < count; second++) { t.mock.timers.tick(1000); await flush(); } };
@@ -395,9 +378,8 @@ test('closeout r4 B2: once the watchdog hands the rooms back after unanswered ca
 });
 
 test('closeout r4 B2 (ruling): a probe Home Assistant answers resumes a pause for failing calls, never one for turns that threw', async () => {
-  // Ruling B2: while paused for failing calls, Home Assistant is probed every 60 s with a request that changes nothing
-  // (no service call, not the heartbeat), and an answer resumes the beat; the pause for thrown turns still ends only at
-  // a good turn. Break: no probe; a probe made as a call; or a probe that clears the thrown turns too.
+  // While paused for failing calls, Home Assistant is probed every 60 s with a request that changes nothing (no
+  // service call, not the heartbeat).
   const waits: { ms: number; wake: () => void }[] = [];
   const timer: Timer = (ms, wake) => { const wait = { ms, wake }; waits.push(wait); return () => { waits.splice(waits.indexOf(wait), 1); }; };
   let calls = 0, probes = 0;
@@ -416,7 +398,7 @@ test('closeout r4 B2 (ruling): a probe Home Assistant answers resumes a pause fo
   health.close();
 });
 
-/* Home Assistant's websocket, as tests/runtime/host-client.test.ts fakes it: a frame `answer` gives nothing to is never answered. */
+/* Home Assistant's websocket: a frame `answer` gives nothing to is never answered. */
 
 class SocketPort extends EventTarget {
   OPEN = 1; readyState = 1; haVersion = '2026.7.4'; frames: Record<string, unknown>[] = [];
@@ -431,9 +413,8 @@ class SocketPort extends EventTarget {
 }
 
 test('closeout r4 B3: a house read one of whose lists Home Assistant never answers is read again, and the host comes back', async t => {
-  // Break: read() awaits its seven requests with no bound (src/adapter/ha-client.ts:153-162), and rereading tries again
-  // only on a rejection (src/main.ts:140-152). After a reconnect, one list left unanswered keeps the host disconnected,
-  // paused() true, for good.
+  // Break: read() awaits its seven requests with no bound, and rereading tries again only on a rejection. After a
+  // reconnect, one list left unanswered keeps the host disconnected, paused() true, for good.
   /** Ten minutes after a reconnect whose read's first area list is left unanswered, or not: the host, paused or back. */
   const run = async (unanswered: boolean) => {
     let areaLists = 0;
@@ -470,12 +451,9 @@ test('closeout r4 B3: a house read one of whose lists Home Assistant never answe
 });
 
 test("closeout r4 B6: a profile saved to a store Home Assistant lacks is not taken as written and then lost", async () => {
-  // Break: Home Assistant 2026.7.4 answers input_text.set_value over an entity it does not have with success, and only
-  // logs a warning (helpers/service.py:765-771 log_missing, :801-806 `return None`; websocket_api/commands.py:281-292
-  // send_result; run offline, closeout-r4-verdicts.md). The outbox drops a write answered so as taken
-  // (src/adapter/outbox.ts:126); the host lays it into its mirror (src/host.ts:117), so the lamp shows the save until
-  // the config is read again (a reconnect, a helper change), from a house with no such store: the profile reads as
-  // following its room, and nothing said why.
+  // Break: Home Assistant 2026.7.4 answers input_text.set_value over an entity it does not have with success, and
+  // only logs a warning (helpers/service.py:765-771, 801-806; websocket_api/commands.py:281-292). Taken as written,
+  // the save shows until the config is read again, and then the profile silently reads as following its room.
   const store = 'input_text.ls_lamp_lamp_a2_day';
   const ha = new FakeHa(), now = { time: at('12:00:00') };
   const { host, logged } = await open(ha, HOUSE, () => now.time);
@@ -487,8 +465,8 @@ test("closeout r4 B6: a profile saved to a store Home Assistant lacks is not tak
   now.time = at('12:01:00');
   host.accept(bridged('ls_store', { store, own: true, on: true, brightness: 100 }));
   await host.idle();
-  // Ruling B6: the store is checked against the mirror before sending, so a save to one Home Assistant lacks is held
-  // rather than sent (this control said "the save was written" until then).
+  // The store is checked against the mirror before sending, so a save to one Home Assistant lacks is held rather than
+  // sent.
   assert.ok(!ha.calls.some(call => call.service === 'input_text.set_value' && call.target?.entity_id === store), 'control: the save is held, not sent');
   assert.equal(ha.states[store], undefined, 'control: Home Assistant set nothing');
   assert.equal(level(), 100, `control: lamp_a2 shows the save (the schedule's ${scheduled} before)`);
@@ -517,9 +495,8 @@ function mainChild(mode: 'reload' | 'late-catalog' | 'runtime' | 'reject'): Chil
 }
 
 test('closeout r4 A4 (ruling): main() keeps the running catalog when a reload fails the config decode, and logs it once', () => {
-  // Ruling A4: a reloaded catalog is checked with the full config decode before it replaces the old one; on a failure
-  // the previous catalog and config stay in use, and the error is logged once. Break: the reload takes the catalog after
-  // parseDeployedCatalog alone, so the turns after it throw; or each write of the same bad catalog is logged again.
+  // Break: the reload takes the catalog after parseDeployedCatalog alone, so the turns after it throw; or each write
+  // of the same bad catalog is logged again.
   const run = mainChild('reject');
   const named = run.logged.filter(line => /device remote-a is listed for more than one remote/.test(line));
   assert.deepEqual({ named: named.length, rejected: named.every(line => line.startsWith('Runtime config rejected')),
@@ -529,8 +506,8 @@ test('closeout r4 A4 (ruling): main() keeps the running catalog when a reload fa
 });
 
 test('closeout r4 B5: a catalog written while main() starts, after it read the catalog, is loaded', () => {
-  // Break: main() reads the catalog at its start (src/main.ts:44) and watches the file only from :82, after connecting
-  // and reading the house; fs.watch reports no change made before it was set up, so the new catalog is never loaded.
+  // Break: main() reads the catalog at its start and watches the file only after connecting and reading the house;
+  // fs.watch reports no change made before it was set up, so the new catalog is never loaded.
   const reload = mainChild('reload');
   assert.ok(reload.logged.includes('Runtime config reloaded.'), 'control: a catalog written once main() is up is loaded');
   assert.match(reload.made.at(-1) ?? '', /\|(.*,)?room-c(,|$)/, 'control: and the heartbeat names its room-c');
@@ -541,11 +518,8 @@ test('closeout r4 B5: a catalog written while main() starts, after it read the c
 });
 
 test("closeout r4 B9: the calls a running port makes leave the runtime sensor's carried records as the old scripts wrote them", () => {
-  // Pin for B9: live-rooms.test.ts:445-450 ('carried 5..8') reads handleInput's outputs only, but main() writes
-  // sensor.ls_effects_runtime itself, through `took` (src/main.ts:70, timingCall in src/adapter/encode.ts:203-206).
-  // With timingCall's `replace_attributes: false` made `true`, which deletes every carried record, all four of those
-  // tests pass (closeout-r4-verdicts.md). This runs main() whole, and lays each of its calls to the runtime sensor over
-  // the records as Home Assistant's variable.update_sensor does. It passes today.
+  // main() writes sensor.ls_effects_runtime itself, through `took` (timingCall in src/adapter/encode.ts), so this runs
+  // main() whole and lays each call to the sensor over the records as variable.update_sensor does.
   const run = mainChild('runtime');
   assert.ok(run.runtime.length > 0, 'control: main() writes the runtime sensor (the turn\'s latency)');
   const records = { targets: { 'light.lamp_a': 1 }, assignments: {}, applied: {}, revision: 'r', generation: 7, plan_order: [],
@@ -556,8 +530,6 @@ test("closeout r4 B9: the calls a running port makes leave the runtime sensor's 
   const attributes = after['sensor.ls_effects_runtime']?.attributes ?? {};
   assert.deepEqual(Object.fromEntries(Object.keys(records).map(key => [key, attributes[key]])), records);
 });
-
-/* The rollout's bridges, exported from the captured automations with scripts/export-bridge.py --rollout. */
 
 const EXPORT = fileURLToPath(new URL('../../scripts/export-bridge.py', import.meta.url));
 const RENDER = fileURLToPath(new URL('./support/render-conditions.py', import.meta.url));
@@ -579,7 +551,7 @@ function rolloutBridge(slug: string, config: JsonObject): { status: number | nul
 }
 
 test("closeout r4 A2/B4 (bridge): the rollout's lamp change bridge passes a person's light.toggle", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: the bridge is built to pass `service in ('turn_on', 'turn_off')` only (scripts/export-bridge.py:77, 116), so a
+  // Break: the bridge is built to pass `service in ('turn_on', 'turn_off')` only (scripts/export-bridge.py), so a
   // person's toggle of a port room's lamp never reaches the port. Rendered with Home Assistant 2026.7.4's Jinja.
   const { status, stderr, conditions } = rolloutBridge('lighting_schedule_lamp_change_detector', captured('lighting_schedule_lamp_change_detector'));
   assert.equal(status, 0, stderr);
@@ -596,9 +568,9 @@ test("closeout r4 A2/B4 (bridge): the rollout's lamp change bridge passes a pers
 });
 
 test("closeout r4 B8: the pending-output bridge's export fails when no condition reads the old runtime's bookkeeping", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: the rollout drops the conditions that name ls_effects_runtime (scripts/export-bridge.py:205) and succeeds when
-  // none does, so a recovery whose dirty check reads its bookkeeping under another name keeps that check, and the port's
-  // rooms get no 5 s tick while the old side is clean.
+  // Break: the rollout drops the conditions that name ls_effects_runtime (scripts/export-bridge.py) and succeeds when
+  // none does, so a recovery whose dirty check reads its bookkeeping under another name keeps that check, and the
+  // port's rooms get no 5 s tick while the old side is clean.
   const slug = 'lighting_recover_pending_output', config = captured(slug);
   const dirtyCheck = (conditions: JsonObject[]) => JSON.stringify(conditions).includes('handled_full');
   assert.equal(dirtyCheck(config.conditions as JsonObject[]), true, 'control: the capture holds the dirty check');

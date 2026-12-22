@@ -4,13 +4,11 @@ import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import { parseRooms } from '../../src/adapter/codecs/rooms.ts';
 
 /**
- * A read-only house for pure decisions: entity states plus the topology a
- * decision reads. It has no effect methods at all, so a decision that tried to
- * emit, fire or run through it would fail instead of being silently recorded.
- *
- * A state is a bare string, a `[state, attributes]` pair, or a whole
- * {@link EntityState} when a decision reads more than those two (the overrides
- * revision reads `last_updated`).
+ * A read-only house for pure decisions. It has no effect methods, so a decision
+ * that tried to emit, fire or run through it fails instead of being silently
+ * recorded. A state is a bare string, a `[state, attributes]` pair, or a whole
+ * {@link EntityState} when a decision reads more (the overrides revision reads
+ * `last_updated`).
  */
 export function house(states: Record<string, string | [string, JsonObject] | EntityState>,
   topology: Partial<HouseView> & { catalogDocument?: JsonObject; areas?: Record<string, string> } = {}): HouseView {

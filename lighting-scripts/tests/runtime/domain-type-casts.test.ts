@@ -6,15 +6,11 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 /**
- * A branded id or a range type is built only by its constructor. In code that
- * means one cast per id brand, inside its constructor in `src/adapter/codecs/ids.ts`,
- * one per range type, inside its `...OrThrow` constructor in
- * `src/domain/types/range.ts`, plus the one in `entriesOf`
- * (`src/domain/types/ids.ts`), which gives a record's keys back their id type. Any other cast to a type declared under
- * `src/domain/types/` forges a value no parser built.
- *
- * Every cast in those allowed places carries its reason: a comment starting
- * `Cast:` on the statement.
+ * A branded id or a range type is built only by its constructor: one cast per id brand, inside its constructor in
+ * `src/adapter/codecs/ids.ts`; one per range type, inside its `...OrThrow` constructor in `src/domain/types/range.ts`;
+ * and the one in `entriesOf` (`src/domain/types/ids.ts`), which gives a record's keys back their id type. Any other
+ * cast to a type declared under `src/domain/types/` forges a value no parser built. Every allowed cast carries its
+ * reason: a comment starting `Cast:` on the statement.
  */
 
 const PROJECT = fileURLToPath(new URL('../../', import.meta.url));
@@ -42,9 +38,8 @@ function badCasts(root: string): string[] {
     symbol?.declarations !== undefined && symbol.declarations.some(declaration => declaration.getSourceFile().fileName.startsWith(domainTypes));
 
   /**
-   * Does the type, as the checker resolves it, hold a type declared under
-   * `src/domain/types/`? Resolved, not read off the written name, so an alias
-   * declared anywhere else (`type R = RoomId`) is seen through.
+   * Does the type, as the checker resolves it, hold a type declared under `src/domain/types/`? Resolved, not read off
+   * the written name, so an alias declared anywhere else (`type R = RoomId`) is seen through.
    */
   const holdsDomainType = (type: ts.Type, seen: Set<ts.Type>): boolean => {
     if (seen.has(type)) return false;
@@ -101,8 +96,6 @@ function badCasts(root: string): string[] {
 }
 
 test('a cast to a domain type happens only in an id constructor, a range constructor or entriesOf, each with its reason', () => {
-  // Break: a parse step, a runtime module or the domain casts `x as RoomId`
-  // instead of calling its constructor, or an allowed cast loses its reason.
   assert.deepEqual(badCasts(PROJECT), []);
 });
 

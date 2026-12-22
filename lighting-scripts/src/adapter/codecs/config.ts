@@ -1,17 +1,9 @@
 /**
- * The config codec: reads the helpers the dashboard edits, the registry's
- * rooms and labels and the catalog into `Config`. Decode only; the port never
- * writes these helpers.
- *
- * Two kinds of input, two behaviours. The catalog is refused at load
- * (`parseCatalog`: a bulb in two lamps, a malformed topic), because CI checks
- * it before it is deployed. A helper a person edits at run time recovers to a
- * named default and never raises (2026-11-21). Helper names are built here,
- * from the room and the block, and appear nowhere in `src/domain/`.
- *
- * One write is foreseen here rather than waited for: a block light's save, as
- * the helpers will show it, so the lamps move in the turn of the save
- * (`blockLightSaved`, Amendment 7.2).
+ * Decodes the helpers the dashboard edits, the registry's rooms and labels and
+ * the catalog into `Config`. The helpers' names appear nowhere in
+ * `src/domain/`. The catalog is refused at load, since CI checks it before
+ * deploy; a helper a person edits at run time recovers to a named default and
+ * never raises.
  */
 import type {
   BlockSchedule, BlockTiming, Config, Lamp, OverlayReset, OwnOrHouse, Remote, Room, RoomBlock, Schedule, Switch, WakeLight,
@@ -38,10 +30,6 @@ import type { UiRow } from './catalog.ts';
 import { BLOCKS } from '../../domain/types/schedule.ts';
 import type { LampProfileChange } from '../../domain/profiles.ts';
 
-/**
- * What the config is read from: each helper's state and attributes, the registry's rooms, the labels, and the firmware
- * each bulb last reported (`firmware.ts`), which says whether it can run the candle.
- */
 export type ConfigSource = {
   states: Readonly<Record<string, EntityState>>;
   rooms: Rooms;
@@ -50,22 +38,18 @@ export type ConfigSource = {
   firmware: KnownFirmware;
 };
 
-/** A block's fade when its helper is unreadable: today's fallback. */
 export const DEFAULT_FADE: Minutes = toMinutes(20);
-/** The after-age rule's limit when its helper is unreadable: today's fallback. */
+/** The after-age rule's limit when its helper is unreadable. */
 export const DEFAULT_OVERLAY_AGE: Minutes = toMinutes(180);
-/** A wake light's fade when its helper is unreadable: today's fallback. */
 export const DEFAULT_WAKE_FADE: Minutes = toMinutes(37.5);
-/** The zone used when the source names none: today's fallback. */
 const DEFAULT_TIMEZONE: Timezone = toTimezone('Europe/Stockholm');
-/** How long a plant light is on when nothing sets its hours: twelve. */
 export const DEFAULT_PLANT_HOURS: PlantHours = toPlantHours(12);
 /**
  * The firmware of a bulb not heard from: stock, until it reports. Safe: a stock bulb is never sent an effect it
  * cannot run, and a candle bulb taken for stock shows its light without the flicker until its first report.
  */
 const UNREPORTED_FIRMWARE: Firmware = 'stock';
-/** The candle's colour when the helper holds no readable one: today's warm end. */
+/** The candle's colour when the helper holds no readable one. */
 const DEFAULT_WARM_END: RGB = { red: toColourChannel(255), green: toColourChannel(126), blue: toColourChannel(0) };
 
 export function decodeConfig(source: ConfigSource, catalog: Catalog): Config {
@@ -122,9 +106,9 @@ function decodeLamps(source: ConfigSource, catalog: Catalog): Record<LampId, Lam
 }
 
 /**
- * The switches are the entities labelled on/off that are lights or switches, those with a saved range rule
- * (as today's switch plan drives them), and the plant lights. A range key that is no light or switch is skipped.
- * One kind per plug: the plant_light label wins over on/off and a saved range.
+ * The switches are the entities labelled on/off that are lights or switches, those with a saved range rule, and the
+ * plant lights. A range key that is no light or switch is skipped. One kind per plug: the plant_light label wins over
+ * on/off and a saved range.
  */
 function decodeSwitches(source: ConfigSource): Record<SwitchId, Switch> {
   const isSwitch = (entity: string) => /^(light|switch)\./.test(entity);
@@ -140,7 +124,6 @@ function decodeSwitches(source: ConfigSource): Record<SwitchId, Switch> {
   ]);
 }
 
-/** A plant light's hours: its own when its own-hours switch is on and its hours are readable, else the house's. */
 function decodePlantHours(source: ConfigSource, entity: string): OwnOrHouse<PlantHours> {
   const object = entity.slice(entity.indexOf('.') + 1);
   const flag = isOn(source, `input_boolean.ls_plant_${object}_own_hours`);
@@ -148,7 +131,6 @@ function decodePlantHours(source: ConfigSource, entity: string): OwnOrHouse<Plan
   return flag && own !== undefined ? { follows: 'own', own } : { follows: 'house' };
 }
 
-/** A plant light's start: its own when its own-start switch is on and its time is readable, else the house's (the plant dashboard's shared start). */
 function decodePlantStart(source: ConfigSource, entity: string): OwnOrHouse<TimeOfDay> {
   const object = entity.slice(entity.indexOf('.') + 1);
   const flag = isOn(source, `input_boolean.ls_plant_${object}_own_start`);
@@ -156,12 +138,10 @@ function decodePlantStart(source: ConfigSource, entity: string): OwnOrHouse<Time
   return flag && own !== undefined ? { follows: 'own', own } : { follows: 'house' };
 }
 
-/** An `input_number` state as plant hours: held to 0..24; not a number is none. */
 function plantHoursHelper(source: ConfigSource, entity: string): PlantHours | undefined {
   return plantHoursOf(parseFinite(source.states[entity]?.state));
 }
 
-/** The entities with a saved switch range: the keys of `sensor.ls_overrides`'s `switch_ranges`. */
 function rangeEntities(source: ConfigSource): Record<string, JsonValue> {
   const ranges = source.states['sensor.ls_overrides']?.attributes['switch_ranges'];
   return isObject(ranges) ? ranges : {};
@@ -192,7 +172,6 @@ function decodeTiming(source: ConfigSource, scope: string, block: Block): BlockT
   };
 }
 
-/** An `input_datetime` state read as `HH:MM`, seconds ignored; not a time, or hour above 23 or minute above 59, is none. */
 function timeOf(source: ConfigSource, entity: string): TimeOfDay | undefined {
   const match = /^(\d\d):(\d\d)/.exec(source.states[entity]?.state ?? '');
   if (match === null) return undefined;
@@ -221,7 +200,6 @@ function decodeBlockLight(source: ConfigSource, lightScope: RoomOrHouse, profile
   return { power: 'on', brightness: toBrightness(Math.trunc(level)), colour: decodeColour(light), effect };
 }
 
-/** The effect a block's saved profile names: the candle when it says `Candle`, normal light for anything else. */
 function savedEffect(source: ConfigSource, entity: string): 'Candle' | 'Normal' {
   const text = source.states[entity]?.state;
   if (text === undefined) return 'Normal';
@@ -230,19 +208,16 @@ function savedEffect(source: ConfigSource, entity: string): 'Candle' | 'Normal' 
   return isObject(profile) && profile['effect'] === 'Candle' ? 'Candle' : 'Normal';
 }
 
-/** A scope's on/off helper for a block; undefined when it holds no state. */
 function onOff(source: ConfigSource, scope: string, block: Block): boolean | undefined {
   const entity = `input_boolean.ls_${scope}_${block}_on_off`;
   return holdsState(source, entity) ? isOn(source, entity) : undefined;
 }
 
-/** A helper that holds a state: present, and neither `unknown` nor `unavailable`. */
 function holdsState(source: ConfigSource, entity: string): boolean {
   const state = source.states[entity]?.state;
   return state !== undefined && state !== 'unknown' && state !== 'unavailable';
 }
 
-/** An input_boolean or switch that states `on`; anything else is off. */
 function isOn(source: ConfigSource, entity: string): boolean {
   return source.states[entity]?.state === 'on';
 }
@@ -281,7 +256,6 @@ function decodeWakeLight(source: ConfigSource, room: RoomId): WakeLight | undefi
   return at === undefined ? undefined : { at, fade: minutesOf(source, `input_number.ls_${room}_wake_fade`, DEFAULT_WAKE_FADE) };
 }
 
-/** A date-and-time helper's instant; none when the helper holds no state, no timestamp, or one no date can show. */
 function instantOf(source: ConfigSource, entity: string): Instant | undefined {
   if (!holdsState(source, entity)) return undefined;
   const timestamp = parseFinite(source.states[entity]?.attributes['timestamp']);
@@ -300,17 +274,15 @@ function decodeWarmEnd(source: ConfigSource): RGB {
   return rgbOf(source.states['light.candle_test_rgb_warm_end']?.attributes['rgb_color']) ?? DEFAULT_WARM_END;
 }
 
-/** An entity's room, the one owner of where a lamp or a switch is: its registry area; none, or the empty area id, is no room. */
+/** An entity's room: its registry area, the one source of where a lamp or a switch is. The empty area id is no room. */
 export function roomOfEntity(rooms: Rooms, entity: string): RoomId | undefined {
   return roomOf(rooms.ofId[entity]);
 }
 
-/** A registry area as a room; none, or the empty area id, is no room. */
 function roomOf(area: RoomId | undefined): RoomId | undefined {
   return area === undefined || area === '' ? undefined : toRoomId(area);
 }
 
-/** A bulb and the firmware it last reported; one not heard from is taken for stock until it reports. */
 function bulbInfo(firmware: KnownFirmware, bulb: BulbId): BulbInfo {
   const reported = firmware[bulb];
   return { bulb: toBulbId(bulb), firmware: reported === undefined ? UNREPORTED_FIRMWARE : reported };
@@ -336,18 +308,16 @@ export function blockLightOf(store: string): BlockLight | undefined {
   return blockLightStore(light) === store ? light : undefined;
 }
 
-/** The store a block's light is saved in: `input_text.ls_<scope>_<block>`. */
 export function blockLightStore(light: BlockLight): string {
   return `input_text.ls_${light.scope}_${light.block}`;
 }
 
 /**
- * The helper states as Home Assistant shows them once a block's light is
- * saved: its store holds `text`, and the template light over it (where Home
- * Assistant has one) shows the power,
- * level and colour the save set, the rest as it was. A light switched on that
- * reports no level or colour takes the store's, as the template reads it. The
- * config read from these is the one the helper echo brings a turn later.
+ * The helper states as Home Assistant shows them once a block's light is saved,
+ * so the lamps move in the turn of the save rather than at the helper echo a
+ * turn later. The store holds `text`; the template light over it (if any) shows
+ * the power, level and colour the save set. A light switched on that reports no
+ * level or colour takes the store's, as the template reads it.
  */
 export function blockLightSaved(states: Readonly<Record<string, EntityState>>, target: BlockLight, text: string,
   change: LampProfileChange): Record<string, EntityState> {
@@ -382,7 +352,6 @@ export function storeLanded(states: Readonly<Record<string, EntityState>>, store
   return blockLightSaved(states, light, text, { own: undefined, power: own.power, brightness: kept.brightness, colour: kept.colour, effect: undefined });
 }
 
-/** A lit light's colour when it reports one: kelvin in the colour-temperature mode, else its rgb triple. */
 export function decodeColour(light: EntityState): Colour | undefined {
   if (light.attributes['color_mode'] === 'color_temp') {
     const kelvin = parseFinite(light.attributes['color_temp_kelvin']);
@@ -393,7 +362,6 @@ export function decodeColour(light: EntityState): Colour | undefined {
   return rgb === undefined ? undefined : { kind: 'rgb', rgb };
 }
 
-/** Three channel values, each 0..255, as a colour; anything else is none. */
 function rgbOf(value: JsonValue | undefined): RGB | undefined {
   if (!Array.isArray(value) || value.length !== 3) return undefined;
   const [red, green, blue] = value;
@@ -420,7 +388,6 @@ export function reportedBulbs(entities: readonly string[], config: Config): Bulb
   return entriesOf(config.lamps).flatMap(([lamp, { bulbs }]) => bulbs.flatMap(({ bulb }) => named.has(lamp) || named.has(bulb) ? [bulb] : []));
 }
 
-/** The template light over a block's light store: `light.ls_<scope>_<block>`. */
 function blockLightEntity(scope: RoomOrHouse, block: Block): string {
   return `light.ls_${scope}_${block}`;
 }

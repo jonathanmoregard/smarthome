@@ -2,31 +2,13 @@
  * The remote: its buttons, the gestures they make, the remote overlay its
  * commands set on its room, and what that overlay lays over the room's light.
  *
- * A button goes through the gestures first (`buttonPressed`). A burst of
- * power presses is the power toggle (one press) or the room's reset (three)
- * once its window closes (`windowsClosed`); two do nothing more. Power, power,
- * left, right, left, right is the mode toggle. The preset buttons turn like a
- * dial: the next button is right, the one before is left. Any other press
- * ends a chord and is the command it names. `update` takes each command to
- * what it changes: the toggle to the room's power, the reset to the room's
- * overlays, the mode toggle to the mode overlay, and brighter, dimmer, left
- * and right to the remote's overlay here (`remoteSteered`). A remote with no
- * room does nothing.
+ * Gestures: one power press is the power toggle and three the room's reset,
+ * once the burst's window closes. Power, power, left, right, left, right is
+ * the mode toggle. The preset buttons turn like a dial (`presetButtonPressed`).
  *
  * The remote overlay holds the brighter and dimmer steps, placed on the room's
  * blend between its cosy and day light, and the preset the arrows chose: day
  * or cosy, which holds that block over the room, or the candle.
- *
- * Moved from `update`, `remoteArea` and `stampPowerToken` in
- * `src/legacy/domain/gestures.ts` (the gesture reducer; its helpers, its
- * power token and its HA timers become the deadlines in `RemoteModel`, which
- * the clock closes); `remoteOpening` and `remoteDecision` in
- * `src/legacy/domain/remote-input.ts` (what each command does to the room's
- * remote overlay); `acceptedPowerSwitch` and `remoteCommit` in
- * `src/legacy/domain/controller.ts` (the toggle is the room's power; the
- * commit is the Model returned); and `latestStream`, `normalPosition` and the
- * block a lamp is in (`scheduledBase`) in `src/legacy/domain/resolution.ts`
- * and `src/legacy/domain/schedule.ts`.
  */
 import { blend, OFF_END_LEVEL } from './blend.ts';
 import type { BlockOverlay } from './block-overlays.ts';
@@ -40,26 +22,15 @@ import type { BlendPosition, Step, StepCount } from './types/range.ts';
 import type { Block } from './types/schedule.ts';
 import type { Instant, Seconds } from './types/time.ts';
 
-/**
- * A remote's gesture state, which `update` owns (the gesture reducer moves
- * into the domain): a chord in progress, the burst of power presses counted so
- * far, and the preset button's position. Each window that can close is a
- * deadline, so a `clock` message closes it.
- */
+/** Each window that can close is a deadline, so a `clock` message closes it. */
 export type RemoteModel = {
-  /** The chord that toggles the mode overlay: power, power, left, right, left, right. */
   chord: { active: false } | { active: true; progress: ChordProgress; until: Instant };
-  /**
-   * A burst of power presses: one is the power toggle, three the reset, when
-   * the burst's window closes. `anyOn` is what the room reported at the
-   * burst's last press, which the toggle reads when the window closes.
-   */
+  /** `anyOn` is what the room reported at the burst's last press, which the toggle reads when the window closes. */
   power: { presses: 0 } | { presses: 1 | 2 | 3; until: Instant; anyOn: boolean };
   /** None pressed yet, or since the last power press. */
   presetButton: PresetButton | undefined;
 };
 
-/** A remote's gesture state; a remote the Model holds none for is idle. */
 export function remoteState(remotes: Readonly<Record<RemoteId, RemoteModel>>, remote: RemoteId): RemoteModel {
   const state = remotes[remote];
   return state === undefined ? IDLE_REMOTE : state;
@@ -74,10 +45,9 @@ export function windowDeadlines(remotes: Readonly<Record<RemoteId, RemoteModel>>
 }
 
 /**
- * A power press: it forgets the preset dial's position and counts into the
- * open burst (at most three), or opens one, keeping what the room reports at
- * this press. The first press of a burst starts the chord; the second keeps it
- * going only while the chord waits for it.
+ * Forgets the dial's position and counts into the open burst (at most three),
+ * or opens one. The first press of a burst starts the chord; the second keeps
+ * it going only while the chord waits for it.
  */
 function powerPressed(state: RemoteModel, anyOn: boolean, now: Instant): RemoteModel {
   const burst = state.power;
@@ -89,16 +59,14 @@ function powerPressed(state: RemoteModel, anyOn: boolean, now: Instant): RemoteM
   return { chord, power: { presses, until: after(now, POWER_COMBO_WINDOW), anyOn }, presetButton: undefined };
 }
 
-/** The chord's presses so far (today's `chord_step` -1, 1, 2, 3, 4). */
+/** The chord's presses so far; the `chord_step` helper stores them as -1, 1, 2, 3, 4. */
 export type ChordProgress = 'power' | 'power power' | 'power power left' | 'power power left right' | 'power power left right left';
 
-/** What a press does during a chord: the step it expects, and where the chord is after it. */
 type ChordStep = { expects: 'left' | 'right'; then: ChordProgress | 'complete' };
 
-/** The preset buttons, warmest last: each stands for one colour temperature (today's `presets` table in gestures.ts). */
+/** The preset buttons, warmest last: each stands for one colour temperature. */
 export type PresetButton = 'coolest' | 'cool' | 'neutral' | 'warm' | 'warmest';
 
-/** A button pressed on a remote, before the gestures turn it into a command. */
 export type RemoteButton =
   | { kind: 'arrow'; direction: 'left' | 'right' | 'up' | 'down' }
   /** Ends a chord in progress. */
@@ -107,30 +75,17 @@ export type RemoteButton =
   /** A preset button; undefined when the press named a temperature not in the table, which only ends a chord. */
   | { kind: 'preset'; button: PresetButton | undefined };
 
-/** What a press through the gestures gives: the gesture state after it, and the command it is, if any. */
 export type Gestured = { state: RemoteModel; command: Extract<RemoteCommand, 'mode' | 'up' | 'down' | 'left' | 'right'> | undefined };
 
-/**
- * What a burst of power presses does when its window closes: one press
- * toggles the room's power, against what the room reported at the burst's last
- * press (`anyOn`); three reset the room.
- */
 export type BurstClosed = { kind: 'toggle'; anyOn: boolean } | { kind: 'reset' };
 
-/**
- * A command a remote's presses send for its room: brighter (`up`) or dimmer
- * (`down`), the presets to the left or right, the power toggle, the room's
- * reset, and the mode overlay's toggle (the old scripts' mode toggle). A press that
- * is no command never reaches the domain: the adapter drops it.
- */
+/** `up` is brighter and `down` dimmer. A press that is no command never reaches the domain: the adapter drops it. */
 export type RemoteCommand = 'up' | 'down' | 'left' | 'right' | 'toggle' | 'reset' | 'mode';
 
 /**
- * A command a remote's gestures (or another caller) send for its room.
- * `anyOn` is whether anything the room's power toggle switches (its lamps,
- * and its switches with a range rule) reports on at the press: what Home
- * Assistant says, read by the adapter, which the toggle goes against when the
- * room has no saved power (today's `targets.some(id => view.get(id) === 'on')`).
+ * `anyOn`: whether anything the room's power toggle switches (its lamps, and
+ * its switches with a range rule) reports on in Home Assistant at the press.
+ * The toggle goes against it when the room has no saved power.
  */
 export type RemotePressed = { kind: 'remotePressed'; remote: RemoteId; command: RemoteCommand; anyOn: boolean; at: Instant };
 
@@ -144,26 +99,20 @@ export type RemoteOverlay = {
   room: RoomId;
   /** Stored `when`. */
   since: Instant;
-  /** Stored `step_range`; default -20..20. */
+  /** Stored `step_range`. */
   stepRange: StepRange;
   /** Brighter and dimmer; none before the first such press. */
   adjustment: RemoteAdjustment | undefined;
-  /** What the left and right arrows chose. */
   preset: RemotePreset;
   /** What each preset held when the remote last left it (stored `preset_contexts`), restored on return. */
   remembered: Partial<Record<PresetChoice, RememberedPreset>>;
 };
 
-/** The remote overlays on a room: none for a lamp in no room. */
 export function remotesOn(remotes: readonly RemoteOverlay[], room: RoomId | undefined): RemoteOverlay[] {
   return room === undefined ? [] : remotes.filter(remote => remote.room === room);
 }
 
-/**
- * The newest of a room's remote overlays: only it applies. A tie goes to the
- * remote whose id sorts last (today's key order sorts by the source the
- * overlay is saved under; amendment 6.4 keys it by the remote).
- */
+/** Only the newest applies. A tie goes to the remote whose id sorts last. */
 export function newestRemote(remotes: readonly RemoteOverlay[]): RemoteOverlay | undefined {
   let newest: RemoteOverlay | undefined;
   for (const remote of remotes) {
@@ -178,7 +127,7 @@ export function newestRemote(remotes: readonly RemoteOverlay[]): RemoteOverlay |
  * preset, the newer winning and the preset winning a tie. A preset is read
  * only from a remote overlay the reset has not released. For a room's own
  * light a released block overlay is passed over; for a lamp it stays in the
- * running, and its caller releases it outside a fade (today's two loops).
+ * running, and its caller releases it outside a fade.
  */
 export function heldBlock(overlay: BlockOverlay | undefined, remote: RemoteOverlay | undefined, released: (since: Instant) => boolean,
   forLamp: boolean, fading: boolean): { block: Block; setAt: Instant } | undefined {
@@ -201,11 +150,10 @@ function presetBlock(remote: RemoteOverlay): { block: Block; stamp: Instant } | 
 
 /**
  * An overlay over the remote's room set after `since`, which restarts its
- * steps (today's restart check): a person's or a control's brightness or
- * effect over the whole room, or another remote's brighter and dimmer
- * presses in it. An overlay on one lamp does not restart them, nor does a
- * held block. Every overlay is read, the ones the next-block reset released
- * too, as today's check reads every stored record.
+ * steps: a person's or a control's brightness or effect over the whole room,
+ * or another remote's brighter and dimmer presses in it. An overlay on one
+ * lamp does not restart them, nor does a held block. The overlays the
+ * next-block reset released count too.
  */
 function newerOnRoom(overlays: { remotes: readonly RemoteOverlay[]; lamps: readonly LampOverlay[] }, remote: RemoteId, room: RoomId,
   since: Instant): boolean {
@@ -215,17 +163,11 @@ function newerOnRoom(overlays: { remotes: readonly RemoteOverlay[]; lamps: reado
     || remotes.some(other => other.remote !== remote && other.room === room && other.adjustment !== undefined && other.adjustment.at > since);
 }
 
-/** The remote's overlay saved: it replaces the one it had, for whichever room. */
 function overlaySaved(remotes: readonly RemoteOverlay[], overlay: RemoteOverlay): RemoteOverlay[] {
   return [...remotes.filter(other => other.remote !== overlay.remote), overlay];
 }
 
-/**
- * What a remote's brighter, dimmer, left and right read of its room at the
- * press: the room, the newest remote overlay on it (`carried`) and the block
- * held over it, after the next-block reset (the lighting state works both
- * out), and the block its schedule is in.
- */
+/** `carried` is the newest remote overlay on the room and `held` the block held over it, both after the next-block reset. */
 export type RoomAtPress = { room: RoomId; carried: RemoteOverlay | undefined; held: Block | undefined; scheduled: Block };
 
 /** A remote overlay's part of the light, with the instant it was set: the candle its preset chose, or its steps on the blend. */
@@ -258,7 +200,6 @@ function sameSteps(a: RemoteAdjustment, b: RemoteAdjustment): boolean {
     && a.lastPress === b.lastPress && a.everBrighter === b.everBrighter;
 }
 
-/** The two ends of a lamp's or a room's blend: its light in the day and the cosy block. */
 export type BlendEnds = { day: SceneLight | undefined; cosy: SceneLight | undefined };
 
 /** A remote step's place on the blend, and the level it was placed from (the dim-below-cosy rule reads it). */
@@ -271,7 +212,6 @@ export type SteppedLight =
 
 export type PresetChoice = 'day' | 'cosy' | 'candle';
 
-/** The preset a block stands for; night is none of them. */
 function presetOfBlock(block: Block): PresetChoice | undefined {
   return block === 'night' ? undefined : block;
 }
@@ -295,9 +235,8 @@ export type HeldBlock = { block: 'day' | 'cosy'; since: Instant };
 export type RememberedPreset = Exclude<RemotePreset, { choice: 'none' }>;
 
 /**
- * One remote's chord and burst, closed where their window has by `now`: the
- * gesture state after (the one given, where nothing closed) and what a closed
- * burst does to the remote's room. A press closes its own remote's first; the
+ * Closes the chord and burst whose window has passed by `now`; the state is the
+ * one given where nothing closed. A press closes its own remote's first; the
  * clock closes every remote's.
  */
 export function windowsClosed(state: RemoteModel, now: Instant): { state: RemoteModel; burst: BurstClosed | undefined } {
@@ -311,10 +250,6 @@ export function windowsClosed(state: RemoteModel, now: Instant): { state: Remote
   return { state: closed, burst };
 }
 
-/**
- * A button through the gestures: the gesture state after the press (the one
- * given, where the press leaves it as it was) and the command it gives, if any.
- */
 export function buttonPressed(state: RemoteModel, button: RemoteButton, anyOn: boolean, now: Instant): Gestured {
   switch (button.kind) {
     case 'power': return { state: powerPressed(state, anyOn, now), command: undefined };
@@ -361,11 +296,7 @@ function after(now: Instant, window: Seconds): Instant {
 
 /**
  * Where the dial turned, as the arrow it stands for; nowhere is the cancel
- * button's press. No previous button is "after a power press" (today's cursor
- * -1). A named difference from today: a cursor saved unreadable (today's
- * fallback -2, or a fraction) also reads as no button, so it recovers to
- * "after a power press", where today's `float(-2)` turned nowhere for every
- * button.
+ * button's press. No previous button is "after a power press".
  */
 function dialTurn(previous: PresetButton | undefined, button: PresetButton): Extract<RemoteButton, { kind: 'arrow' | 'cancel' }> {
   const count = PRESET_BUTTONS.length;
@@ -374,17 +305,12 @@ function dialTurn(previous: PresetButton | undefined, button: PresetButton): Ext
   return turn === 1 ? { kind: 'arrow', direction: 'right' } : turn === count - 1 ? { kind: 'arrow', direction: 'left' } : { kind: 'cancel' };
 }
 
-/**
- * Brighter, dimmer, left or right: the remote's overlay saved for its room
- * (`overlaySaved`), as `stepped` or `presetTurned` make it. The lamp overlays
- * are read, not changed: a newer one over the room restarts the steps.
- */
+/** The lamp overlays are read, not changed: a newer one over the room restarts the steps. */
 export function remoteSteered(overlays: { remotes: readonly RemoteOverlay[]; lamps: readonly LampOverlay[] }, at: RoomAtPress,
   remote: RemoteId, press: 'up' | 'down' | 'left' | 'right', now: Instant): RemoteOverlay[] {
   return press === 'up' || press === 'down' ? stepped(overlays, at, remote, press, now) : presetTurned(overlays.remotes, at, remote, press, now);
 }
 
-/** A remote overlay's step range until one is saved: today's `{'min':-20,'max':20}`. */
 export const DEFAULT_STEP_RANGE: StepRange = { min: stepOrThrow(STEP_BOUNDS.low), max: stepOrThrow(STEP_BOUNDS.high) };
 
 /**
@@ -412,8 +338,8 @@ function stepped(overlays: { remotes: readonly RemoteOverlay[]; lamps: readonly 
 
 /**
  * The steps a press goes on from: the carried overlay's brighter and dimmer
- * presses, else the ones its candle started from (today's `adjustment`, else
- * `selection_input`), else none yet, set when the overlay was.
+ * presses, else the ones its candle started from, else none yet, set when the
+ * overlay was.
  */
 function startingSteps(carried: RemoteOverlay | undefined, range: StepRange): RemoteAdjustment {
   if (carried === undefined) return noSteps(range, OLDEST);
@@ -427,28 +353,21 @@ function noSteps(range: StepRange, at: Instant): RemoteAdjustment {
   return { steps: stepCountOrThrow(0), lower: range.min, upper: range.max, from: 'current', at, lastPress: undefined, everBrighter: false };
 }
 
-/** Steps with both bounds held inside the step range, the count back to zero where they meet. */
 function withinRange(adjustment: RemoteAdjustment, range: StepRange): RemoteAdjustment {
   const lower = stepWithin(adjustment.lower, range), upper = stepWithin(adjustment.upper, range);
   return { ...adjustment, lower, upper, steps: lower === upper ? stepCountOrThrow(0) : adjustment.steps };
 }
 
-/**
- * A count held inside -40..40. Presses alone never reach an end (the bounds
- * meet first); only a saved count already at one does, which today's store
- * would then refuse on its next read.
- */
+/** Presses alone never reach an end (the bounds meet first); only a saved count already at one does. */
 function countWithin(value: number): StepCount {
   return stepCountOrThrow(Math.max(-2 * STEP_BOUNDS.high, Math.min(2 * STEP_BOUNDS.high, value)));
 }
 
 /**
- * Left or right: the next preset that way from the one the room's carried
- * overlay holds, or, with none, from the block the room is in (night starts
- * where day does). The preset left is remembered and a remembered one comes
- * back as it was; one not remembered starts now, the candle at the steps it
- * starts from and holding the day or cosy block the remote held. The steps
- * stay, kept inside the step range.
+ * Left or right: the next preset that way from the carried overlay's, or, with
+ * none, from the room's block (night starts where day does). The preset left
+ * is remembered and a remembered one comes back as it was; a new candle starts
+ * at the current steps and keeps holding the day or cosy block the remote held.
  */
 function presetTurned(remotes: readonly RemoteOverlay[], at: RoomAtPress, remote: RemoteId, press: 'left' | 'right', now: Instant): RemoteOverlay[] {
   const carried = at.carried;
@@ -457,7 +376,7 @@ function presetTurned(remotes: readonly RemoteOverlay[], at: RoomAtPress, remote
   const preset: RemotePreset = carried === undefined ? { choice: 'none' } : carried.preset;
   const current = preset.choice !== 'none' ? preset.choice : presetOfBlock(at.held !== undefined ? at.held : at.scheduled);
   const remembered: RemoteOverlay['remembered'] = carried === undefined ? {} : { ...carried.remembered };
-  // A preset read from the room's block holds nothing of its own: today it is saved empty, which comes back as it starts.
+  // A preset read from the room's block holds nothing of its own, so it comes back as it starts.
   if (preset.choice !== 'none') remembered[preset.choice] = preset;
   else if (current !== undefined) delete remembered[current];
   const from = current === undefined ? 'day' : current;
@@ -479,9 +398,8 @@ function heldBlockOf(preset: RemotePreset): HeldBlock | undefined {
 }
 
 /**
- * A remote overlay's parts: on the candle, the steps it started from and the
- * candle itself; then its steps, unless they are the ones the candle started
- * from (today's `inputClaims`).
+ * On the candle, the steps it started from and the candle itself; then its
+ * steps, unless they are the ones the candle started from.
  */
 export function remoteParts(remote: RemoteOverlay): RemotePart[] {
   const preset = remote.preset, range = remote.stepRange;
@@ -499,10 +417,9 @@ export function remoteParts(remote: RemoteOverlay): RemotePart[] {
 }
 
 /**
- * Where a remote step starts on the cosy (0) to day (1) blend, moved from
- * today's `normalPosition`. An off end reads as {@link OFF_END_LEVEL}. Not
- * placed: a missing end, two off ends, a lit end with no colour, or bounds
- * that run backwards.
+ * Where a remote step starts on the cosy (0) to day (1) blend. An off end
+ * reads as {@link OFF_END_LEVEL}. Not placed: a missing end, two off ends, a
+ * lit end with no colour, or bounds that run backwards.
  */
 export function placeOnBlend(step: RemoteAdjustment, range: StepRange, ends: BlendEnds, level: Brightness | undefined): Placed | undefined {
   const { day, cosy } = ends;
@@ -521,12 +438,10 @@ export function placeOnBlend(step: RemoteAdjustment, range: StepRange, ends: Ble
   return { position: blendPositionOrThrow(clamp(clamp(seed * 10 + step.steps, lower, upper) / 10, -2, 2)), from: at };
 }
 
-/** A level for placing a position: a light that shows none (an off lamp) reads as {@link OFF_END_LEVEL}. */
 function levelOrOffEnd(level: Brightness | undefined): Brightness {
   return level === undefined ? OFF_END_LEVEL : level;
 }
 
-/** An end's level for placing a position: an off end reads as {@link OFF_END_LEVEL}. */
 function endLevel(end: SceneLight): Brightness {
   return end.power === 'on' ? end.brightness : OFF_END_LEVEL;
 }
@@ -557,26 +472,22 @@ export function steppedLight(step: RemoteAdjustment, placed: Placed | undefined,
   return { power: 'on', brightness, colour: sample.colour, decidesLit };
 }
 
-/** A chord step's window: today's chord timer, `00:00:03`. */
 export const CHORD_WINDOW: Seconds = secondsOrThrow(3);
 
-/** A burst of power presses closes this long after its last press: today's quiet script's 600 ms. */
+/** A burst of power presses closes this long after its last press. */
 export const POWER_COMBO_WINDOW: Seconds = secondsOrThrow(0.6);
 
-/** A remote nobody has pressed: no chord, no power burst, no preset button. */
 export const IDLE_REMOTE: RemoteModel = { chord: { active: false }, power: { presses: 0 }, presetButton: undefined };
 
 /**
  * When the steps of a remote that has saved none were set: before every other
- * part, so the lighting state folds them in first (today's
- * `as_timestamp(when, 0)` of a record that is not there).
+ * part, so the lighting state folds them in first.
  */
 const OLDEST: Instant = instantOrThrow(0);
 
-/** The preset buttons in today's `presets` order, coolest first: the dial turns along it and round. */
+/** Coolest first: the dial turns along it and round. */
 const PRESET_BUTTONS: readonly PresetButton[] = ['coolest', 'cool', 'neutral', 'warm', 'warmest'];
 
-/** Right goes day, cosy, candle and round again; left the other way. */
 const RIGHT_OF: Readonly<Record<PresetChoice, PresetChoice>> = { day: 'cosy', cosy: 'candle', candle: 'day' };
 const LEFT_OF: Readonly<Record<PresetChoice, PresetChoice>> = { day: 'candle', cosy: 'day', candle: 'cosy' };
 

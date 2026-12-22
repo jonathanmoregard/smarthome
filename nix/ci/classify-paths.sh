@@ -20,7 +20,7 @@ classify_path() {
       system=true
       ;;
     *)
-      # Unknown paths are deliberately fail-closed.
+      # Unknown paths fail closed.
       system=true
       ;;
   esac

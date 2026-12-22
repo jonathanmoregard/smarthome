@@ -1,12 +1,6 @@
 /**
- * The id constructors, and the parse layer's range wrappers: the only place a
- * wire string becomes a domain id. A number becomes a range type in
- * `src/domain/types/range.ts`; the wrappers here call it.
- *
- * Only the codecs call them (`src/adapter/codecs/*.ts`). The id
- * constructors check nothing and return their input unchanged: whatever the
- * parse step already checked about the string still holds, and nothing is
- * added. Whether an id names something the registry knows is a later, named unit.
+ * Turns wire strings into domain ids, and holds the parse layer's range
+ * wrappers. Most id constructors check nothing.
  */
 import type { BulbId, DashboardControlId, Id, LampId, RemoteId, RoomId, SwitchId } from '../../domain/types/ids.ts';
 import type { Brightness, BrightnessStep, ColourChannel, Kelvin, Level, Percent, PercentRange } from '../../domain/types/light.ts';
@@ -20,7 +14,6 @@ import {
 } from '../../domain/types/range.ts';
 import { ParseError } from './parse.ts';
 
-/** A Home Assistant user, as an event's `user_id` names them. */
 export type UserId = Id<'UserId'>;
 
 export function toUserId(raw: string): UserId {
@@ -47,7 +40,6 @@ export function toContextId(raw: string): ContextId {
   return raw as ContextId;
 }
 
-/** A Home Assistant device, as a light call targets it. */
 export type DeviceId = Id<'DeviceId'>;
 
 export function toDeviceId(raw: string): DeviceId {
@@ -55,7 +47,6 @@ export function toDeviceId(raw: string): DeviceId {
   return raw as DeviceId;
 }
 
-/** A Home Assistant floor, as a light call targets it. */
 export type FloorId = Id<'FloorId'>;
 
 export function toFloorId(raw: string): FloorId {
@@ -63,7 +54,6 @@ export function toFloorId(raw: string): FloorId {
   return raw as FloorId;
 }
 
-/** A Home Assistant label, as a light call targets it. */
 export type LabelId = Id<'LabelId'>;
 
 export function toLabelId(raw: string): LabelId {
@@ -72,10 +62,8 @@ export function toLabelId(raw: string): LabelId {
 }
 
 /**
- * A remote's source, as its input's overlay key carries it
- * (`channels:<source>`). Never begins `ui:` or `native:`, the prefixes of a
- * dashboard or native control's key, so the key reads back as the remote's.
- * Unlike the other ids, its constructor checks that.
+ * A remote's source, as its input's overlay key carries it (`channels:<source>`).
+ * Never begins `ui:` or `native:`, the prefixes of a dashboard or native control's key.
  */
 export type RemoteSource = Id<'RemoteSource'>;
 
@@ -104,7 +92,7 @@ export function toCatalogEffectName(raw: string): CatalogEffectName {
 /**
  * A saved overlay key of no known shape, kept as saved. Never text a known
  * shape claims (empty, `mode:...`, `block:...`, `channels:...`), so it reads
- * back as itself; its constructor (`toSavedOverlayKey`) checks that.
+ * back as itself.
  */
 export type SavedOverlayKey = Id<'SavedOverlayKey'>;
 
@@ -116,7 +104,7 @@ export function toSavedOverlayKey(raw: string): SavedOverlayKey {
   return raw as SavedOverlayKey;
 }
 
-/** The house mode's name, as the catalog names it (`catalog.mode`); every Home Assistant name of the mode is spelled from it. */
+/** The house mode's name, as the catalog names it (`catalog.mode`). */
 export type ModeName = Id<'ModeName'>;
 
 export function toModeName(raw: string): ModeName {
@@ -132,7 +120,6 @@ export function toMqttTopic(raw: string): MqttTopic {
   return raw as MqttTopic;
 }
 
-/** Zigbee2MQTT's base topic: every bulb's and group's topic is under it, and so is its bridge's (`<base>/bridge/event`). */
 export const ZIGBEE2MQTT_BASE = 'zigbee2mqtt';
 
 export function toRoomId(raw: string): RoomId {
@@ -166,18 +153,15 @@ export function toDashboardControlId(raw: string): DashboardControlId {
 }
 
 /*
- * Range constructors. Each wraps the domain's checked constructor
- * (`src/domain/types/range.ts`, the one place the type is minted) and turns its
- * RangeError into a ParseError, so a value outside its range raises as a parse
- * failure. Where a saved value is read, the caller picks a named default
- * instead of calling one with a value that may be out of range.
+ * Range constructors. Each wraps the domain's checked constructor and turns its
+ * RangeError into a ParseError. Where a saved value is read, the caller picks a
+ * named default instead of calling one with a value that may be out of range.
  */
 
 export function toLevel(raw: number): Level {
   return asParseError(() => levelOrThrow(raw));
 }
 
-/** Run a domain range constructor; its RangeError becomes the ParseError a parse step raises. */
 function asParseError<T>(build: () => T): T {
   try {
     return build();
@@ -216,7 +200,6 @@ export function toPlantHours(raw: number): PlantHours {
   return asParseError(() => plantHoursOrThrow(raw));
 }
 
-/** A remote's step range: two step bounds, `min` not above `max`. */
 export function stepBoundsOf(min: unknown, max: unknown): { min: Step; max: Step } | undefined {
   const low = stepOf(min), high = stepOf(max);
   return low !== undefined && high !== undefined && low <= high ? { min: low, max: high } : undefined;
@@ -228,7 +211,6 @@ export function stepBoundsOf(min: unknown, max: unknown): { min: Step; max: Step
  * names its own fallback for none.
  */
 
-/** A remote step bound: a number (not a boolean) that is finite and within -20..20. */
 export function stepOf(raw: unknown): Step | undefined {
   return typeof raw === 'number' && isWithin(raw, STEP_BOUNDS.low, STEP_BOUNDS.high) ? toStep(raw) : undefined;
 }
@@ -241,7 +223,6 @@ export function toStepCount(raw: number): StepCount {
   return asParseError(() => stepCountOrThrow(raw));
 }
 
-/** A percent range: two numbers (not booleans) within 0..100, `low` not above `high`. */
 export function percentRangeOf(low: unknown, high: unknown): PercentRange | undefined {
   const inPercent = (raw: unknown): raw is number => typeof raw === 'number' && isWithin(raw, PERCENT_BOUNDS.low, PERCENT_BOUNDS.high);
   return inPercent(low) && inPercent(high) && low <= high ? toPercentRange(low, high) : undefined;

@@ -20,10 +20,8 @@ import { nextChange } from '../../src/domain/update.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
- * The adapter's loop (M3 Task 3) on the synthetic house: each turn's outputs
- * move a `FakeBulbs` world, whose bulbs are written back into the states the
- * next turn reads. Monday 2026-09-21, UTC: day from 07:00 at 220 and 4000 K;
- * `room-a`'s own cosy fades in from 16:45 to 17:30.
+ * The adapter's loop on the synthetic house: each turn's outputs move a `FakeBulbs` world, whose bulbs are written
+ * back into the states the next turn reads. Monday 2026-09-21, UTC; `room-a`'s own cosy fades in from 16:45 to 17:30.
  */
 
 /** A fresh process with an empty journal. */
@@ -34,14 +32,14 @@ const HOUSE: RoomsGiven = { kind: 'house' };
 const roomA = toRoomId('room-a');
 const ROOM_A_BULBS = ['bulb-a1', 'bulb-a2', 'bulb-a3'] as BulbId[];
 
-/** A house the loop runs in: the states, the bulbs' world and the adapter's state. */
 /**
  * The stores this file's saves go to, as Home Assistant has them, input_text helpers: a save to a store Home Assistant
- * lacks is held, not sent (close-out r4 ruling B6).
+ * lacks is held, not sent.
  */
 const STORES = ['input_text.ls_house_day', 'input_text.ls_room-a_day', 'input_text.ls_nowhere_day', 'input_text.ls_lamp_lamp_a2_day',
   'input_text.ls_lamp_plug_a_cosy'];
 
+/** A house the loop runs in: the states, the bulbs' world and the adapter's state. */
 class House {
   readonly states: Record<string, EntityState> = syntheticStates(change => {
     for (const store of STORES) change[store] = { state: '', attributes: {} };
@@ -50,7 +48,6 @@ class House {
   state: AdapterState | undefined;
   last: Turn | undefined;
 
-  /** The plant lights, each labelled `plant_light` in `room-a`. */
   readonly plants: readonly string[];
 
   /** `plants`: the house's plant lights, each a plug seeded off. */
@@ -153,8 +150,6 @@ test('nothing is written when nothing changed', () => {
 });
 
 test("a save to a plug's store writes the plug's store, once, with the plug's fields", () => {
-  // Break: the plug's save is written through the lamp's encoder (a lamp's fields land in a plug's store), not at
-  // all, or twice (once as a config store and once as the plug's profile).
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const store = 'input_text.ls_lamp_plug_a_cosy';
@@ -165,7 +160,6 @@ test("a save to a plug's store writes the plug's store, once, with the plug's fi
 });
 
 test('a start sends each control its availability; a later turn only what its proxy shows otherwise', () => {
-  // Break: the turn leaves out the proxies' sync (availability, profile editors, effect list), or forces it every turn.
   const house = new House();
   const availability = (turn: Turn) => turn.outputs.flatMap(output =>
     output.kind === 'dashboard' && output.write.kind === 'control sync' && output.write.topic.endsWith('/availability') ? [output.write.payload] : []);
@@ -177,8 +171,7 @@ test('a start sends each control its availability; a later turn only what its pr
 
 test('an input is read against the clocked model: a mode toggle as the age reset releases the mode switches it on', () => {
   // The synthetic house resets overlays after 180 minutes. The mode switched on at 09:00 is released by the clock at
-  // 12:00, so a toggle in that turn switches it on again. Break: the toggle reads the mode from before the clock ran,
-  // sends on: false, and is lost.
+  // 12:00, so a toggle in that turn switches it on again.
   const house = new House();
   house.turn('09:00:00', { kind: 'started' });
   house.turn('09:00:00', { kind: 'dashboard script', script: { kind: 'toggle mode' } });
@@ -209,7 +202,6 @@ test('an input that cannot be read is logged and dropped, and the turn goes on',
 });
 
 test('a helper change reaches the lighting state the same turn, through the configChanged message', () => {
-  // Break: the adapter swaps the config into the state itself (no `configChanged`), or keeps the old one for this turn.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   house.states['input_datetime.ls_house_day_start'] = { state: '08:00:00', attributes: {} };
@@ -219,8 +211,6 @@ test('a helper change reaches the lighting state the same turn, through the conf
 });
 
 test("a block light's save moves the lamps in the same turn, and Home Assistant's echo moves nothing", () => {
-  // Amendment 7.2. Break: the save is written to its store and the lamps wait for the helper echo a turn later, or
-  // the echo, read again, comes to a different light and moves them twice.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const store = 'input_text.ls_house_day';
@@ -236,8 +226,6 @@ test("a block light's save moves the lamps in the same turn, and Home Assistant'
 });
 
 test("a block light's save is written for any room its store names; a store that names no block is dropped", () => {
-  // Amendment 8.2, review 6. Break: a room the config has no lamp in has its dashboard save dropped (it reverts), as
-  // before it was written; or a store whose name is no block light's is written as one.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const stores = (turn: Turn) => turn.outputs.flatMap(output => output.kind === 'store' ? [output.write.entity] : []);
@@ -252,8 +240,6 @@ test("a block light's save is written for any room its store names; a store that
 });
 
 test('a profile save Home Assistant did not take is written again on the backoff, and once taken is not', () => {
-  // Review 3. Break: the Model takes the save and the next turn diffs it against itself, so the failed write is never
-  // made again, Home Assistant keeps the old profile and a restart loses the save; or a taken write is made again.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const store = 'input_text.ls_lamp_lamp_a2_day';
@@ -270,8 +256,6 @@ const LAMP_A2_DAY = 'input_text.ls_lamp_lamp_a2_day';
 const storeWrites = (turn: Turn) => turn.outputs.flatMap(output => output.kind === 'store' && output.write.entity === LAMP_A2_DAY ? [output.write.text] : []);
 
 test("a save Home Assistant did not take survives a change to another helper, and is written on its backoff", () => {
-  // Re-review 1. Break: the helper change reads the profiles again from what Home Assistant still holds, the Model
-  // takes the old light over the save (the lamps go back), and the save is dropped, never written.
   const house = new House(), store = 'input_text.ls_house_day';
   const saves = (turn: Turn) => turn.outputs.flatMap(output => output.kind === 'store' && output.write.entity === store ? [output.write.text] : []);
   const saved = { power: 'on', level: 100, colour: { kind: 'kelvin', kelvin: 2500 }, effect: 'none' };
@@ -286,7 +270,6 @@ test("a save Home Assistant did not take survives a change to another helper, an
 });
 
 test("a person's newer change to the helper replaces a save still waiting to be written", () => {
-  // Outbox. Break: the waiting save is written over the person's later change, which is lost.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const failed = house.turn('12:01:00', bridged('ls_store', { store: LAMP_A2_DAY, on: false }), output => output.kind === 'store');
@@ -310,8 +293,6 @@ function wakesUntil(house: House, turn: Turn & Settled, until: string, refused: 
 }
 
 test('a write Home Assistant always refuses is tried five times on the backoff, then parked with one warning; the lamps follow Home Assistant', () => {
-  // Re-review 4, final review 3. Break: the write is tried every minute forever, or it is never parked, or the warning
-  // repeats; or the parked save is still laid over Home Assistant's states, so the lamps keep a light it never took.
   const house = new House(), store = 'input_text.ls_house_day';
   const saves = (turn: Turn) => turn.outputs.filter(output => output.kind === 'store' && output.write.entity === store).length;
   const refused = (output: Output) => output.kind === 'store';
@@ -328,8 +309,6 @@ test('a write Home Assistant always refuses is tried five times on the backoff, 
 });
 
 test('a reconnect unparks every parked write, a publish included, and sends it again', () => {
-  // Final review 2. Break: a write parked while Home Assistant misbehaved stays parked through the reconnect, as bulbs
-  // are not, so the control's proxy shows the wrong availability until something else changes it.
   const house = new House(), topic = 'house/v1/effect_preview/room_a_all/set/availability';
   const published = (turn: Turn) => turn.outputs.filter(output => output.kind === 'dashboard' && output.write.kind === 'control sync'
     && output.write.topic === topic).length;
@@ -343,16 +322,12 @@ test('a reconnect unparks every parked write, a publish included, and sends it a
   assert.equal(published(house.turn('12:12:00', { kind: 'tick' })), 0, 'and, taken, not again');
 });
 
-// --- M4: the plug's own button, power-on, put-backs, retries ------------------------------------------------------
-
 const plugA = toSwitchId('switch.plug_a');
 const bulbA3 = 'bulb-a3' as BulbId;
 const switchesSent = (turn: Turn) => turn.outputs.flatMap(output => output.kind === 'switch' ? [[output.switch, output.power]] : []);
 const publishedTo = (turn: Turn, bulb: BulbId) => publishesOf(turn).filter(publish => publish.topic === `zigbee2mqtt/${bulb}`);
 
 test("a plug's own button becomes a switch overlay and is not sent back", () => {
-  // Owner, 2026-11-22: a press on a plug's own button is an override. Break: the reconciler takes the press back at the
-  // next tick (today's scripts), or the press never reaches the Model.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   assert.equal(house.states['switch.plug_a']?.state, 'off');
@@ -365,7 +340,6 @@ test("a plug's own button becomes a switch overlay and is not sent back", () => 
 });
 
 test('a switch we just switched is not a button press', () => {
-  // Break: the reconciler's own switching, seen at the next turn, is taken for a press and held as an overlay.
   const house = new House();
   house.states['switch.plug_a'] = { state: 'on', attributes: {} };
   assert.deepEqual(switchesSent(house.turn('12:00:00', { kind: 'started' })), [[plugA, 'off']]);
@@ -374,9 +348,8 @@ test('a switch we just switched is not a button press', () => {
 });
 
 test('live 2026-12-02: looks inside a fade\'s step send its lamps nothing; the step\'s end sends the next step', () => {
-  // Break: each look inside a step (a bulb's report, a wake, a retry) finds the fade a little further on and sends
-  // it again, about one group broadcast a second per fading lamp, until the coordinator refuses broadcasts (BUSY)
-  // and a remote's press waits behind them. Room A steps 100 s past the five-minute grid: 16:56:40, 17:01:40, ...
+  // Sending again at every look inside a step floods the coordinator with group broadcasts until it answers BUSY.
+  // Room A steps 100 s past the five-minute grid: 16:56:40, 17:01:40, ...
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:56:40', { kind: 'tick' });
@@ -387,7 +360,6 @@ test('live 2026-12-02: looks inside a fade\'s step send its lamps nothing; the s
 });
 
 test('a remote press inside a fade\'s step goes out in that turn', () => {
-  // Break: a press during a fade waits for the fade's next step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:56:40', { kind: 'tick' });
@@ -402,7 +374,6 @@ test('a remote press inside a fade\'s step goes out in that turn', () => {
 });
 
 test('a press held past the step still shows at once', () => {
-  // Review r1. Break: a press held for MIN_GAP into the next step goes out over the fade's step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:51:40', { kind: 'tick' });
@@ -414,7 +385,6 @@ test('a press held past the step still shows at once', () => {
 });
 
 test('a room switched on during a fade comes on at once', () => {
-  // Review r1. Break: the room's lamps come on over the fade's step.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:54:00', { kind: 'tick' });
@@ -427,7 +397,6 @@ test('a room switched on during a fade comes on at once', () => {
 });
 
 test("a block light's save during a fade shows at once", () => {
-  // Review r2. Break: a save yields no message, so it is not taken for a person's change and goes out over 60 s.
   const house = new House();
   house.turn('16:40:00', { kind: 'started' });
   house.turn('16:55:00', { kind: 'tick' });
@@ -441,7 +410,6 @@ const transitionsOf = (publishes: ReturnType<typeof publishedTo>) =>
   publishes.map(publish => 'transition' in publish.payload ? publish.payload.transition : undefined);
 
 test('a bulb changed behind our back is put back', () => {
-  // Break: an observed difference that is not a press or a power-on is left as it is.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   house.turn('12:01:00', { kind: 'tick' });
@@ -453,8 +421,6 @@ test('a bulb changed behind our back is put back', () => {
 });
 
 test('a bulb back on from the wall gets its light with the short fade, though it shows it', () => {
-  // Review Focus 2. Break: a power-on is not seen, so a bulb whose report matches its light gets nothing (its candle,
-  // which no report shows, would stay off), or it comes back over another fade.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   house.bulbs.cut(bulbA3);
@@ -468,7 +434,6 @@ test('a bulb back on from the wall gets its light with the short fade, though it
 });
 
 test('a bulb put back six times in ten minutes is parked, and the turn says so once', () => {
-  // Break: the loop puts a bulb back forever, or reports it parked on every turn.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   let putBack = 0;
@@ -488,8 +453,6 @@ test('a bulb put back six times in ten minutes is parked, and the turn says so o
 });
 
 test("a bulb that flaps its power is parked though each put-back's own on is reported", () => {
-  // Review fix 3. Break: the report of our own put-back (off to on) forgets the bulb's belief, its put-backs with it,
-  // so a bulb something keeps switching off is put back forever and never parked.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   let putBack = 0;
@@ -526,9 +489,6 @@ function poweredUp(house: House): void {
 }
 
 test("a parked bulb's announce, its own power-up, sends it its light with the power-on fade; its on-to-on report alone does not", () => {
-  // Closeout r2 A3. Break: the announce is not an input, so a parked bulb whose wall power came back before Home
-  // Assistant saw it unavailable keeps its power-on light; or the report alone unparks it, and a flapping bulb is
-  // fought again.
   const house = parkedA3();
   poweredUp(house);
   assert.deepEqual(publishedTo(house.turn('12:07:00', { kind: 'tick' }), bulbA3), [], 'control: the on-to-on report leaves it parked');
@@ -551,7 +511,6 @@ test('a start unparks a bulb the journal held parked, so a park does not outlive
 });
 
 test('the turn asks to be woken for a retry due before the next change', () => {
-  // Break: a failed send waits for the next change, which may be hours away, instead of its backoff.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const retryAt = toInstant(Date.parse('2026-09-21T12:01:05Z') / 1000);
@@ -562,8 +521,6 @@ test('the turn asks to be woken for a retry due before the next change', () => {
 });
 
 test("a failed publish is retried after its backoff, and the turn asks to be woken for it", () => {
-  // Amendment 8.2. Break: every send is taken as sent whatever the host reports, so a lost publish waits for the
-  // next change, which may be hours away, and the bulb shows the wrong light until then.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   house.bulbs.set(bulbA3, { reach: 'reachable', light: lit(40, { kind: 'kelvin', kelvin: toKelvin(4000) }) });
@@ -576,8 +533,6 @@ test("a failed publish is retried after its backoff, and the turn asks to be wok
 });
 
 test("the beliefs part-way through a turn hold only the sends whose outputs have all gone", () => {
-  // Break: the journal saved after a bulb's send holds sends not yet made, so a restart part-way through a turn
-  // believes a bulb shows a light it was never sent.
   const house = new House();
   const turn = handleInput(STARTING, houseView(house.states, '2026-09-21T12:00:00Z'), { kind: 'started' }, HOUSE);
   const none = afterOutputs(turn, []);
@@ -590,8 +545,6 @@ test("the beliefs part-way through a turn hold only the sends whose outputs have
 });
 
 test('a missing Zigbee2MQTT bridge sensor counts as unknown: the bulbs are still sent, and the error is said once', () => {
-  // Closeout r2 B3. Break: a missing sensor reads as disconnected, so nothing is sent and nothing said; or the error
-  // is said every turn.
   const house = new House();
   delete house.states['binary_sensor.zigbee2mqtt_bridge_connection_state'];
   const start = house.turn('12:00:00', { kind: 'started' });
@@ -615,12 +568,10 @@ function plantHouse(change: (states: Record<string, EntityState>) => void = () =
   return house;
 }
 
-/** The turn's switch output for `switch.plant_a`, if it made one. */
 function plantOut(turn: Turn): Extract<Output, { kind: 'switch' }> | undefined {
   return turn.outputs.find((output): output is Extract<Output, { kind: 'switch' }> => output.kind === 'switch' && output.switch === toSwitchId(PLANT_A));
 }
 
-/** The turn's write to the all-off control, if it made one. */
 function allOffOut(turn: Turn): Output | undefined {
   return turn.outputs.find(output => output.kind === 'dashboard' && output.write.kind === 'plants all-off');
 }
@@ -635,8 +586,6 @@ function allOffAt1205(): House {
 }
 
 test('all off from the dashboard switches the plant lights off, and is stored', () => {
-  // Break: the control is not read, so the plant light stays on; or all off is not written to the sensor, so a
-  // restart forgets it; or the port writes the control it was just switched by.
   const house = plantHouse(); house.turn('12:00:00', { kind: 'started' });
   house.states[PLANTS_ALL_OFF] = { state: 'on', attributes: {} };
   const turn = house.turn('12:05:00', { kind: 'wake' });
@@ -646,7 +595,6 @@ test('all off from the dashboard switches the plant lights off, and is stored', 
 });
 
 test('the plant lights\' switch-off times are written to the overrides sensor, with the other attributes left as they were', () => {
-  // Break: the view's times are not published, or the write replaces the sensor's other attributes.
   const house = plantHouse(states => { states['sensor.ls_overrides'] = { state: 'x', attributes: { power: { 'room-a': true } } }; });
   house.turn('12:00:00', { kind: 'started' });
   const attributes = house.states['sensor.ls_overrides']!.attributes;
@@ -655,8 +603,6 @@ test('the plant lights\' switch-off times are written to the overrides sensor, w
 });
 
 test('at the next start the plant lights go on and the control is switched off', () => {
-  // Break: the control is not mirrored back, so it shows on after the hold is gone; or the control's on, read against
-  // the clocked Model, sets all off again at the start.
   const house = allOffAt1205();
   const turn = house.turn('2026-09-22T08:00:00', { kind: 'tick' });
   assert.equal(plantOut(turn)?.power, 'on');
@@ -665,15 +611,12 @@ test('at the next start the plant lights go on and the control is switched off',
 });
 
 test('switching all off off by hand ends the hold at once', () => {
-  // Break: the control's off is not read, so the plant lights stay off until the next start.
   const house = allOffAt1205();
   house.states[PLANTS_ALL_OFF] = { state: 'off', attributes: {} };
   assert.equal(plantOut(house.turn('13:00:00', { kind: 'wake' }))?.power, 'on');
 });
 
 test('Review Focus 3: while the control\'s off write has not landed, its on does not set all off again', () => {
-  // Break: the control is read as Home Assistant reports it, not with the port's own write still waiting laid over
-  // it, so the refused off leaves it on and the next turn sets all off again.
   const house = allOffAt1205();
   const failing = (output: Output) => output.kind === 'dashboard' && output.write.kind === 'plants all-off';
   house.turn('2026-09-22T08:00:00', { kind: 'tick' }, failing);
@@ -697,8 +640,6 @@ test('Review Focus 3: while the control\'s off write has not landed, its on does
 });
 
 test('Review Focus 3: a control Home Assistant shows with no stamp is not read as a new on at the start that releases it', () => {
-  // Break: the control is read against the clocked Model, so at the releasing start an on that carries no
-  // `last_changed` (taken as switched on now) sets all off again before the port's off is even queued.
   const house = allOffAt1205();
   house.states[PLANTS_ALL_OFF] = { state: 'on', attributes: {} };
   const turn = house.turn('2026-09-22T08:00:00', { kind: 'tick' });
@@ -707,8 +648,6 @@ test('Review Focus 3: a control Home Assistant shows with no stamp is not read a
 });
 
 test('Review Focus 3: a restart before the control\'s off lands does not set all off again', () => {
-  // Break: the outbox is not journalled, so after a restart the control's old on is read as a level against a sensor
-  // that no longer holds the hold, and all off is set again for a day no person chose.
   const house = allOffAt1205();
   const failing = (output: Output) => output.kind === 'dashboard' && output.write.kind === 'plants all-off';
   house.turn('2026-09-22T08:00:00', { kind: 'tick' }, failing);
@@ -720,8 +659,6 @@ test('Review Focus 3: a restart before the control\'s off lands does not set all
 });
 
 test('Review Focus 2: a start while the control is unavailable keeps a stored all-off', () => {
-  // Break: an unavailable control reads as off, so a restart before Home Assistant loads it clears the stored hold
-  // and the plant lights come on.
   const house = allOffAt1205();
   house.state = undefined;                         // the process starts again
   house.states[PLANTS_ALL_OFF] = { state: 'unavailable', attributes: {} };
@@ -731,14 +668,13 @@ test('Review Focus 2: a start while the control is unavailable keeps a stored al
 });
 
 test('the control switching is a reason for a turn', () => {
-  // Break: no turn runs when the control is switched, so all off waits for the next minute's tick.
   const house = plantHouse(); house.turn('12:00:00', { kind: 'started' });
   assert.equal(wantsTurn({ kind: 'running', state: house.state! }, PLANTS_ALL_OFF, { state: 'on', attributes: {} }), true);
 });
 
 test('the all-off control is switched off at the start while some room is still the old scripts\'', () => {
-  // Break: the control's write is made only with the whole house, as the dashboard's other writes are, so during the
-  // rollout it shows on after the hold is gone; the old scripts do not know the control.
+  // Made while some room is the old scripts' too, unlike the dashboard's other writes: the old scripts do not know
+  // the control.
   const house = allOffAt1205();
   house.states['input_boolean.ls_room-a_on_port'] = { state: 'on', attributes: {} };
   const rooms: RoomsGiven = { kind: 'listed', rooms: new Set([roomA]) };
@@ -766,13 +702,11 @@ function handOffAt1205(): House {
 }
 
 test('a start sends a plant light what the clock says, at any instant', () => {
-  // Regression (passes after Task 6). Break: a start reads the plug's power as a hand switch, or sends it nothing.
   const on = plantHouse(); assert.equal(plantOut(on.turn('12:00:00', { kind: 'started' }))?.power, 'on');
   const off = plantHouse(states => { states['switch.plant_a'] = { state: 'on', attributes: {} }; });
   assert.equal(plantOut(off.turn('20:00:00', { kind: 'started' }))?.power, 'off');
 });
 test('a plant light switched by hand holds until the next start', () => {
-  // Regression. Break: the press is taken back, or held past the next start.
   const house = plantHouseAtNoon();
   house.states['switch.plant_a'] = { state: 'off', attributes: {} };
   const pressed = house.turn('12:05:00', { kind: 'wake' });
@@ -782,7 +716,6 @@ test('a plant light switched by hand holds until the next start', () => {
   assert.equal(plantOut(house.turn('2026-09-22T08:00:00', { kind: 'tick' }))?.power, 'on');
 });
 test('the shared start moved past now from the dashboard switches a plant light off at once, and on at the new start', () => {
-  // Break: the shared start's helper is not read as config, so its change runs no turn, or the turn keeps the old start.
   const house = plantHouseAtNoon();
   const moved = { state: '15:00:00', attributes: {} };
   assert.equal(wantsTurn({ kind: 'running', state: house.state! }, 'input_datetime.ls_plant_start', moved), true);
@@ -793,14 +726,12 @@ test('the shared start moved past now from the dashboard switches a plant light 
   assert.equal(plantOut(house.turn('15:00:00', { kind: 'tick' }))?.power, 'on');
 });
 test('a hand switch survives a restart', () => {
-  // Regression. Break: the hand switch is not stored, so the start puts the plug back on.
   const house = handOffAt1205();
   house.state = undefined;
   assert.equal(plantOut(house.turn('12:30:00', { kind: 'started' })), undefined);
   assert.equal(house.states['switch.plant_a']!.state, 'off');
 });
 test('a plant light found changed when Home Assistant is back is put right, not held', () => {
-  // Spec 3.7.5. Break: a change seen across a reconnect is read as the plug's own button and held for the day.
   const house = plantHouseAtNoon();
   house.states['switch.plant_a'] = { state: 'off', attributes: {} };
   const turn = house.turn('12:10:00', { kind: 'reconnected' });
@@ -808,7 +739,6 @@ test('a plant light found changed when Home Assistant is back is put right, not 
   assert.equal(turn.state.model.plantOverrides.handSwitches[plantA], undefined);
 });
 test('Review Focus 1: a plug out of reach at its start is sent its power when it is back, with no hold', () => {
-  // Regression (Amendment 8.1). Break: its return from out of reach is read as its own button, held off for the day.
   const house = plantHouse();
   assert.equal(plantOut(house.turn('07:00:00', { kind: 'started' })), undefined, 'control: off before the start, nothing sent');
   house.states['switch.plant_a'] = { state: 'unavailable', attributes: {} };
@@ -819,28 +749,24 @@ test('Review Focus 1: a plug out of reach at its start is sent its power when it
   assert.equal(back.state.model.plantOverrides.handSwitches[plantA], undefined);
 });
 test('a range save for a plant light is refused and logged', () => {
-  // Spec 3.7.4. Break: the save is dropped quietly by the domain, so the dashboard says nothing of why.
   const house = plantHouse(); house.turn('12:00:00', { kind: 'started' });
   const turn = house.turn('12:05:00', bridged('ls_range_save', { entity: 'switch.plant_a', profile: 'bright' }));
   assert.match(turn.dropped ?? '', /is a plant light/);
   assert.equal(turn.state.model.switchRanges[plantA], undefined);
 });
 test('a range rule stored for a plant light is said once', () => {
-  // Spec 3.7.4. Break: the stored rule is ignored without a word, or the error is said every turn.
   const house = plantHouse(states => { states['sensor.ls_overrides']!.attributes.switch_ranges = { 'switch.plant_a': { profile: 'bright' } }; });
   const said = (turn: Turn) => turn.errors.filter(error => /switch\.plant_a is a plant light/.test(error)).length;
   assert.equal(said(house.turn('12:00:00', { kind: 'started' })), 1);
   assert.equal(said(house.turn('12:01:00', { kind: 'tick' })), 0);
 });
 test('a lighting switch\'s own button is still an overlay', () => {
-  // Regression. Break: the plant lights' rules reach a lighting switch, whose press is no longer an overlay.
   const house = plantHouse(); house.turn('12:00:00', { kind: 'started' });
   house.states['switch.plug_a'] = { state: house.states['switch.plug_a']!.state === 'on' ? 'off' : 'on', attributes: {} };
   assert.notEqual(house.turn('12:05:00', { kind: 'wake' }).state.model.overlays.switches[toSwitchId('switch.plug_a')], undefined);
 });
 test('a plant light found changed when Home Assistant starts again under a running port is put right, not held', () => {
-  // Spec 3.7.5, the start half. Break: only a reconnect is read afresh, so Home Assistant's own start, which the port
-  // runs through as `started` with its state kept, reads the change as the plug's own button.
+  // The port runs Home Assistant's own start through as `started`, with its state kept.
   const house = plantHouseAtNoon();
   house.states['switch.plant_a'] = { state: 'off', attributes: {} };
   const turn = house.turn('12:10:00', { kind: 'started' });
@@ -848,8 +774,6 @@ test('a plant light found changed when Home Assistant starts again under a runni
   assert.equal(turn.state.model.plantOverrides.handSwitches[plantA], undefined);
 });
 test('a switch overlay stored for a plant light is said once', () => {
-  // Spec 3.7.4. Break: only a stored range rule is said, and a lighting overlay left from before the label is ignored
-  // without a word.
   const house = plantHouse(states => {
     states['sensor.ls_overrides']!.attributes.switch_overlays = { 'switch.plant_a': { power: 'off', when: '2026-09-21T11:30:00Z' } };
   });
@@ -860,7 +784,6 @@ test('a switch overlay stored for a plant light is said once', () => {
   assert.equal(said(house.turn('12:01:00', { kind: 'tick' })), 0);
 });
 test('a lighting switch found changed when Home Assistant is back is still its own button', () => {
-  // Interface 1, as today. Break: every switch found changed at a reconnect is put right, a lighting switch's press too.
   const house = plantHouse(); house.turn('12:00:00', { kind: 'started' });
   assert.equal(house.states['switch.plug_a']!.state, 'off', 'control: the plug is off and was sent nothing');
   house.states['switch.plug_a'] = { state: 'on', attributes: {} };

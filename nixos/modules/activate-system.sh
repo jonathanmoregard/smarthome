@@ -9,20 +9,10 @@ candidate_health_units=()
 recovery_health_units=()
 recovery_health_unit_groups=()
 baseline_exempt=()
-# The health window is an input, not a constant buried in the probe loop: a
-# unit that execs and only then dies on its own configuration is invisible
-# until the probe outlives its start-up, and every second of window is a second
-# added to every deploy.
-#
-# The two numbers buy different things and only one of them is a guarantee.
-# health_stable is the floor, and the whole of the detection budget: the probe
-# returns the moment the streak reaches it, so 10 samples at 1s means 10s of
-# continuous observation and 10s of waiting on every healthy deploy.
-# health_samples is only a ceiling on how long a candidate that stumbles may
-# keep trying -- a candidate that never stumbles exits at the floor, so one
-# that dies 12s in is not caught by a 20-sample window. Buying more detection
-# means raising --health-stable, and paying for it on every deploy; raising
-# --health-samples alone only buys patience with a flapping candidate.
+# health_stable is the whole detection budget: the probe returns as soon as the
+# healthy streak reaches it, so a unit that dies later is not caught, and every
+# healthy deploy waits that long. health_samples only caps how long a candidate
+# that stumbles may keep trying.
 health_samples=20
 health_stable=10
 if [ "$#" -ge 4 ] && [ "$1" = --recover ]; then
@@ -140,52 +130,20 @@ is_baseline_exempt() {
   return 1
 }
 
-# A unit that is already down when the deploy starts was not brought down by
-# this deploy. Holding the deploy to it means one unrelated outage blocks every
-# later deploy until a human clears it -- and because zigbee2mqtt.service is
-# BindsTo= its USB coordinator, "unrelated outage" includes an unplugged dongle.
+# A unit already down before the switch was not brought down by this deploy, so
+# the per-unit check exempts it; otherwise one outage, such as an unplugged
+# dongle under zigbee2mqtt's BindsTo=, blocks every later deploy.
 #
-# Absence is not the same as being down: a unit that is not-found before the
-# switch is new in the candidate and must come up, so it is never exempt. A
-# unit that was active and goes inactive is the regression this gate exists to
-# catch, so it is never exempt either.
+# A unit not-found before the switch is new and never exempt. An inactive unit
+# is exempt only when an active unit wants or requires it, the same fact that
+# makes the switch start it again. LoadState and UnitFileState cannot tell (a
+# unit with no [Install] section, like home-assistant.service, reads static),
+# and neither can a non-empty WantedBy (an inactive target keeps its link).
+# Group members are not baselined: the only group holds timers.
 #
-# Nor is "inactive" by itself enough, because it does not distinguish a unit
-# that was meant to be running and was not, from one the running system was
-# never trying to start. Only the first is a pre-existing outage; the second may
-# be a unit the candidate is the generation to enable, and the gate's whole job
-# is to prove that it starts. The question is therefore whether anything wanted
-# or required it, not whether its unit file was installed or enabled:
-# LoadState says only that the file exists, and UnitFileState calls a unit
-# static when it has no [Install] section even though a target pulls it in --
-# home-assistant.service on this host is exactly that shape.
-#
-# Group members are deliberately not baselined. The one group is the
-# system-deploy/nixos-deploy timer rename, whose members are timers; a timer
-# cannot exec and then die, which is the failure this exemption is about.
-#
-# Exempting a unit does not abandon it, and the switch rather than anything here
-# is what saves it: it starts every active target, and starting an
-# already-active target still pulls up its inactive Wants=. Exemption keys on
-# having an *active* wanter, the same fact that earns the unit that start job --
-# measured on real systemd, including for a unit reset from failed to inactive
-# by reset_health_units below. The watchdog next door depends on it, since it
-# leaves an `inactive` unit alone as somebody's deliberate stop. A merely
-# non-empty WantedBy would not do: both properties list the links of whichever
-# wanting units are loaded, so a target that stays loaded while inactive keeps
-# its link while giving the unit no start job, and the unit would be exempted
-# into exactly the stranding this paragraph rules out. home-server-cd pins the
-# live half by stopping a health unit before a deploy and requiring it back
-# after.
-#
-# Exemption is partial, not a pass: it drops the unit from the per-unit check
-# only. `systemctl is-system-running` reports degraded while any unit is failed,
-# and health_check requires that too, so an exempt unit that fails again after
-# the switch still fails the deploy. That direction is safe -- the deploy is
-# blocked and nothing is stranded -- but it means an unrelated outage can still
-# block deploys for a unit that fails on start rather than restart-looping.
-# zigbee2mqtt carries Restart=always and so keeps restarting rather than
-# settling in failed; a health unit without Restart= has no such cover.
+# An exempt unit that fails again still fails the deploy through
+# `systemctl is-system-running`; one with Restart=always keeps restarting
+# instead of settling in failed.
 capture_baseline() {
   local unit load_state active_status wanted_by required_by wanter wanter_status wanter_active
   local -a units=() wanters=()
@@ -208,8 +166,7 @@ capture_baseline() {
     [ "$active_status" -eq 0 ] && continue
     wanted_by=$(timeout --signal=KILL 1s systemctl show --property=WantedBy --value -- "$unit") || return 1
     required_by=$(timeout --signal=KILL 1s systemctl show --property=RequiredBy --value -- "$unit") || return 1
-    # An active wanter, not merely a listed one; see above. A unit nothing
-    # wants splits to an empty list and falls through unexempted.
+    # A unit nothing wants splits to an empty list and stays unexempted.
     read -r -a wanters <<< "$wanted_by $required_by"
     wanter_active=0
     for wanter in "${wanters[@]}"; do
@@ -222,15 +179,11 @@ capture_baseline() {
   done
 }
 
-# Short probes bound both candidate validation and TERM-triggered recovery.
-#
-# A probe proves two things per unit: that it is active, and that it is still
-# in the same activation it was in when the current streak began. systemd
-# reports a Type=simple unit active the instant it execs -- before it has read
-# a line of its own configuration -- so is-active alone cannot separate a
-# service that stayed up from one that keeps respawning. The activation
-# timestamp can, and it catches any restart rather than only the auto-restarts
-# NRestarts counts.
+# A unit counts as healthy only while it stays in the activation it was in
+# when the streak began: systemd reports a Type=simple unit active the instant
+# it execs, so is-active alone cannot tell a stable service from one that keeps
+# respawning. The activation timestamp catches any restart, not only the
+# auto-restarts NRestarts counts.
 health_check() {
   local expected=$1 contract=$2 attempt consecutive=0 status running unit unit_status units_healthy
   local group group_member group_healthy active_enter
@@ -324,8 +277,7 @@ recover_pending() {
   [ -n "$pending_old_path" ] && [ -n "$pending_old_generation" ] || return 1
   # Recovery runs in a fresh process that never saw the pre-switch system, so
   # the exemptions are read back from the journal that recorded them. A marker
-  # written before this field existed exempts nothing, which is exactly the
-  # previous require-every-unit behaviour.
+  # without this field exempts nothing.
   baseline_exempt=()
   if [ -n "$pending_baseline_exempt" ]; then
     IFS=',' read -r -a pending_exempt_units <<< "$pending_baseline_exempt"

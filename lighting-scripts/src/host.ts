@@ -30,7 +30,7 @@ export type Journal = { load(): Promise<string | undefined>; save(text: string):
 
 export type Log = { info(message: string): void; warn(message: string): void; error(message: string): void };
 
-/** A timer: `wake` runs after `delayMs`, unless the answer is called first. */
+/** `wake` runs after `delayMs`; the returned function cancels it. */
 export type Timer = (delayMs: number, wake: () => void) => () => void;
 
 /** `rooms` are those the host may drive; `took`, if given, hears how long each turn with outputs took to make them, in seconds. */
@@ -50,7 +50,6 @@ export class Host {
   /** When each bulb's own Zigbee2MQTT topic last carried a message, by our clock (`unheard`, reconcile.ts). */
   private heard: Readonly<Record<BulbId, Instant>> = {};
   private queue: Promise<void> = Promise.resolve(); private cancelWake: (() => void) | undefined; private closed = false;
-  /** The context ids of our recent calls, the turns run so far, the last one with a failed call and those calls, and whether one is calling. */
   private ownContexts: string[] = [];
   private turns = 0; private failed: { turn: number; calls: ServiceCall[] } = { turn: -1, calls: [] }; private calling = false;
   private readonly health: Health;
@@ -64,7 +63,6 @@ export class Host {
     this.ha = bounded(io.ha, message => io.log.warn(message)); this.health = new Health(this.ha, io.log, io.timer);
   }
 
-  /** A host over the house as Home Assistant shows it, holding the beliefs its journal kept. */
   static async open(io: HostIo, mirror: HouseMirror, catalog: Catalog): Promise<Host> {
     return new Host(io, structuredClone(mirror), catalog, await io.journal.load());
   }
@@ -170,7 +168,7 @@ export class Host {
   disconnected(): void {
     if (!this.connected) return;
     this.connected = false; this.cancelWake?.(); this.cancelWake = undefined;
-    // Home Assistant's MQTT subscriptions may not outlive it: a bulb is listened to again only once heard again (r2).
+    // Home Assistant's MQTT subscriptions may not outlive it: a bulb is listened to again only once heard again.
     this.heard = {};
     this.io.log.warn('lighting: Home Assistant is out of reach; sends and wakes are paused until it is back');
   }
@@ -201,7 +199,7 @@ export class Host {
   reconnected(mirror: HouseMirror, startedAt: Instant): void {
     this.enqueue(async () => {
       this.mirror = mergedRead(this.mirror, structuredClone(mirror), startedAt);
-      // Home Assistant restarted under a live connection drops our MQTT subscriptions too (r2).
+      // Home Assistant restarted under a live connection drops our MQTT subscriptions too.
       this.heard = {};
       if (!this.connected) this.io.log.warn('lighting: Home Assistant is back; every bulb is reconciled again');
       this.connected = true;
@@ -217,10 +215,8 @@ export class Host {
   /** The rooms the heartbeat names now: those given, or the rooms of the current config's lamps. */
   liveRooms(): LiveRooms { return beatRooms(this.io.rooms, keptConfig(this.kept, houseView(this.mirror, this.io.clock(), this.catalog))); }
 
-  /** The house as the host holds it now. */
   house(): HouseMirror { return this.mirror; }
 
-  /** The firmware each bulb last reported, as kept. */
   firmware(): KnownFirmware { return keptFirmware(this.kept); }
 
   /** A new catalog; the next turn reads it, and the config decoded from it. */

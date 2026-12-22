@@ -6,9 +6,7 @@ import { ParseError } from './parse.ts';
 
 /**
  * The key an overlay is saved under in the overlay store, as the overlay it
- * names. Read from the store by {@link parseOverlayKey};
- * turned back into the saved text only by {@link overlayKeyText}, where a key
- * is written or compared with another.
+ * names. Only {@link overlayKeyText} turns it back into saved text.
  */
 export type OverlayKey =
   /** A mode, by its name: `mode:<name>`. Which mode is the house's is the catalog's to say (`catalog.mode`). */
@@ -30,10 +28,8 @@ export type OverlayKey =
   | { kind: 'saved'; key: SavedOverlayKey };
 
 /**
- * Overlay keys as the overlay store saves them, read into what they name.
  * Lenient, as every read of saved values is: a key of no known shape is kept
- * as saved (`{ kind: 'saved' }`), never rejected and never dropped, so the
- * store still round-trips it.
+ * as saved, never rejected and never dropped, so the store still round-trips it.
  */
 export function parseOverlayKey(text: string): OverlayKey {
   if (text === '') return { kind: 'empty' };
@@ -76,7 +72,7 @@ export function overlayKeyText(key: OverlayKey): string {
 /**
  * The overlay store's keys the catalog names: its remotes by the source each one's overlay is saved under
  * (`channels:<source>`), each remote's source, and the house mode's name (`mode:<name>`), none when the catalog names
- * no mode. The Model keys a remote's overlay by the remote (amendment 5.2); only the stored key names the source.
+ * no mode. The Model keys a remote's overlay by the remote; only the stored key names the source.
  */
 export type StoreKeys = {
   remoteOf: ReadonlyMap<RemoteSource, RemoteId>; sourceOf: ReadonlyMap<RemoteId, RemoteSource>; mode: ModeName | undefined;

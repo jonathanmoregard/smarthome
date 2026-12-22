@@ -6,10 +6,8 @@
 import type { RoomId } from './types/ids.ts';
 import type { Power } from './types/light.ts';
 
-/** Each room switched off or on. A room not listed is on. */
 export type RoomPower = Partial<Record<RoomId, Power>>;
 
-/** The rooms switched on, each of them (a person's light switches on the rooms of the lamps it reaches). */
 export function roomsOn(roomPower: RoomPower, rooms: readonly RoomId[]): RoomPower {
   const on = { ...roomPower };
   for (const room of rooms) on[room] = 'on';
@@ -19,9 +17,9 @@ export function roomsOn(roomPower: RoomPower, rooms: readonly RoomId[]): RoomPow
 /**
  * The remote's power toggle: the room switched to the opposite of its saved
  * power, or, with none saved, of whether anything in it reports on (`anyOn`,
- * what Home Assistant says its lamps and range-rule switches are, as today).
- * Not the lighting state: a room switched off at the wall shows its schedule's
- * light there, but reports off, and the toggle switches it on.
+ * what Home Assistant says its lamps and range-rule switches are). Not the
+ * lighting state: a room switched off at the wall shows its schedule's light
+ * there, but reports off, and the toggle switches it on.
  */
 export function roomPowerToggled(roomPower: RoomPower, room: RoomId, anyOn: boolean): RoomPower {
   const saved = roomPower[room];
@@ -29,7 +27,6 @@ export function roomPowerToggled(roomPower: RoomPower, room: RoomId, anyOn: bool
   return roomPowerSet(roomPower, room, power);
 }
 
-/** A room switched off or on from the dashboard (today's `power` op). */
 export function roomPowerSet(roomPower: RoomPower, room: RoomId, power: Power): RoomPower {
   return { ...roomPower, [room]: power };
 }
@@ -39,5 +36,4 @@ export function switchedOff(roomPower: RoomPower, room: RoomId | undefined): boo
   return room !== undefined && roomPower[room] === 'off';
 }
 
-/** A room's power from a room control on the dashboard. */
 export type RoomPowerRequested = { kind: 'room power'; room: RoomId; power: Power };

@@ -1,9 +1,8 @@
 /**
- * Overlay resets: what ends the overlays. The config's three rules (the next
- * block, an age limit, a set time each day), the dashboard's clear-all and a
- * room's reset from its remote. They act on every kind of overlay at once, so
- * the overlays are listed here as one record, and each reset takes and gives
- * back whatever holds them (the Model does).
+ * Overlay resets: the config's three rules (the next block, an age limit, a
+ * set time each day), the dashboard's clear-all and a room's reset from its
+ * remote. They act on every kind of overlay at once, so the overlays are one
+ * record here.
  */
 import type { BlockOverlays } from './block-overlays.ts';
 import type { Config } from './config.ts';
@@ -19,21 +18,16 @@ import { entriesOf } from './types/ids.ts';
 import { instantOrThrow } from './types/range.ts';
 import type { Instant } from './types/time.ts';
 
-/**
- * The overlays: what people, remotes and the dashboard hold over the schedule,
- * until an overlay reset removes them. Every field is one today's overlay flow
- * reads; the comments name the stored field it comes from.
- */
+/** What people, remotes and the dashboard hold over the schedule, until an overlay reset removes them. */
 export type Overlays = {
   /** A block held over a room or the house: at most one each. */
   blocks: BlockOverlays;
   /** Each remote's input for its room. Only the newest one per room applies. */
   remotes: readonly RemoteOverlay[];
-  /** A light or the candle set on a lamp or a room by a person or from the dashboard. */
   lamps: readonly LampOverlay[];
   /** A room switched off or on. A room not listed is on. Not an overlay: no reset ends it, but it is stored with them. */
   roomPower: RoomPower;
-  /** A switch held on or off by a press on its own button: at most one each (decision 8). */
+  /** A switch held on or off by a press on its own button: at most one each. */
   switches: SwitchOverlays;
 };
 
@@ -41,8 +35,7 @@ export type Overlays = {
 export type Overlaid = { config: Config; overlays: Overlays; modeOverlay: ModeOverlay };
 
 /**
- * The dashboard's clear: every overlay goes, the mode overlay and the switch
- * overlays included (today's `clear_all` empties the stored overlays). A
+ * Every overlay goes, the mode overlay and the switch overlays included. A
  * room's saved power is not an overlay, and stays.
  */
 export function clearAll<M extends Overlaid>(model: M): M {
@@ -54,9 +47,9 @@ export function clearAll<M extends Overlaid>(model: M): M {
 }
 
 /**
- * A room's reset (today's `clear_room`): its block, its remotes' overlays, the
- * overlays over it and over its lamps, and the switch overlays of its
- * switches. Another room's overlays, house-wide ones and its saved power stay.
+ * A room's reset: its block, its remotes' overlays, the overlays over it and
+ * over its lamps, and the switch overlays of its switches. Another room's
+ * overlays, house-wide ones and its saved power stay.
  */
 export function clearRoom<M extends Overlaid>(model: M, room: RoomId): M {
   const { config, overlays } = model;
@@ -78,15 +71,9 @@ export function clearRoom<M extends Overlaid>(model: M, room: RoomId): M {
 }
 
 /**
- * The overlays an after-age or at-set-time reset removes at this instant,
- * moved from `endOverrides` in `src/handlers/automations.ts` and
- * `expiredOverlays` in `src/legacy/domain/overlay-resets.ts`.
- *
- * After an age: every overlay at least that old (today's `>=`). At the set
- * time: every overlay set before the time last came round, which at that time
- * is every overlay (today's `clear_all`). A clock that arrives late still
- * finds them; today a reset time missed while Home Assistant was down never
- * fires. With both rules off nothing is removed.
+ * After an age: every overlay at least that old. At the set time: every
+ * overlay set before the time last came round, so a clock that arrives late
+ * still finds them. With both rules off nothing is removed.
  */
 export function resetsDue<M extends Overlaid>(model: M, now: Instant): M {
   const { overlayReset, timezone } = model.config;
@@ -114,15 +101,10 @@ export function resetsDue<M extends Overlaid>(model: M, now: Instant): M {
 
 /**
  * The overlays the next-block reset has released, removed once the fade that
- * released them is over: today's stale-key clear, which took an overlay out of
- * the store when it was set at or before its scope's last fade start and the
- * scope was not fading. Inside the fade a lamp still fades out of what held
- * it, so the overlay stays until the block the fade led into has started
- * (its fade start included, where the fade has not moved yet). A lamp's overlay is measured on its
- * room (the house's, for a lamp in no room), a block or room overlay on its
- * own scope, a remote's on its room, a switch's on its room as the range rule
- * reads it, and the mode overlay on every room outside the private ones. With
- * the next-block rule off nothing is removed.
+ * released them is over: inside it a lamp still fades out of what held it, so
+ * the overlay stays until the next block has started. Each overlay is measured
+ * on its room (the house's for none), a switch's as the range rule reads it,
+ * and the mode overlay on every room outside the private ones.
  */
 export function releasedAtNextBlock<M extends Overlaid>(model: M, now: Instant): M {
   const { config, overlays, modeOverlay } = model;
@@ -180,7 +162,6 @@ function overlaySinces(model: Overlaid): Instant[] {
   ];
 }
 
-/** The dashboard's clear. */
 export type ClearAll = { kind: 'clear all' };
 
 /**

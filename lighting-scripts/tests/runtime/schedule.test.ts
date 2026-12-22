@@ -12,15 +12,9 @@ import {
 import type { Block } from '../../src/domain/types/schedule.ts';
 
 /**
- * The schedule on the new types: where a room is in its blocks, the wake
- * light, and the light part way through a fade. Moved from
- * `src/legacy/domain/schedule.ts` (`scheduleDetails`, `initialStage`,
- * `wakeStage`, `interpolate`, `scopeFor`); the flow cases of
- * `off-on-fade.test.ts` and `off-lamp-schedule.test.ts` are carried here.
- *
- * An invented house, in UTC unless a test says otherwise: day 07:00 on
- * weekdays and 09:00 at the weekend, cosy 18:00 and 19:00 at the weekend,
- * night 23:00; every fade 20 minutes. 2026-11-23 is a Monday.
+ * The schedule on an invented house, in UTC unless a test says otherwise: day
+ * 07:00 on weekdays and 09:00 at the weekend, cosy 18:00 and 19:00 at the
+ * weekend, night 23:00; every fade 20 minutes. 2026-11-23 is a Monday.
  */
 
 const t = (iso: string): Instant => toInstant(Date.parse(iso) / 1000);
@@ -75,7 +69,6 @@ function scheduledLight(house: Config, room: RoomId | undefined, now: Instant): 
 }
 
 test('a block starts at its weekday time on a weekday and its weekend time at the weekend', () => {
-  // Break: the weekend start is read on weekdays, or the wrong days count as the weekend.
   const house = config();
   assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-23T08:00:00Z'))), { current: 'day', since: t('2026-11-23T07:00:00Z') });
   // Saturday morning: day waits for 09:00; night has held since Friday's 23:00.
@@ -88,7 +81,6 @@ test('a block starts at its weekday time on a weekday and its weekend time at th
 });
 
 test('the fade begins its minutes before the start', () => {
-  // Break: the fade is measured from the start instead of before it, or uses the current block's fade.
   const house = config(blocks => { blocks.day.fade = toMinutes(20); });
   const inFade = blockPosition(house, undefined, t('2026-11-23T06:50:00Z'));
   assert.equal(inFade.current, 'night');
@@ -102,7 +94,6 @@ test('the fade begins its minutes before the start', () => {
 });
 
 test('a block with no start never starts', () => {
-  // Break: an absent start is read as midnight, or as the other day kind's time.
   const house = config(blocks => { blocks.night.weekendStart = undefined; });
   // Friday night is a weekend evening, so night has no start: cosy holds until Saturday's day.
   const friday = blockPosition(house, undefined, t('2026-11-20T23:30:00Z'));
@@ -113,7 +104,6 @@ test('a block with no start never starts', () => {
 });
 
 test('a night that starts after midnight belongs to the evening before', () => {
-  // Break: a start before noon is put on the evening's own date, or its weekend is read from the morning's day.
   const house = config(blocks => { blocks.night.weekdayStart = toTimeOfDay(0, 30); blocks.night.weekendStart = toTimeOfDay(1, 30); });
   // Friday 01:00 is Thursday evening's, a weekday evening: night started at 00:30.
   assert.deepEqual(pick(blockPosition(house, undefined, t('2026-11-20T01:00:00Z'))), { current: 'night', since: t('2026-11-20T00:30:00Z') });
@@ -122,7 +112,6 @@ test('a night that starts after midnight belongs to the evening before', () => {
 });
 
 test('with no start in reach the default block holds, since no start', () => {
-  // Break: an invented start (the epoch) for a block that never started.
   const house = config(blocks => { for (const block of ['day', 'cosy', 'night'] as const) { blocks[block].weekdayStart = undefined; blocks[block].weekendStart = undefined; } });
   const position = blockPosition(house, undefined, t('2026-11-23T12:00:00Z'));
   assert.deepEqual(position, {
@@ -132,14 +121,12 @@ test('with no start in reach the default block holds, since no start', () => {
 });
 
 test('a block has just started for 90 seconds after its start', () => {
-  // Break: the 90 s window moves.
   const house = config();
   assert.equal(blockPosition(house, undefined, t('2026-11-23T07:01:29Z')).justStarted, true);
   assert.equal(blockPosition(house, undefined, t('2026-11-23T07:01:30Z')).justStarted, false);
 });
 
 test('a room without its own timing follows the house', () => {
-  // Break: a room's position is read from the room even where its timing follows the house.
   const ownCosy: Room = { ...plainRoom, blocks: { ...plainRoom.blocks, cosy: {
     ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(17, 30), weekendStart: toTimeOfDay(17, 30), fade: toMinutes(10) } },
   } } };
@@ -158,7 +145,6 @@ test('a room without its own timing follows the house', () => {
 });
 
 test('a lamp in no room follows the house', () => {
-  // Break: a lamp with no room (or a room the config does not hold) gets no schedule, or a room's.
   const ownLight: Room = { ...plainRoom, blocks: { ...plainRoom.blocks, cosy: { ...followsHouse, light: { follows: 'own', own: lit(50, kelvin(2000), 'Candle') } } } };
   const house = config(() => {}, { [roomA]: ownLight });
   const now = t('2026-11-23T20:00:00Z');
@@ -170,7 +156,7 @@ test('a lamp in no room follows the house', () => {
 });
 
 test('a lamp shows its block light, and an off or colourless block light as it is', () => {
-  // Carried from off-lamp-schedule.test.ts: nothing is invented, no white, no 255.
+  // Nothing is invented: no white, no 255.
   const house = config(blocks => { blocks.cosy.light = lit(90, undefined); });
   assert.deepEqual(scheduledLight(house, undefined, t('2026-11-23T20:00:00Z')), lit(90, undefined));
   assert.deepEqual(scheduledLight(house, undefined, t('2026-11-24T01:00:00Z')), OFF);
@@ -178,7 +164,6 @@ test('a lamp shows its block light, and an off or colourless block light as it i
 });
 
 test('the wake light fades night into day from the wake time', () => {
-  // Break: the wake fade starts late, runs at the wrong speed, or fades the wrong way.
   const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
   const house = config(() => {}, { [roomA]: waking });
   const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
@@ -188,17 +173,16 @@ test('the wake light fades night into day from the wake time', () => {
   // Room A steps at 05:57:30, 06:02:30, ...: each step aims at where the fade is at its end.
   assert.deepEqual(stage('2026-11-23T06:00:00Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
   assert.deepEqual(stage('2026-11-23T06:15:00Z'), fade(1050 / 1800, '2026-11-23T06:17:30Z'));
-  // A fade moves in steps (live 2026-12-02): inside a step it shows that step's light, so a look inside the step
-  // sends the lamps nothing new. Break: progress read at the instant of each look.
+  // A fade moves in steps: inside a step it shows that step's light, so a look inside the step sends the lamps nothing
+  // new.
   assert.deepEqual(stage('2026-11-23T06:00:59Z'), fade(150 / 1800, '2026-11-23T06:02:30Z'));
   assert.deepEqual(stage('2026-11-23T06:15:30Z'), fade(1050 / 1800, '2026-11-23T06:17:30Z'));
-  // Carried from off-on-fade.test.ts: from an off night the lamp comes on low in the day colour and ramps like a sunrise.
+  // From an off night the lamp comes on low in the day colour and ramps like a sunrise.
   assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:00:00Z')), sceneBetween(OFF, DAY, toProgress(150 / 1800)));
   assert.deepEqual(scheduledLight(house, roomA, t('2026-11-23T06:15:00Z')), sceneBetween(OFF, DAY, toProgress(1050 / 1800)));
 });
 
 test('after the wake fade the room holds day until the day block', () => {
-  // Break: the completed wake drops back to night, or still holds once the day block runs.
   const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
   const house = config(() => {}, { [roomA]: waking });
   const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
@@ -211,7 +195,6 @@ test('after the wake fade the room holds day until the day block', () => {
 });
 
 test('a wake time outside the night block does nothing', () => {
-  // Break: a wake set during the day, or before the night started, lights the room.
   const wakingAt = (iso: string): Room => ({ ...plainRoom, wakeLight: { at: t(iso), fade: toMinutes(30) } });
   const stage = (room: Room, iso: string) => {
     const house = config(() => {}, { [roomA]: room });
@@ -226,7 +209,7 @@ test('a wake time outside the night block does nothing', () => {
 });
 
 test('a fade from an off block ramps up in the lit end\'s colour', () => {
-  // Carried from off-on-fade.test.ts (2026-11-20, gradual in both directions). Level at p: max(1, round(1 + 239 p)).
+  // Level at p: max(1, round(1 + 239 p)).
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.05)), lit(13, kelvin(4500)));
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.5)), lit(120, kelvin(4500)));
   assert.deepEqual(sceneBetween(OFF, DAY, toProgress(0.95)), lit(228, kelvin(4500)));
@@ -236,7 +219,6 @@ test('a fade from an off block ramps up in the lit end\'s colour', () => {
 });
 
 test('a fade into an off block dims towards 1 and stays lit until the block starts', () => {
-  // Carried from off-on-fade.test.ts.
   assert.deepEqual(sceneBetween(COSY, OFF, toProgress(0.5)), lit(45, kelvin(2500)));
   assert.deepEqual(sceneBetween(COSY, OFF, toProgress(1 - 1 / 1200)), lit(1, kelvin(2500)));
   // 22:50's step aims at 22:55, three quarters of the way into night.
@@ -245,7 +227,6 @@ test('a fade into an off block dims towards 1 and stays lit until the block star
 });
 
 test('a fade between two lit blocks mixes level and colour; a missing colour takes the one there is', () => {
-  // Break: the mix runs the wrong way, or a colourless end invents one.
   assert.deepEqual(sceneBetween(DAY, COSY, toProgress(0.5)), lit(165, kelvin(3500)));
   assert.deepEqual(sceneBetween(lit(90, undefined), lit(240, undefined), toProgress(0.5)), lit(165, undefined));
   assert.deepEqual(sceneBetween(lit(90, undefined), DAY, toProgress(0.5)), lit(165, kelvin(4500)));
@@ -253,14 +234,13 @@ test('a fade between two lit blocks mixes level and colour; a missing colour tak
 });
 
 test('a fade keeps the effect of the block it leaves', () => {
-  // Amendment 4: the lamp keeps the current block's effect through the fade and switches at the block start.
+  // The lamp keeps the current block's effect through the fade and switches at the block start.
   assert.deepEqual(sceneBetween(lit(90, kelvin(2200), 'Candle'), DAY, toProgress(0.9)), lit(225, kelvin(4270), 'Candle'));
   // Out of an off block there is no effect to keep: the lit end's.
   assert.deepEqual(sceneBetween(OFF, lit(90, kelvin(2200), 'Candle'), toProgress(0.5)), lit(46, kelvin(2200), 'Candle'));
 });
 
 test('spring and autumn clock changes keep block starts at local time', () => {
-  // Break: starts computed with a fixed offset drift by an hour across the change.
   const house = config(() => {}, {}, 'Europe/Stockholm');
   const since = (iso: string) => blockPosition(house, undefined, t(iso)).currentSince;
   // Spring: 2026-03-29, 02:00 CET becomes 03:00 CEST.
@@ -279,8 +259,7 @@ function pick(position: ReturnType<typeof blockPosition>): { current: Block; sin
 
 
 test("the bedtime alarm moves that evening's night to ten minutes after it", () => {
-  // Owner, 2026-12-04: the phone alarm goes off ten minutes before bedtime, and full night is bedtime exactly. Break:
-  // the alarm is ignored, night lands at the alarm itself, or the fade does not move with it.
+  // The phone alarm goes off ten minutes before bedtime, and full night is bedtime exactly.
   const house = config(() => {}, {}, 'UTC', t('2026-11-23T22:20:00Z'));
   assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
   const fading = blockPosition(house, roomA, t('2026-11-23T22:20:00Z'));
@@ -298,7 +277,6 @@ test('a bedtime alarm after midnight, up to 02:00, is the evening before', () =>
 });
 
 test('an alarm outside 21:00 to 02:00, or on another evening, leaves the night at its schedule time', () => {
-  // Break: a morning alarm, an early-evening one, or yesterday's moves tonight's night.
   for (const alarm of ['2026-11-23T20:59:00Z', '2026-11-24T02:01:00Z', '2026-11-24T06:30:00Z', '2026-11-22T22:00:00Z']) {
     const house = config(() => {}, {}, 'UTC', t(alarm));
     assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T23:30:00Z'))), { current: 'night', since: t('2026-11-23T23:00:00Z') }, alarm);
@@ -310,8 +288,6 @@ test('an alarm outside 21:00 to 02:00, or on another evening, leaves the night a
 });
 
 test('the bedtime alarm moves only its own room: the house and every other room keep their schedule night', () => {
-  // Owner, 2026-12-14: the bedtime alarm is like the wake light, for the bedroom alone. Break: the alarm moves the
-  // house's night, or another room's, as it did when it was one house-wide helper.
   const rooms = { [roomB]: plainRoom };
   const house = config(() => {}, rooms, 'UTC', t('2026-11-23T22:20:00Z'));
   assert.deepEqual(pick(blockPosition(house, roomA, t('2026-11-23T22:30:00Z'))), { current: 'night', since: t('2026-11-23T22:30:00Z') });
@@ -333,7 +309,7 @@ test('the bedtime alarm moves its room\'s own night timing too, with its own fad
 });
 
 test('the bedtime window is read in the local zone', () => {
-  // Break: the window is taken in UTC. Stockholm is UTC+1 in November.
+  // Stockholm is UTC+1 in November.
   const at = (alarm: string) => config(() => {}, {}, 'Europe/Stockholm', t(alarm));
   // 20:30 UTC is 21:30 local: inside, though outside in UTC.
   assert.equal(blockPosition(at('2026-11-23T20:30:00Z'), roomA, t('2026-11-23T21:00:00Z')).currentSince, t('2026-11-23T20:40:00Z'));
@@ -342,8 +318,6 @@ test('the bedtime window is read in the local zone', () => {
 });
 
 test('the bedtime alarm leaves a night already under way at 20:00, and one that would come before cosy', () => {
-  // Review r1. Break: a room's night begun before the alarm is read is undone, and cosy comes back until day; or a
-  // bedtime before a late cosy start puts cosy after the night, holding until day.
   const early: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(20, 0), weekendStart: toTimeOfDay(20, 0), fade: toMinutes(20) } } };
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: early } } };
   const house = config(() => {}, rooms, 'UTC', t('2026-11-23T23:00:00Z'));
@@ -354,8 +328,6 @@ test('the bedtime alarm leaves a night already under way at 20:00, and one that 
 });
 
 test('the 20:00 read is local time: a room night fading from 20:10 local is still moved', () => {
-  // Review r2. Break: the read is taken at 20:00 UTC, 21:00 in Stockholm, so a night fading from 20:10 local counts as
-  // under way and keeps its schedule time.
   const own: RoomBlock = { ...followsHouse, timing: { follows: 'own', own: { weekdayStart: toTimeOfDay(20, 30), weekendStart: toTimeOfDay(20, 30), fade: toMinutes(20) } } };
   const rooms = { [roomA]: { ...plainRoom, blocks: { ...plainRoom.blocks, night: own } } };
   const house = config(() => {}, rooms, 'Europe/Stockholm', t('2026-11-23T23:00:00Z'));
@@ -370,9 +342,8 @@ test('the bedtime alarm starts a night whose time is absent that day', () => {
 });
 
 test('the bedtime window takes both 02:00s on the night the clocks go back, and neither 02:30', () => {
-  // CodeRabbit r1. Break: the window ends at the first local 02:00, so an alarm at the second (one hour later) is
-  // dropped; or it ends at the second, so an alarm at the first 02:30 counts. Stockholm falls back 03:00 CEST to
-  // 02:00 CET on 2026-10-25: the first 02:00 is 00:00 UTC, the second 01:00 UTC. Saturday evening: weekend night 23:00.
+  // Stockholm falls back from 03:00 CEST to 02:00 CET on 2026-10-25: the first 02:00 is 00:00 UTC, the second 01:00
+  // UTC. Saturday evening: weekend night 23:00.
   const at = (alarm: string) => blockPosition(config(() => {}, {}, 'Europe/Stockholm', t(alarm)), roomA, t('2026-10-25T01:30:00Z')).currentSince;
   assert.equal(at('2026-10-25T00:00:00Z'), t('2026-10-25T00:10:00Z'), 'the first 02:00');
   assert.equal(at('2026-10-25T01:00:00Z'), t('2026-10-25T01:10:00Z'), 'the second 02:00');
@@ -380,18 +351,16 @@ test('the bedtime window takes both 02:00s on the night the clocks go back, and 
 });
 
 test('a block with no start that day reads nothing of its fade', () => {
-  // CodeRabbit r3. Break: the fade is converted before the start is looked at, so a fade too long to convert throws
-  // even for a block that does not start that day, which the merge base skipped.
+  // A fade too long to convert would throw if it were read.
   const house = config(blocks => { blocks.night.weekdayStart = undefined; blocks.night.weekendStart = undefined; blocks.night.fade = toMinutes(1e308); });
   assert.equal(blockPosition(house, undefined, t('2026-11-23T23:30:00Z')).current, 'cosy');
 });
 
-// Fade steps (owner, 2026-12-19): each group send is a Zigbee broadcast, and the coordinator refuses broadcasts past a
-// few in its window (status=BUSY), so a fade moves in five-minute steps the bulbs run themselves, each room at its own
-// offset so no two rooms step together, and each step aims at where the fade is at the step's end.
+// Fade steps: each group send is a Zigbee broadcast, and the coordinator refuses broadcasts past a few in its window
+// (status=BUSY), so a fade moves in five-minute steps the bulbs run themselves, each room at its own offset so no two
+// rooms step together, and each step aims at where the fade is at the step's end.
 
 test('a fade moves in five-minute steps, each aimed at its end', () => {
-  // Break: steps of another length, a step read at its start (the bulbs lag a step), or progress read at the look.
   const house = config();
   // The house steps on the five-minute grid: 06:40 to 06:45 is the first step of the 06:40 to 07:00 fade into day.
   assert.equal(FADE_STEP, 300);
@@ -401,7 +370,6 @@ test('a fade moves in five-minute steps, each aimed at its end', () => {
 });
 
 test('each room steps at its own offset', () => {
-  // Break: every room steps together, so a step is one burst of broadcasts across the house.
   const house = config(() => {}, { [roomA]: plainRoom, [roomB]: plainRoom });
   // The house, room A and room B step a third of a step apart: on the grid, 100 s after it and 200 s after it.
   const at = (room: RoomId | undefined) => blockPosition(house, room, t('2026-11-23T06:41:00Z')).fade;
@@ -414,14 +382,12 @@ test('each room steps at its own offset', () => {
 });
 
 test("a fade's last step ends at the block's start", () => {
-  // Break: the last step overshoots the start, or stops short of the next block's light.
   const house = config(() => {}, { [roomA]: plainRoom });
   // Room A's step from 06:57:30 would end at 07:02:30, past day's start: it ends at 07:00 instead, at the day light.
   assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T06:58:00Z')).fade, { into: 'day', progress: 1, until: t('2026-11-23T07:00:00Z') });
 });
 
 test('the wake fade moves in its room\'s steps, aimed at their ends', () => {
-  // Break: the wake fade keeps one-minute steps, or its last step runs past the wake fade's end.
   const waking: Room = { ...plainRoom, wakeLight: { at: t('2026-11-23T06:00:00Z'), fade: toMinutes(30) } };
   const house = config(() => {}, { [roomA]: waking });
   const stage = (iso: string) => wakeStage(waking, blockPosition(house, roomA, t(iso)), t(iso), house.timezone);
@@ -436,23 +402,19 @@ test('the wake fade moves in its room\'s steps, aimed at their ends', () => {
 });
 
 test('a fade starts for every room at its own start; only its steps are staggered', () => {
-  // Review r2: staggering a fade's start too released held lamps at the fade's start while the room did not yet fade,
-  // and squeezed short fades. Rooms on one timing enter a fade together, once per fade; their steps after the first
-  // fall apart. Break: a room's fade waits for its first step.
+  // A staggered start would release held lamps before the room fades, and squeeze short fades.
   const house = config(() => {}, { [roomA]: plainRoom, [roomB]: plainRoom });
   assert.deepEqual(blockPosition(house, roomA, t('2026-11-23T06:40:01Z')).fade, { into: 'day', progress: 1 - 1100 / 1200, until: t('2026-11-23T06:41:40Z') });
   assert.deepEqual(blockPosition(house, roomB, t('2026-11-23T06:40:01Z')).fade, { into: 'day', progress: 1 - 1000 / 1200, until: t('2026-11-23T06:43:20Z') });
 });
 
 test('a fade shorter than its room\'s offset keeps its whole length', () => {
-  // Break: a short fade is squeezed into what is left after the room's first step, or dropped.
   const house = config(blocks => { blocks.day.fade = toMinutes(1); }, { [roomA]: plainRoom, [roomB]: plainRoom });
   assert.deepEqual(blockPosition(house, roomB, t('2026-11-23T06:59:30Z')).fade, { into: 'day', progress: 1, until: t('2026-11-23T07:00:00Z') });
 });
 
 test("a look at a fade's start instant is inside the fade, and asks for the step's end", () => {
-  // Review r3 (pre-existing). Break: at the fade's start exactly there is no fade, and no next fade start either, so
-  // the next look is asked for at the block's start and the room skips its fade. The host's wake can land on it.
+  // The host's wake can land on the fade's start exactly.
   const house = config();
   assert.deepEqual(blockPosition(house, undefined, t('2026-11-23T06:40:00Z')).fade, { into: 'day', progress: 0.25, until: t('2026-11-23T06:45:00Z') });
   assert.ok(scheduleChanges(house, t('2026-11-23T06:40:00Z')).includes(t('2026-11-23T06:45:00Z')));

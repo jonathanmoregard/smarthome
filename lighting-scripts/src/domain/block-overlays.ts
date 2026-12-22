@@ -13,18 +13,14 @@ import type { Instant } from './types/time.ts';
 /** `since` is when the overlay was last set (stored `when`): what the next-block and after-age resets measure. */
 export type BlockOverlay = { block: Block; since: Instant };
 
-/** A block held over a room or the house: at most one each. */
 export type BlockOverlays = Partial<Record<RoomOrHouse, BlockOverlay>>;
 
-/** The dashboard's block selector: a block held over a room or the house. */
 export type BlockHeld = { kind: 'hold block'; over: RoomOrHouse; block: Block };
 
 /**
- * A block held over a room or the house, moved from `planOverrideBlock` and
- * `houseRooms` in `src/legacy/domain/state-store.ts`. Over the house it is
- * also held over each room a lamp or an on/off switch is in, the private rooms
- * left out. Each target already scheduled to the block has its hold cleared
- * instead.
+ * Over the house, the block is also held over each room a lamp or an on/off
+ * switch is in, private rooms left out. A target already scheduled to the
+ * block has its hold cleared instead.
  */
 export function holdBlock(overlays: BlockOverlays, config: Config, held: BlockHeld, now: Instant): BlockOverlays {
   const targets: RoomOrHouse[] = held.over === 'house' ? ['house', ...houseRooms(config)] : [held.over];
@@ -35,10 +31,7 @@ export function holdBlock(overlays: BlockOverlays, config: Config, held: BlockHe
   }
   return blocks;
 }
-/**
- * The rooms a hold over the house reaches: each room a lamp or an on/off
- * switch is in, once, leaving out the private ones and the ones the config does not hold.
- */
+/** Each once, leaving out the private rooms and those the config does not hold. */
 function houseRooms(config: Config): RoomId[] {
   const placed = [
     ...Object.values(config.lamps).map(lamp => lamp.room),

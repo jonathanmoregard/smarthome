@@ -13,7 +13,6 @@ import type { MqttTopic } from './ids.ts';
 import { ZIGBEE2MQTT_BASE } from './ids.ts';
 import { isObject } from './parse.ts';
 
-/** The topic Zigbee2MQTT publishes its bridge's events on. */
 export const BRIDGE_EVENT_TOPIC = `${ZIGBEE2MQTT_BASE}/bridge/event`;
 
 /**

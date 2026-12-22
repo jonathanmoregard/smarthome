@@ -111,9 +111,8 @@ in
       age.identityPaths = mkForce [ "${testAgenix}/id_ed25519" ];
       age.secrets.zigbee2mqtt-network-key.file =
         mkForce "${testAgenix}/zigbee2mqtt-network-key.age";
-      # The lighting port stays enabled: its clone cannot reach GitHub here,
-      # which is exactly the state every switch below must not count as a
-      # failed unit.
+      # The lighting port stays enabled: its clone cannot reach GitHub here, a
+      # state no switch below may count as a failed unit.
       age.secrets.lighting-port-ha-token.file =
         mkForce "${testAgenix}/lighting-port-ha-token.age";
       # Like the lighting port, the tunnel cannot reach Cloudflare here.
@@ -163,10 +162,9 @@ in
     }
 
     (mkIf (releaseState == "legacy") {
-      # Model the pre-cutover active topology: only the historical system
-      # timer name is enabled. Keep the standalone unit file defined but
-      # inactive to model an installed unit that systemd has never loaded.
-      # Recovery accepts either the historical or the standalone name.
+      # The legacy topology: only the nixos-deploy timer is enabled, and the
+      # system-deploy timer is defined but inactive, an installed unit systemd has
+      # never loaded. Recovery accepts either name.
       systemd.timers.system-deploy.wantedBy = mkForce [ ];
       systemd.timers.nixos-deploy = {
         wantedBy = [ "timers.target" ];

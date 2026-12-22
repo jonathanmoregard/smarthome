@@ -1,19 +1,8 @@
 /**
- * Home Assistant's inputs, read into messages (spec 5.1). `haInput` names
- * what a script or automation run is and reads its fields, once, into the
- * input's own types; `messages` reads the input into the Model's messages,
- * against the Model and the house as Home Assistant shows them at the input.
- *
- * Moved here from the old shells: the person-change detector's rules (a
- * user, a light call, not caused by a running script) from the lamp-change
- * automation, the remote presses from the gesture scripts, the range save's
- * checks from `decideRangeSave`, the dashboard's scripts and the override
- * event's operations from `ls_commit`, and the native controls from
- * `effects_set`.
- *
- * A field that cannot be read makes the run `unreadable`, and one the house
- * refuses (a store no lamp has, a room with no remote) raises a `ParseError`
- * in `messages`; either way the loop logs it and drops the input.
+ * Home Assistant's inputs, read into messages. A field that cannot be read
+ * makes the run `unreadable`, and one the house refuses (a store no lamp has, a
+ * room with no remote) raises a `ParseError` in `messages`; either way the loop
+ * logs it and drops the input.
  */
 import type { EffectName } from '../../domain/effect.ts';
 import type { BulbId, DashboardControlId, LampId, RemoteId, RoomId, SwitchId } from '../../domain/types/ids.ts';
@@ -51,16 +40,14 @@ import type { Model, Msg, OverlayRequest } from '../../domain/update.ts';
 import type { PresetButton, RemoteButton, RemoteCommand } from '../../domain/remote.ts';
 import type { RangeDefaults, RangeRule } from '../../domain/switches.ts';
 
-/** What happened in Home Assistant, as a script or automation run names it. Fields are read by `messages`. */
 export type HaInput =
   /** Home Assistant or the port started: everything is read again, and every parked bulb and switch is unparked. */
   | { kind: 'started' }
   /**
-   * A bulb announced itself on Zigbee2MQTT's bridge: it powered up, its wall power back, though its report may go on
-   * to on (Home Assistant never saw it unavailable). It is back on: sent its light, parked or not.
+   * A bulb announced itself on Zigbee2MQTT's bridge: its wall power came back, even if Home Assistant never saw it
+   * unavailable. It is sent its light, parked or not.
    */
   | { kind: 'bulb announced'; bulb: BulbId }
-  /** The minute's clock. */
   | { kind: 'tick' }
   /** A wake the loop asked for, or a render request: the clock at the instant. */
   | { kind: 'wake' }
@@ -89,16 +76,15 @@ export type HaInput =
    * (`effects_native_light_controls`).
    */
   | { kind: 'control set'; control: ControlNamed; value: ControlValue }
-  /** A profile store save (`ls_store`): the store, and what the save sets. */
+  /** A profile store save (`ls_store`). */
   | { kind: 'store saved'; store: EntityId; change: LampProfileChange }
   /** A run of ours with a field that cannot be read, and why: the loop logs it once and drops it, and the turn goes on. */
   | { kind: 'unreadable'; why: string };
 
 /**
- * A script or automation run Home Assistant's bridge forwards, read as an input: a dry run asks and changes nothing
- * (the bridge never forwards one; the old scripts answered it), and a name that is not one of ours is no input. A
- * room's own gesture script (`ls_remote_gesture_<room>`, `ls_remote_power_quiet_<room>`) is the shared one, bound to
- * that room's remote in the catalog; the mode's script and switch are the ones the catalog's mode names.
+ * A script or automation run Home Assistant's bridge forwards, read as an input: a dry run asks and changes nothing,
+ * and a name that is not one of ours is no input. A room's own gesture script (`ls_remote_gesture_<room>`,
+ * `ls_remote_power_quiet_<room>`) is the shared one, bound to that room's remote in the catalog.
  */
 export function scriptInput(script: string, args: JsonObject, catalog: Pick<Catalog, 'remotes' | 'mode'>): HaInput | 'dry run' | 'not ours' {
   if (args.dry_run === true) return 'dry run';
@@ -111,12 +97,7 @@ export function scriptInput(script: string, args: JsonObject, catalog: Pick<Cata
   return input === undefined ? 'not ours' : input;
 }
 
-/**
- * The input a script or automation run is, its fields read; undefined when the
- * name is not one of ours, and `unreadable` when a field cannot be read. Never
- * raises. The mode's script and switch are the ones `mode` names; a catalog
- * that names no mode has neither.
- */
+/** Never raises: a field that cannot be read gives `unreadable`. Undefined when the name is not one of ours. */
 export function haInput(script: string, args: JsonObject, mode: HouseMode | undefined): HaInput | undefined {
   try {
     return readInput(script, args, mode);
@@ -171,7 +152,6 @@ function remoteAutomation(kind: string | undefined, args: JsonObject, trigger: J
   return { kind: 'remote action', from: pressFrom(args.device_id, args.room, args.source), button };
 }
 
-/** The schedule engine's triggers: the minute, the start, a lamp back on, and the config helpers. */
 function scheduleEngine(trigger: JsonObject): HaInput {
   switch (trigger.id) {
     case 'tick': return { kind: 'tick' };
@@ -208,7 +188,6 @@ function remoteCommandOf(data: JsonObject): HaInput {
   return { kind: 'remote command', from: pressFrom(data.device_id, data.area, data.source), command };
 }
 
-/** An `ls_store` call: the store, and the fields it sets. */
 function storeSaved(data: JsonObject): HaInput {
   const store = toEntityId(requireString(data, 'store', 'ls_store'));
   const kelvin = typeof data.kelvin === 'number' ? data.kelvin : typeof data.mireds === 'number' && data.mireds > 0 ? 1_000_000 / data.mireds
@@ -225,11 +204,7 @@ function storeSaved(data: JsonObject): HaInput {
   };
 }
 
-/**
- * The messages an input sends, read against the Model and the house at `now`.
- * The clock is the loop's; these are the input's own. Raises a `ParseError`
- * for a field that cannot be read.
- */
+/** The clock's messages are the loop's; these are the input's own. Raises a `ParseError` for a field that cannot be read. */
 export function messages(input: HaInput, model: Model, now: Instant, house: HouseView): Msg[] {
   switch (input.kind) {
     case 'started': case 'tick': case 'wake': case 'reconnected': case 'helper changed': case 'state changed': return [];
@@ -247,9 +222,8 @@ export function messages(input: HaInput, model: Model, now: Instant, house: Hous
 }
 
 /**
- * A bulb's power-up, its announce, in a room switched off: a wall switch turned on, a person asking for light (owner,
- * 2026-12-19), so the room is switched on and shows its block's light. A room on, or a bulb in no room of the config,
- * sends none.
+ * A bulb's power-up in a room switched off is a wall switch turned on, a person asking for light, so the room is
+ * switched on and shows its block's light. A room already on, or a bulb in no room of the config, sends none.
  */
 function wallSwitchedOn(bulb: BulbId, model: Model, now: Instant): Msg[] {
   const room = entriesOf(model.config.lamps).find(([, lamp]) => lamp.bulbs.some(info => info.bulb === bulb))?.[1].room;
@@ -278,12 +252,10 @@ function texts(values: readonly JsonValue[]): string[] {
   return values.flatMap(value => typeof value === 'string' ? [value] : []);
 }
 
-/** An arrow, by the id its automation or gesture script gives it; none for any other id. */
 function arrowOf(id: JsonValue | undefined): RemoteButton | undefined {
   return id === 'up' || id === 'down' || id === 'left' || id === 'right' ? { kind: 'arrow', direction: id } : undefined;
 }
 
-/** A preset button, by the colour temperature move its payload reports; none for any other payload. */
 function presetOf(payload: JsonValue | undefined): RemoteButton | undefined {
   if (!isObject(payload) || payload.action !== 'color_temperature_move') return undefined;
   const mireds = payload.action_color_temperature;
@@ -295,10 +267,10 @@ function powerOf(on: boolean): Power {
 }
 
 /**
- * A dashboard control set (today's `effects_set`): on a lamp's profile row,
- * the profile saved for its block; on a live control, a control overlay on
- * the lamp, or on the room it covers whole, whose power switches the room.
- * The OFF of a lamp's control is its off hold, the ON the hold's end.
+ * A dashboard control set (`effects_set`): on a lamp's profile row, the
+ * profile saved for its block; on a live control, a control overlay on the
+ * lamp, or on the room it covers whole, whose power switches the room. The
+ * OFF of a lamp's control is its off hold, the ON the hold's end.
  */
 function controlSet(control: ControlNamed, value: ControlValue, model: Model, now: Instant, house: HouseView): Msg[] {
   const row = controlRow(control, house);
@@ -323,11 +295,9 @@ function roomReportsOn(model: Model, remote: RemoteId, house: HouseView): boolea
   return room !== undefined && reportsOn({ states: house.state }, model.config, model.switchRanges, room);
 }
 
-/** The `ls_override` event's operations the Model holds: clear all, a room's power, records set or cleared, a switch's range, the range defaults. */
 export type OverlayEvent =
   | { op: 'clear all' }
   | { op: 'room power'; room: RoomId; power: Power }
-  /** Records set: the mode on, or a block held. */
   | { op: 'set'; records: readonly ({ kind: 'mode' } | HeldBlock)[] }
   /** Records cleared; `mode`, the mode's among them. */
   | { op: 'clear'; mode: boolean }
@@ -337,7 +307,6 @@ export type OverlayEvent =
 /** The remote automations, by the kind their name ends in: the center button, the arrows, the preset buttons. */
 const REMOTE_AUTOMATION = /^automation\.(?:.*_)?remote_(center|directions|preset)(?:_arrows)?$/;
 
-/** The override event's operations, as messages. */
 function overlayEvent(event: OverlayEvent, model: Model, now: Instant, house: HouseView): Msg[] {
   switch (event.op) {
     case 'clear all': return [{ kind: 'overlayRequested', request: { kind: 'clear all' }, at: now }];
@@ -351,11 +320,9 @@ function overlayEvent(event: OverlayEvent, model: Model, now: Instant, house: Ho
 }
 
 /**
- * The override event's operations the Model holds, read: clear all, a room's
- * power, a block held, the mode on or off, a switch's range and the range
- * defaults. Other operations, and a set's other records (a lamp's channels, a
- * remote's records), are not read here: they raise, so the input is logged
- * once and dropped.
+ * The override event's operations the Model holds. Other operations, and a
+ * set's other records (a lamp's channels, a remote's records), raise, so the
+ * input is logged once and dropped.
  */
 function overlayEventOf(data: JsonObject, mode: HouseMode | undefined): OverlayEvent {
   switch (data.op) {
@@ -379,7 +346,6 @@ function overlayEventOf(data: JsonObject, mode: HouseMode | undefined): OverlayE
   }
 }
 
-/** The override event's range defaults: both ranges, each a valid pair of percents. */
 function rangeDefaults(ranges: JsonObject): RangeDefaults {
   const pair = (name: 'bright' | 'cosy'): PercentRange => {
     const ends = ranges[name];
@@ -390,7 +356,6 @@ function rangeDefaults(ranges: JsonObject): RangeDefaults {
   return { bright: pair('bright'), cosy: pair('cosy') };
 }
 
-/** A block held over a room or the house, as the Model is asked to hold it. */
 type HeldBlock = Extract<OverlayRequest, { kind: 'hold block' }>;
 
 function heldBlock(scope: string, block: JsonValue | undefined): HeldBlock {
@@ -403,7 +368,6 @@ function blockOf(value: JsonValue | undefined): Block {
   return block;
 }
 
-/** The dashboard's scripts: hold a block, clear every overlay, save a switch's range, toggle the mode. */
 export type DashboardScript = HeldBlock | { kind: 'clear overlays' } | { kind: 'toggle mode' } | { kind: 'save range'; save: RangeSave };
 
 function dashboardScript(script: DashboardScript, model: Model, now: Instant, house: HouseView): Msg[] {
@@ -422,7 +386,6 @@ function dashboardScript(script: DashboardScript, model: Model, now: Instant, ho
  */
 export type RangeSave = { entity: EntityId | undefined; profile: RangeProfile | undefined; minimum: RangeEnd; maximum: RangeEnd };
 
-/** A range save, as the dashboard and the override event give it: the profile absent is bright; an end not given keeps the saved one. */
 function rangeSaveOf(entity: string | undefined, profile: JsonValue | undefined, minimum: JsonValue | undefined,
   maximum: JsonValue | undefined): RangeSave {
   return {
@@ -432,10 +395,7 @@ function rangeSaveOf(entity: string | undefined, profile: JsonValue | undefined,
   };
 }
 
-/**
- * A switch's range save, refused first for a plant light, which takes no range (spec 3.7.4: one kind per plug), then
- * by today's checks (`rangeRule`).
- */
+/** A switch's range save; a plant light is refused, as it takes no range (one kind per plug). */
 function rangeSaved(save: RangeSave, model: Model, now: Instant, house: HouseView): Msg[] {
   if (save.entity === undefined) throw new ParseError(NOT_PHYSICAL);
   const entity = save.entity, domain = entity.split('.')[0];
@@ -455,13 +415,6 @@ function rangeSaved(save: RangeSave, model: Model, now: Instant, house: HouseVie
   return [{ kind: 'rangeSaved', switch: toSwitchId(entity), rule, room, at: now }];
 }
 
-/**
- * A switch's range rule saved, after today's checks (`decideRangeSave`): a
- * physical switch or on/off-only light with a device, in a room, and a rule
- * that is bright, cosy, or an own range in order inside 0..100. A missing
- * own-range end keeps the saved one. A save that fails a check raises.
- */
-/** Today's refusal of a range save that names no physical switch or on/off lamp. */
 const NOT_PHYSICAL = 'Choose a physical on/off lamp or smart plug.';
 
 function rangeRule(profile: RangeProfile | undefined, entity: EntityId, minimum: RangeEnd, maximum: RangeEnd, house: HouseView): RangeRule {
@@ -480,13 +433,11 @@ const RANGE_PROFILES: readonly RangeProfile[] = ['bright', 'cosy', 'custom'];
 /** An Own Range end as a save gives it: a number; `saved`, none given, so the switch's saved end is kept; or not a number, refused. */
 type RangeEnd = number | 'saved' | 'not a number';
 
-/** An end given: a number is itself; text or a boolean is no number; anything else (absent, null, a list) gives none. */
 function rangeEnd(value: JsonValue | undefined): RangeEnd {
   if (typeof value === 'number') return value;
   return typeof value === 'string' || typeof value === 'boolean' ? 'not a number' : 'saved';
 }
 
-/** An end as Own Range reads it: the saved end when none was given; no number refuses the range. */
 function endOf(end: RangeEnd, saved: RangeBound): RangeBound {
   return end === 'saved' ? saved : end === 'not a number' ? undefined : end;
 }
@@ -551,20 +502,17 @@ function requestedEffect(value: JsonValue | undefined): RequestedEffect | undefi
   return value.toLowerCase() === 'candle' ? { kind: 'candle' } : { kind: 'normal' };
 }
 
-/** What a light call asks for: off, on with the brightness, the colour (as the call holds it) and the effect it names, or a toggle. */
 type CallLight =
   | { power: 'off' }
   | { power: 'on'; brightness: RequestedBrightness | undefined; colour: CallColour | undefined; effect: RequestedEffect | undefined }
   | { power: 'toggle' };
 
-/** Where a press or a command comes from, as far as its run names it: the remote's device, the room, the remote's source. */
 export type PressFrom = { device: RemoteId | undefined; room: RoomId | undefined; source: RemoteSource | undefined };
 
-/** The preset buttons, coolest first, by the colour temperature (in mireds) each sends: today's `presets` table. */
+/** The preset buttons, coolest first, by the colour temperature (in mireds) each sends. */
 const PRESETS: ReadonlyArray<readonly [number, PresetButton]> = [[200, 'coolest'], [285, 'cool'], [370, 'neutral'], [454, 'warm'],
   [588, 'warmest']];
 
-/** Where a press is from, as its run names it; empty text names nothing. */
 function pressFrom(device: JsonValue | undefined, room: JsonValue | undefined, source: JsonValue | undefined): PressFrom {
   const named = (value: JsonValue | undefined) => optionalText(value);
   const [remote, area, text] = [named(device), named(room), named(source)];
@@ -594,7 +542,6 @@ function pressSource(text: string | undefined): RemoteSource | undefined {
   }
 }
 
-/** A dashboard control, as its set names it: by its row's source, or by its set topic's alias. */
 export type ControlNamed = { kind: 'row'; source: DashboardControlId } | { kind: 'topic'; alias: string };
 
 /** The catalog's row a control set names: by its source, or by the alias in its power topic. */
@@ -603,10 +550,8 @@ function controlRow(control: ControlNamed, house: HouseView): UiRow | undefined 
     : candidate.topics.power?.split('/')[3] === control.alias);
 }
 
-/** The commands a room's remote sends (`ls_remote_command`). */
 const COMMANDS: readonly RemoteCommand[] = ['up', 'down', 'left', 'right', 'toggle', 'reset', 'mode'];
 
-/** A control's set value, read by the attribute it sets. */
 export type ControlValue =
   | { attribute: 'power'; power: Power }
   | { attribute: 'brightness'; brightness: Brightness }
@@ -624,7 +569,6 @@ function controlLight(value: ControlValue): ControlLight {
   }
 }
 
-/** A control's set value, read as text (as the old scripts' templates read it) by the attribute it sets. */
 function controlValue(attribute: string, value: JsonValue | undefined): ControlValue {
   const text = jinjaString(value === undefined ? null : value);
   switch (attribute) {
@@ -666,10 +610,8 @@ function rgbColour(text: string): Colour {
   return { kind: 'rgb', rgb: { red, green, blue } };
 }
 
-/** A store save (today's `ls_store`): the profile or block light the store is, and the fields it sets. */
 export type StoreSave = { target: StoreTarget; change: LampProfileChange };
 
-/** A store save, its store read against the config and its name. Raises a `ParseError` for a store that is neither. */
 function storeSaveOf(store: EntityId, change: LampProfileChange, model: Model): StoreSave {
   const profile = profileStoreOf(store, model), light = profile === undefined ? blockLightOf(store) : undefined;
   const target: StoreTarget | undefined = profile ?? (light === undefined ? undefined : { kind: 'block light', ...light });
@@ -694,7 +636,6 @@ function profileSaved(save: StoreSave, now: Instant): Msg[] {
 /** What a store is: a lamp's or a plug's profile for a block, or the house's or a room's light for a block. */
 export type StoreTarget = ProfileStore | ({ kind: 'block light' } & BlockLight);
 
-/** A store that is a profile: a lamp's or a plug's, for a block. */
 export type ProfileStore = { kind: 'lamp'; lamp: LampId; block: Block } | { kind: 'switch'; switch: SwitchId; block: Block };
 
 /** The lamp or plug of the config and the block a store is the profile of: `input_text.ls_lamp_<object>_<block>`. */
@@ -719,13 +660,12 @@ export type OwnCalls = { contexts: readonly string[]; failed: readonly ServiceCa
 /**
  * The all-off control read against `held`, whether the Model held all off before this turn's clock: the control
  * showing off while held hands the plant lights back; showing on while not held sets all off, when it is a person's
- * new switch-on. A control that holds no power (unavailable, unknown, or none in Home Assistant) says nothing, so a hold
- * the sensor keeps is never cleared by a control Home Assistant has yet to load.
+ * new switch-on. A control that holds no power (unavailable, unknown, or missing) says nothing, so a hold is never
+ * cleared by a control Home Assistant has yet to load.
  *
- * An on is a new switch-on when an all off set when it was switched on (Home Assistant's `last_changed`; none, now)
- * still holds: one switched on before the start that released it is the port's own off to the control not yet
- * landed (still on its way, refused until parked, or lost in a restart), and no person's choice. Read before the clock,
- * `held` keeps the turn whose clock releases the hold from reading the control at all.
+ * An on is a new switch-on when an all off set at its `last_changed` (now, if none) would still hold. One switched on
+ * before the start that released the hold is the port's own off not yet landed, not a person's choice. `held` is read
+ * before the clock, so the turn whose clock releases the hold does not read the control at all.
  */
 export function plantsAllOffMessages(house: HouseView, held: boolean, config: Config, now: Instant): Msg[] {
   const shown = plantsAllOffShown(house);
@@ -735,7 +675,6 @@ export function plantsAllOffMessages(house: HouseView, held: boolean, config: Co
   return allOffHolds(config, stamp === undefined ? now : toInstant(stamp), now) ? [{ kind: 'plantsAllOffSet', on: true, at: now }] : [];
 }
 
-/** The power the all-off control shows; none when it holds no power. */
 export function plantsAllOffShown(house: HouseView): Power | undefined {
   const shown = house.state[PLANTS_ALL_OFF]?.state;
   return shown === 'on' || shown === 'off' ? shown : undefined;
@@ -783,7 +722,6 @@ function mayEchoAs(call: ServiceCall, script: string, mode: HouseMode | undefine
   return mode !== undefined && script === mode.switched && entity === mode.mirror;
 }
 
-/** The context id of the change that triggered a bridge run: its new state's, or its event's; none when it carries none. */
 function echoContext(args: JsonObject): string | undefined {
   const trigger = object(args.trigger);
   const context = object(object(trigger.to_state).context).id ?? object(object(trigger.event).context).id;
@@ -792,7 +730,7 @@ function echoContext(args: JsonObject): string | undefined {
 
 /**
  * What the reconciler saw change with no send of ours to explain it, as messages: a switch that changed is its own
- * button pressed (owner, 2026-11-22: an override). A bulb back on is the reconciler's own business, no message.
+ * button pressed, an override. A bulb back on is the reconciler's own business, no message.
  */
 export function unexplainedMessages(found: readonly Unexplained[], now: Instant): Msg[] {
   return found.flatMap((change): Msg[] => change.kind === 'switch pressed'
@@ -810,7 +748,6 @@ export function storeSaveIn(input: HaInput, house: HouseView, model: Model): Sto
   return row === undefined || row.store === undefined ? undefined : storeSaveOf(toEntityId(row.store), profileChange(input.value), model);
 }
 
-/** A power by the text the wire names it with, `on` for on and `off` for off; any other value is not a power. */
 function powerNamed(value: JsonValue | undefined, on: string, off: string, context: string): Power {
   if (value === on) return 'on';
   if (value === off) return 'off';

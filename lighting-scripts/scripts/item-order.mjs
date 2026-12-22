@@ -1,57 +1,33 @@
 // Guard: source files read top to bottom, types first, then functions in call
-// order (PR #39 review, comment 4657187381). The TypeScript twin of klaffat's
-// `crates/klaffat-app/tests/item_order_lint.rs` (the "stepdown rule").
+// order (the "stepdown rule"). Each scope is judged on its own: a file, and
+// each class body.
 //
-// Each scope is judged on its own: a file, and each class body.
-//
-// 1. Types first, each with its own code. A type declaration (interface, type
-//    alias, class) is followed by the functions it owns, then by their
-//    helpers, before the next type starts. All type groups come before the
-//    remaining free functions.
-//    - A function is owned by a file-local type T when T is the only
-//      file-local type its written signature names (parameters, type
-//      parameters, return type). Two or more, or none: the function is free.
-//    - A class also owns its body (its methods), which is a scope of its own.
-//    - A helper is a free function only the group's code (the class body, the
-//      owned functions, other helpers) calls.
-//    - Within a group, rules 2 to 4 order the owned functions as they order a
-//      class's methods; only the group's own code counts as their caller, as
-//      the Rust lint does not see `Type::m` from module scope.
+// 1. Types first, each with its own code: a type declaration (interface, type
+//    alias, class) is followed by the functions it owns, then their helpers,
+//    before the next type starts. All type groups come before the free
+//    functions. A function is owned by file-local type T when T is the only
+//    file-local type its written signature names. A class also owns its
+//    methods. A helper is a free function only the group's code calls. Within a
+//    group, rules 2 to 4 apply with only the group's own code as caller.
 // 2. Callee below a caller: a function called from the same scope sits below
 //    at least one of its callers.
 // 3. A single-use helper sits inside its caller's block: if a function has
-//    exactly one caller of its own kind (free, owned by the same type, or
-//    helper of the same type), everything between the two is something that
-//    caller calls.
+//    exactly one caller of its own kind, everything between the two is
+//    something that caller calls.
 // 4. Public entry points first: among the functions nothing in the scope
-//    calls, the public ones come before the private ones. Public is `export`
-//    (with `export { x }` lists and default exports); in a class, not
-//    `private`, `protected` or `#`. A constructor is public.
-// 5. Tables after their types: a fixed item sits below the definition of
-//    every file-local type it names. A type derived from a value
-//    (`type Block = (typeof BLOCKS)[number]`) is pinned: it never moves, and
-//    sits below every const it reads.
-//
-// Calls are resolved with the checker's symbols, one file at a time, so
-// shadowing is handled: `f(..)`, a function passed as a value (`xs.map(f)`,
-// `{ f }`), `this.m(..)`, `this.m` and `C.m(..)`. Type positions are not
-// calls. Recursion and call cycles are ignored.
+//    calls, the public ones (`export`; in a class, not `private`, `protected`
+//    or `#`) come before the private ones.
+// 5. Tables after their types: a fixed item sits below every file-local type
+//    it names. A type derived from a value (`type Block = (typeof BLOCKS)[number]`)
+//    is pinned: it never moves, and sits below every const it reads.
 //
 // Fixed items never move: imports, `export` lists, top-level `const`/`let`
-// and statements, and in a class its properties. A fixed item whose value is
-// a function (`const f = () => g()`, an arrow class property) is a caller;
-// other fixed items, tables included, are not.
+// and statements, and class properties. One whose value is a function is a
+// caller. Recursion and call cycles are ignored.
 //
-// `--fix` (`npm run fix:item-order`) rewrites each scope that breaks rules 1
-// to 4 into the canonical order: type groups in their current order (the
-// type, its owned functions depth first from the public ones, then its
-// helpers), then a depth-first walk from the public roots, then the private
-// roots. Fixed items keep their slots; items move as whole lines with their
-// comments. A scope that already passes is left alone. A rewrite is kept only
-// if the scope then passes and the checker reports no new "used before its
-// declaration" error, so a class never moves below a statement that uses it
-// at load time. Otherwise, and for rule 5, the scope is reported to be fixed
-// by hand.
+// `--fix` (`npm run fix:item-order`) rewrites each scope that breaks rules 1 to
+// 4, and keeps a rewrite only if the scope then passes and the checker reports
+// no new "used before its declaration" error.
 //
 // Usage: node scripts/item-order.mjs [--root <dir>] [--fix] [--owners <file>]
 // Reads `src/**/*.ts` and `scripts/*.mjs` under the root, skipping fixtures.
@@ -61,11 +37,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { option, ts } from './ts-project.mjs';
 
-/**
- * Checker codes for reading a value before its declaration ran: a
- * block-scoped variable, a class, an enum, and a class property read before
- * its initialiser.
- */
+/** Checker codes for reading a block-scoped variable, class, enum or class property before its declaration ran. */
 const LOAD_ORDER = new Set([2448, 2449, 2450, 2729]);
 
 /** One file alone: every name the rules resolve is declared in it, so neither imports nor the standard library are loaded. */
@@ -129,7 +101,6 @@ export function scan(name, text) {
   return scopes;
 }
 
-/** A program over one in-memory file, for its checker. */
 function compile(name, text) {
   const fileName = `/${name}`;
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.ESNext, true);
@@ -361,7 +332,6 @@ function judged(name, opensAfter, units) {
   };
 }
 
-/** Call-graph facts the rules and the canonical order share. */
 function callGraph(units) {
   const callers = units.map(() => []);
   units.forEach((unit, at) => {
@@ -382,8 +352,7 @@ function callGraph(units) {
   // The functions `at` calls and that call it back, itself included: one call cycle.
   const cycle = at => units.flatMap((_, member) => member === at || (reach[at].has(member) && reach[member].has(at)) ? [member] : []);
   const outerCallers = at => callersOf(at).filter(caller => !reach[at].has(caller));
-  // A free function stays a root when only types, owned functions or fixed items call it, as a Rust
-  // function called only from `impl` blocks does.
+  // A free function stays a root when only types, owned functions or fixed items call it.
   const blocks = (caller, at) => units[caller].kind === 'fn' && (region(at) === 'owned' || region(caller) !== 'owned');
   // A root: nothing outside its call cycle calls it or any function of the cycle.
   const isRoot = at => units[at].kind === 'fn' && region(at) !== 'helper'

@@ -131,8 +131,7 @@ all_trusted_keys=$(IFS=' '; printf '%s' "${trusted_keys[*]}")
 [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || usage
 [[ "$interval" =~ ^[1-9][0-9]*$ ]] || usage
 [[ "$attempts" =~ ^(0|[1-9][0-9]*)$ ]] || usage
-# Bound user-controlled arithmetic to keep deadline calculations within the
-# range supported by every Bash/NixOS target this helper runs on.
+# Bounded so the deadline arithmetic stays within Bash's integer range.
 [ "${#timeout}" -le 10 ] || usage
 [ "${#interval}" -le 10 ] || usage
 [ "${#attempts}" -le 10 ] || usage
@@ -164,10 +163,10 @@ for path in "${paths[@]}"; do
   is_store_path "$path" || usage
 done
 
-# Render metadata captured from either the local store or the primary cache
-# into an immutable file-cache view. Deliberately omit CA metadata: every path
-# in these snapshots must prove an actual signature from the supplied keys,
-# even when Nix would otherwise trust content-addressed or locally-built data.
+# Render metadata from the local store or the primary cache into an immutable
+# file-cache view, without CA metadata: every path must prove a signature from
+# the supplied keys, even where Nix would trust content-addressed or locally
+# built data.
 render_metadata_snapshot() {
   local target_dir=$1 snapshot_entries path_encoded nar_hash_encoded nar_size
   local references_encoded signatures_encoded source_path nar_hash store_name
@@ -280,8 +279,8 @@ while true; do
   remaining_duration=$(milliseconds_as_duration "$remaining_ms")
 
   # A cache request can stall inside its transport. Hydration is read-only, so
-  # kill the entire copy process group at the remaining hard deadline without
-  # allowing a TERM grace period beyond the total budget.
+  # the whole copy process group is killed at the hard deadline, with no TERM
+  # grace period beyond the budget.
   copy_status=0
   copy_diagnostics=$(timeout \
     --signal=KILL \
@@ -327,12 +326,10 @@ while true; do
   sleep "$sleep_duration"
 done
 
-# `nix copy` skips paths already present in the local store. That is normally
-# desirable, but it also means a bootstrap generation built locally can keep
-# unsigned local metadata even when the cache has the pinned signature. Import
-# the cache's signatures for the exact closure before verifying it; arbitrary
-# signatures are harmless here because verification below accepts only the
-# configured key.
+# `nix copy` skips paths already in the local store, so a locally built
+# bootstrap generation keeps unsigned local metadata even when the cache has
+# the pinned signature. Importing the cache's signatures first is harmless:
+# verification accepts only the configured key.
 current_ms=$(monotonic_milliseconds) || die 'Linux monotonic clock is unavailable or malformed'
 elapsed_ms=$((current_ms - started_at_ms))
 [ "$elapsed_ms" -ge 0 ] || die 'Linux monotonic clock moved backwards'
@@ -438,11 +435,9 @@ case "$verify_diagnostics" in
 esac
 [ "$verify_status" -eq 0 ] || die 'release closure signature verification failed'
 
-# Capture one primary-cache view for the requested release roots. That exact
-# JSON is rendered into a private immutable file-cache snapshot for signature
-# verification and reused for the local metadata comparison. Never make a
-# second source request after the trust decision: doing so would compare
-# metadata that was not verified.
+# One primary-cache view of the release roots is both verified, as a private
+# file-cache snapshot, and compared with the local metadata. No second request
+# after the trust decision: it would compare metadata that was not verified.
 source_metadata=$(deadline_run 'release cache metadata query' nix path-info --refresh --store "$primary_source_url" --json "${paths[@]}") || \
   die 'could not read release cache metadata'
 for path in "${paths[@]}"; do

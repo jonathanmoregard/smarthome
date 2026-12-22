@@ -123,9 +123,8 @@ class Stage:
             for directory in LEGACY.iterdir():
                 if directory.is_dir():
                     rewritten = rewritten.replace('/tmp/' + directory.name, str(self.path / directory.name))
-            # The native tests' only remaining machine-specific path is their
-            # dependency closure. An empty Python file is its portable equivalent;
-            # installed packages are already on sys.path in a normal virtualenv.
+            # The native tests' one machine-specific path is their dependency closure. An empty Python file
+            # stands in for it; installed packages are already on sys.path in a normal virtualenv.
             wrapper_path = str(wrapper) if wrapper else ''
             if wrapper is None:
                 empty = self.path / 'installed-dependencies.py'

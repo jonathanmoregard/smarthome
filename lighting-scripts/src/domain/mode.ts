@@ -10,10 +10,9 @@ import { colourChannelOrThrow } from './types/range.ts';
 import type { Block } from './types/schedule.ts';
 import type { Instant } from './types/time.ts';
 
-/** The mode overlay: one colour on every lamp outside private rooms and outside the night block. */
 export type ModeOverlay = { active: false } | { active: true; since: Instant };
 
-/** The mode overlay switched on or off (today's mode switch); switching it on again keeps when it started. */
+/** Switching it on again keeps when it started. */
 export function modeSet(mode: ModeOverlay, on: boolean, now: Instant): ModeOverlay {
   if (on === mode.active) return mode;
   return on ? { active: true, since: now } : { active: false };
@@ -31,15 +30,12 @@ export function modeOver(mode: ModeOverlay, config: Config, room: RoomId | undef
   return released(mode.since) ? 'released' : 'applies';
 }
 
-/** The dashboard's mode switch, switched on or off. */
 export type ModeToggled = { kind: 'modeToggled'; on: boolean; at: Instant };
 
-/** The colour the mode overlay shows on a lamp it reaches, in the block the lamp is in: its own, except at night. */
 export function modeColour(applies: boolean, block: Block): Colour | undefined {
   return applies && block !== 'night' ? MODE_COLOUR : undefined;
 }
 
-/** The mode overlay's colour: today's 255, 105, 180. */
 export const MODE_COLOUR: Colour = {
   kind: 'rgb', rgb: { red: colourChannelOrThrow(255), green: colourChannelOrThrow(105), blue: colourChannelOrThrow(180) },
 };

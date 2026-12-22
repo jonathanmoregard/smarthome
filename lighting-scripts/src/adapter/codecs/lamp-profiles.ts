@@ -1,15 +1,10 @@
 /**
- * The lamp profile codec: a lamp's saved light for one block, the JSON text
- * `ls_store` keeps in `input_text.ls_lamp_<lamp>_<block>` (`on`, `own`, `b`,
- * `m` with `k` or `h`/`s`, `effect`, `effect_channels`), read as `ls_base`
- * reads it.
- *
- * A person edits the store from the dashboard, so garbage recovers to a named
- * default and never raises (2026-11-21). The store keeps its light while the
- * lamp follows its room or is off, and so does the profile. Writing keeps the
- * stored text exactly when the profile did not change, and otherwise sets only
- * the fields the profile changed over the stored ones, as `ls_store` does: the
- * old scripts still read these stores for the rooms they drive.
+ * A lamp's saved light for one block: the JSON text `ls_store` keeps in
+ * `input_text.ls_lamp_<lamp>_<block>`, read as `ls_base` reads it. A person
+ * edits the store from the dashboard, so garbage recovers to a named default
+ * and never raises. Writing keeps the stored text exactly when the profile did
+ * not change, and otherwise sets only the changed fields, as `ls_store` does:
+ * the old scripts still read these stores.
  */
 import type { EffectName } from '../../domain/effect.ts';
 import type { Colour, RGB } from '../../domain/types/light.ts';
@@ -19,7 +14,7 @@ import { toBrightness, toColourChannel, toKelvin } from './ids.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { LampProfile, LitLight, OwnLight } from '../../domain/profiles.ts';
 
-/** A lit store with no `b`: today's `pr.get('b', 255)`. */
+/** A lit store with no `b` (`pr.get('b', 255)`). */
 const FULL = 255;
 
 /** A store that is not JSON or not a mapping: the lamp follows its room, and owns the light a store with no fields reads as. */
@@ -29,13 +24,8 @@ export const FOLLOWS_ROOM: LampProfile = {
 
 /** What `ls_store` saves as an effect's channels: the catalog's, which name none for the normal light. */
 const EFFECT_CHANNELS: Record<EffectName, readonly string[]> = { Candle: ['brightness', 'color'], Normal: [] };
-/** The effect names the store saves. */
 const STORED_EFFECT: Record<EffectName, string> = { Candle: 'Candle', Normal: 'Normal light' };
 
-/**
- * The store's text with this profile written in: the found text when the
- * profile did not change; otherwise the found fields with the changed ones set.
- */
 export function encodeLampProfile(profile: LampProfile, foundText: string): string {
   const before = decodeLampProfile(foundText);
   if (isDeepStrictEqual(before, profile)) return foundText;
@@ -60,7 +50,6 @@ function releasedChannels(found: JsonObject, brightness: boolean, colour: boolea
   return channels.filter(channel => !(brightness && channel === 'brightness') && !(colour && channel === 'color'));
 }
 
-/** The lit light an own light shows or remembers. */
 function litOf(own: OwnLight): LitLight {
   return own.power === 'on' ? own.light : own.remembered;
 }
@@ -72,7 +61,6 @@ export function decodeLampProfile(storeText: string): LampProfile {
   return { follows: jinjaTruthy(store['own']) ? 'own' : 'room', own: storedLight(store) };
 }
 
-/** The store as a mapping; none when it is not JSON or not a mapping. */
 export function storeOf(text: string): JsonObject | undefined {
   let parsed: JsonValue;
   try { parsed = JSON.parse(text) as JsonValue; } catch { return undefined; }

@@ -8,9 +8,9 @@ work=$(mktemp -d)
 stubs=$work/bin
 mkdir -p "$stubs"
 
-# The stubs get the interpreter found at run time, not /usr/bin/env: a Nix build
-# sandbox has no /usr/bin/env, so an env shebang leaves every stub unexecutable
-# and the script under test silently takes its "cannot observe anything" paths.
+# Stubs get the bash found at run time: a Nix build sandbox has no
+# /usr/bin/env, and unexecutable stubs would send the script down its
+# "cannot observe anything" paths.
 bash_path=$(command -v bash)
 emit_stub() {
   printf '#!%s\n' "$bash_path" > "$1"
@@ -30,8 +30,7 @@ case "$1" in
     exit 3
     ;;
   show)
-    # Per unit: the script asks about two of them and they are in unrelated
-    # states. A deploy in flight is "activating" while the watched unit is
+    # Per unit: a deploy in flight is "activating" while the watched unit is
     # whatever the scenario says.
     case "$last" in
       system-deploy.service) printf '%s\n' "${DEPLOY_STATE:-inactive}" ;;
@@ -134,16 +133,9 @@ check "restart requested despite an online payload" \
   "reset-failed zigbee2mqtt.service;restart zigbee2mqtt.service;" "$(actions "$state")"
 
 printf '\n8. a deploy in progress is never fought\n'
-# system-deploy.service is Type=oneshot with no RemainAfterExit, so while its
-# ExecStart runs systemd reports ActiveState=activating and `systemctl is-active`
-# exits non-zero. This scenario used to model the running deploy as is-active=
-# active, which is a state systemd never puts it in, so a stand-down that could
-# never fire looked tested. The states below are the whole "job in flight"
-# class, so the check cannot pass by matching one literal string.
-#
-# Asserted after every tick, not once at the end: `tick` truncates the action
-# log, so a trailing check alone sees only the last tick and would miss a
-# restart fired on tick 2 -- which is exactly what a broken stand-down does.
+# system-deploy.service is a oneshot without RemainAfterExit, so it is
+# "activating" while it runs; the loop covers the whole in-flight class.
+# Asserted after every tick, since tick truncates the action log.
 for deploy_state in activating active deactivating reloading; do
   state=$(new_state)
   for tick_number in 1 2 3; do
@@ -186,8 +178,8 @@ done
 check "no action while activating" "" "$(actions "$state")"
 
 printf '\n13. a blind tick clears the streak rather than carrying it\n'
-#  Otherwise one real failure plus one unobservable period would be enough to
-#  act, which is the thing the two-tick rule exists to prevent.
+# Otherwise one real failure plus one unobservable period would be enough to
+# act, which the two-tick rule exists to prevent.
 state=$(new_state)
 ACTIVE_UNITS="mosquitto.service" UNIT_STATE=active BRIDGE_PAYLOAD=offline tick "$state"
 check "streak at one" "1" "$(counter x "$state")"

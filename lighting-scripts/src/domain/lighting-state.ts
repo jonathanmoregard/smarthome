@@ -1,25 +1,8 @@
 /**
  * The lighting state: what every lamp and switch should show at an instant,
- * derived from the Model. It is the schedule with every overlay over it.
- *
- * This is the combine step. Each concept gives its part for a lamp or a room:
- * the block a hold chose and the remote's steps (`./remote.ts`), the lamp
- * overlays' parts (`./lamp-overlays.ts`), the mode overlay's colour
- * (`./mode.ts`), room power (`./room-power.ts`), a lamp's own light in a block
- * (`./profiles.ts`), whether each switch is on (`./switches.ts`) and what the
- * next-block reset has released (`./overlay-resets.ts`). The schedule
- * (`./schedule.ts`) gives a room's stage and its light, and the colour a lamp
- * falls back to. Here the parts are folded over the schedule's light in the
- * order each was set.
- *
- * Moved from `scheduledBase` in `src/legacy/domain/schedule.ts`: the block a
- * lamp is in, the next-block reset and the fade out of a held light, and a
- * lamp's profile against its room's light. Also moved from `resolveEffects`
- * and the candle rule in `src/legacy/domain/resolution.ts`: brightness and
- * colour taken part by part, in the order each part was set; the remote's
- * steps on the blend; the mode overlay; and room power. The candle shows the
- * warm end, as today's candle does when it starts (`transport.ts`), unless a
- * newer colour says otherwise.
+ * derived from the Model as the schedule with every overlay over it. Each
+ * concept module gives its part for a lamp or a room; here the parts fold over
+ * the schedule's light in the order each was set.
  */
 import { roundEven } from './blend.ts';
 import type { Config } from './config.ts';
@@ -49,14 +32,12 @@ import { brightnessOrThrow, levelOrThrow, secondsOrThrow } from './types/range.t
 import type { Block, RoomOrHouse } from './types/schedule.ts';
 import type { Instant } from './types/time.ts';
 
-/** What every lamp and switch should show: derived from the Model, and what the adapter makes the house match. */
 export type LightingState = { lamps: Record<LampId, LampLight>; switches: Record<SwitchId, Power> };
 
 /**
- * What the lighting state is worked out from: every slice of the Model but the
- * remotes' gestures. Spelled out here, not read off the Model, because the
- * Model's `update` asks the lighting state what a person's change pins, and
- * the domain's modules import one way only. The Model is one of these.
+ * Every slice of the Model but the remotes' gestures, spelled out rather than
+ * read off the Model: `update` asks the lighting state what a person's change
+ * pins, and the domain's modules import one way only.
  */
 export type LightingSources = {
   config: Config;
@@ -97,7 +78,7 @@ function roomShown(model: LightingSources, scope: RoomOrHouse, now: Instant): {
   const base = stageLight(stage, lightIn, undefined);
   const shown = fold(base, changesOf(on.lamps, on.remote), subject);
   const lit = shown.lit === undefined ? base.power === 'on' : shown.lit;
-  // A person's or a control's off holds the lamps, not the room's light a range rule reads: today an off is not in it.
+  // A person's or a control's off holds the lamps, not the room's light a range rule reads.
   const off = !lit || switchedOff(model.overlays.roomPower, room) || shown.brightness === undefined;
   const switchStage: RoomLight['stage'] = stage.moving ? { moving: true } : { moving: false, block: blockAt(stage.into, position.current) };
   const light: RoomLight['light'] = off || shown.brightness === undefined ? OFF : { power: 'on', brightness: shown.brightness };
@@ -140,8 +121,8 @@ function lampSubject(model: LightingSources, lamp: LampId, room: RoomId | undefi
     ends,
     canRun: effect => bulbs !== undefined && bulbs.some(bulb => effect.canRunOn(bulb)),
     warmEnd: config.warmEnd,
-    // Rule 4: the room places each step from its own level, and every lamp of the room uses that place (today's room-first
-    // order); where the room cannot place it, the lamp places it from its own.
+    // Rule 4: the room places each step from its own level, and every lamp of the room uses that place; where the room
+    // cannot place it, the lamp places it from its own.
     place: (step, range, level) => {
       const fromRoom = room === undefined ? undefined : roomShown(model, room, now).placed.get(step);
       return fromRoom === undefined ? placeOnBlend(step, range, ends, level) : fromRoom;
@@ -149,7 +130,6 @@ function lampSubject(model: LightingSources, lamp: LampId, room: RoomId | undefi
   };
 }
 
-/** A lit lamp's light as a scene, for a fade that starts from it. */
 function sceneOf(light: LampLight): SceneLight {
   return light.power === 'off' ? OFF : { power: 'on', brightness: brightnessOrThrow(light.level), colour: light.colour, effect: light.effect.name };
 }
@@ -165,7 +145,6 @@ export type AppliedOverlays = {
    * Undefined: the schedule's block.
    */
   block: Block | undefined;
-  /** The lamp's own overlays and its room's. */
   lamps: readonly LampOverlay[];
   /** The newest remote overlay of the lamp's room. */
   remote: RemoteOverlay | undefined;
@@ -183,9 +162,7 @@ export type AppliedOverlays = {
 type Subject = {
   /** The light in a block, before any overlay. */
   lightIn: (block: Block) => SceneLight | undefined;
-  /** The two ends of the remote's blend. */
   ends: BlendEnds;
-  /** Some bulb of the subject can run the effect. */
   canRun: (effect: Effect) => boolean;
   warmEnd: RGB;
   /** Where a remote step places the subject on its blend, from the level it shows; undefined where it cannot be placed. */
@@ -197,8 +174,7 @@ type Subject = {
 
 /**
  * A block's light in the colour it shows: the warm end where its effect holds the warm colour and the lamp can run
- * that effect. A fade then moves into the colour the candle will show, and the candle starts at the block's start with
- * no jump (owner, 2026-11-24: "fade into candle color over transition and then start effect").
+ * that effect, so a fade moves into the candle's colour and the candle starts at the block's start with no jump.
  */
 function warmWhereShown(light: SceneLight | undefined, subject: Subject): SceneLight | undefined {
   if (light === undefined || light.power === 'off') return light;
@@ -219,7 +195,6 @@ type Shown = {
   off: boolean;
 };
 
-/** One part an overlay sets, or a remote step, with the instant it was set. */
 type Change = LampPart | RemotePart;
 
 /**
@@ -243,12 +218,6 @@ function setAt(change: Change): Instant {
   }
 }
 
-/**
- * What a lamp's light is worked out from: the lighting state's sources, the
- * lamp as the overlays see it, its stage, the block it is in (the mode overlay
- * does nothing at night), the overlays on it, its room, the instant, and the
- * held light a fade out of a hold starts from.
- */
 type LampSources = {
   model: LightingSources;
   subject: Subject;
@@ -298,7 +267,7 @@ function fadeStep(stage: Stage, now: Instant): Transition {
   return { kind: 'scheduled fade', over: secondsOrThrow(stage.until === undefined ? FADE_STEP : Math.max(0, stage.until - now)) };
 }
 
-/** A brightness as a Zigbee level: held to 1..254 and rounded half to even, as today's frames send it. */
+/** A brightness as a Zigbee level: held to 1..254 and rounded half to even. */
 function levelOf(brightness: Brightness): Level {
   return levelOrThrow(roundEven(clamp(brightness, 1, 254)));
 }
@@ -327,7 +296,6 @@ function clamp(value: number, low: number, high: number): number {
  *    lamp needs every bulb to run it: a named change.
  * 4. The remote's place on the blend is worked out each time from its room,
  *    and never cached.
- * 5. Old stored shapes take no part: the Model does not hold them.
  */
 export function lightingState(model: LightingSources, now: Instant): LightingState {
   const lamps: Record<LampId, LampLight> = {};
@@ -337,7 +305,7 @@ export function lightingState(model: LightingSources, now: Instant): LightingSta
   return { lamps, switches: { ...switchPower(model, rooms, now), ...plantPower(model, now) } };
 }
 
-/** The overlays that apply to a lamp at `now`, after the next-block reset. One function, used by `lightingState` and by M3's remote. */
+/** The overlays that apply to a lamp at `now`, after the next-block reset. */
 export function overlaysOn(model: LightingSources, lamp: LampId, now: Instant): AppliedOverlays {
   const room = roomOfLamp(model.config, lamp);
   return applied(model, room, lamp, blockPosition(model.config, room, now), true);
@@ -352,11 +320,8 @@ function roomOfLamp(config: Config, lamp: LampId): RoomId | undefined {
 /**
  * The overlays that reach a lamp (with `lamp`) or a whole room (without one).
  * `reset` false reads them as they were before the next-block reset, which is
- * the light a lamp fading out of a hold starts from.
- *
- * The next-block reset releases what it releases (`nextBlockReleases`). A
- * lamp's block overlay released inside a fade is kept, and makes the lamp fade
- * out of it (today's `chosen.when() <= last_fs` while fading).
+ * the light a lamp fading out of a hold starts from. A lamp's block overlay
+ * released inside a fade is kept, and makes the lamp fade out of it.
  */
 function applied(model: LightingSources, room: RoomId | undefined, lamp: LampId | undefined, position: BlockPosition,
   reset: boolean): AppliedOverlays {
@@ -391,11 +356,10 @@ export function roomOverlays(model: LightingSources, room: RoomId, now: Instant)
 
 /**
  * Each part over the base in the order it was set. A level or colour set over
- * the candle keeps the candle running at it (owner, 2026-11-22); only a newer
- * effect part ends it. A remote step does nothing under an effect that ignores
- * steps (`Effect.ignoresRemoteSteps`), nor where the blend has no light to
- * give. An off holds the subject off until any newer part or remote step
- * (owner, 2026-11-23).
+ * the candle keeps the candle running at it; only a newer effect part ends it.
+ * A remote step does nothing under an effect that ignores steps
+ * (`Effect.ignoresRemoteSteps`), nor where the blend has no light to give. An
+ * off holds the subject off until any newer part or remote step.
  */
 function fold(base: SceneLight, changes: readonly Change[], subject: Subject): Shown {
   const named = base.power === 'on' ? effectNamed(base.effect) : normal;

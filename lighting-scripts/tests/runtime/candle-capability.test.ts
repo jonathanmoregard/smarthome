@@ -21,7 +21,6 @@ const bulbsOf = (firmware: KnownFirmware) =>
   decodeConfig({ states: {}, rooms: parseRooms({}), labels: {}, timezone: undefined, firmware }, parseCatalog(document)).lamps[toLampId('light.a')]?.bulbs;
 
 test("each bulb runs the firmware it reported; one not heard from is stock", () => {
-  // Break: the config ignores what the bulbs report, or takes a bulb not heard from for the candle.
   assert.deepEqual(bulbsOf({ [toBulbId('light.a_1')]: 'candle' }),
     [{ bulb: 'light.a_1', firmware: 'candle' }, { bulb: 'light.a_2', firmware: 'stock' }]);
   assert.deepEqual(bulbsOf({ [toBulbId('light.a_1')]: 'stock', [toBulbId('light.a_2')]: 'candle' }),
@@ -29,7 +28,6 @@ test("each bulb runs the firmware it reported; one not heard from is stock", () 
 });
 
 test("the catalog's retired per-bulb candle flag is not read", () => {
-  // Break: the hand-set flag still makes a bulb that never reported a candle build run the candle.
   assert.deepEqual(bulbsOf(NO_FIRMWARE), [{ bulb: 'light.a_1', firmware: 'stock' }, { bulb: 'light.a_2', firmware: 'stock' }]);
 });
 

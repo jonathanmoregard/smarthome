@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """The e2e gate: the e2e unit tests, then every golden scenario replayed on the port and judged on the user flow.
 
-    npm run e2e                         # python3 tests/e2e/gate.py
-    python3 tests/e2e/gate.py --exact   # also print the old exact comparison, for information
+    npm run e2e
+    python3 tests/e2e/gate.py --exact   # also print the exact comparison, for information
 
-Writes `.runtime/e2e/report.json` (git-ignored: per scenario, its flow differences by rule, what was noted and
-expected, and the exact comparison's differences by field and adjustments) and each scenario's
-`.differences.json`, then prints one line: `e2e: golden N/N flow agree, flow differences F, noted {...},
-expected {...}`. Exits 0 only when F is 0, every scenario replayed and every unit test passed; the exact
-comparison never fails it. The golden `_agrees` unit tests are left to the replays here, so no scenario runs twice.
+Writes `.runtime/e2e/report.json` (git-ignored) and each scenario's `.differences.json`, then prints one line.
+Exits 0 only when there is no flow difference, every scenario replayed and every unit test passed; the exact
+comparison never fails it.
 """
 from __future__ import annotations
 from collections import Counter
@@ -34,7 +32,7 @@ class Scenario:
     expected: Mapping[str, int] = field(default_factory=dict)
     error: str | None = None   # it could not replay (a missing or stale recording, a backend failure)
     not_ported: Mapping[str, int] = field(default_factory=dict)
-    exact: int = 0   # the old exact comparison's differences, for information
+    exact: int = 0   # the exact comparison's differences, for information
     fields: Mapping[str, int] = field(default_factory=dict)   # ... by field
     adjustments: Mapping[str, int] = field(default_factory=dict)
 
@@ -56,7 +54,7 @@ def verdict(scenarios: Mapping[str, Scenario], *, units_passed: bool) -> tuple[s
 
 
 def exact_line(scenarios: Mapping[str, Scenario]) -> str:
-    """The old exact comparison's line: information, never part of the verdict."""
+    """The exact comparison's line: information, never part of the verdict."""
     agree = sum(s.error is None and s.exact == 0 for s in scenarios.values())
     return (f'e2e --exact (information only): golden {agree}/{len(scenarios)} agree, '
             f'differences {sum(s.exact for s in scenarios.values())}, '

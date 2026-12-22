@@ -1,19 +1,9 @@
 /**
  * The Model, its messages and `update` (Elm's Model, Msg and update): the
- * composition root. The Model is a record of each concept's slices, the Msg
- * the union of each concept's messages, and `update` takes each message to
- * its concept's update. Total and pure: every message gives a Model, and
- * nothing is read but the two arguments.
- *
- * The concepts: the remote (`./remote.ts`), lamp overlays
- * (`./lamp-overlays.ts`), block overlays (`./block-overlays.ts`), the mode
- * overlay (`./mode.ts`), room power (`./room-power.ts`), switches and their
- * range rules (`./switches.ts`), lamp and plug profiles (`./profiles.ts`), the
- * overlay resets (`./overlay-resets.ts`) and plant lights with their overrides
- * (`./plant-lights.ts`). The lighting state
- * (`./lighting-state.ts`) is derived from the Model; a person's change and a
- * dashboard control read it here, for the level a step moves from and what
- * the normal light pins.
+ * composition root, taking each message to its concept's update. Total and
+ * pure: every message gives a Model, and nothing is read but the two
+ * arguments. A person's change and a dashboard control read the lighting state
+ * here, for the level a step moves from and what the normal light pins.
  */
 import type { BlockHeld } from './block-overlays.ts';
 import { holdBlock } from './block-overlays.ts';
@@ -41,10 +31,6 @@ import { entriesOf } from './types/ids.ts';
 import { instantOrThrow } from './types/range.ts';
 import type { Instant } from './types/time.ts';
 
-/**
- * Everything the lighting state is derived from: the config, the overlays and
- * the saved settings people make from the dashboard and remotes (Elm's Model).
- */
 export type Model = {
   config: Config;
   overlays: Overlays;
@@ -58,25 +44,13 @@ export type Model = {
   plantOverrides: PlantOverrides;
 };
 
-/**
- * The next instant the Model or the lighting state changes by itself, when the
- * adapter sends the clock (Elm's subscriptions): the schedule's next move, the
- * next overlay reset falling due (an overlay's age limit, the daily reset
- * time), a remote's chord or power burst closing its window (a burst of one
- * press then toggles its room), or a plant light's start or timer
- * switch-off. Undefined when nothing is coming.
- */
+/** The next instant the Model or the lighting state changes by itself, when the adapter must send the clock. */
 export function nextChange(model: Model, now: Instant): Instant | undefined {
   const times = [...scheduleChanges(model.config, now), ...resetTimes(model, now), ...windowDeadlines(model.remotes), ...plantChanges(model.config, now)];
   const coming = times.filter(time => time > now);
   return coming.length === 0 ? undefined : instantOrThrow(Math.min(...coming));
 }
 
-/**
- * The chords and power bursts whose window closed by `now`, closed: a chord
- * is dropped; a burst of one press toggles its room's power, of three resets
- * the room. The clock closes them; a press closes its own remote's first.
- */
 function remoteTimeouts(model: Model, now: Instant): Model {
   return entriesOf(model.remotes).reduce((closed, [remote]) => windowClosed(closed, remote, closed.config.remotes[remote]?.room, now), model);
 }
@@ -100,28 +74,16 @@ function withOverlays(model: Model, changed: Partial<Overlays>): Model {
   return { ...model, overlays: { ...model.overlays, ...changed } };
 }
 
-/** What the normal light pins on a lamp or a room, as the lighting state shows it at `now`. */
 function pinnedAt(model: Model, now: Instant): (over: LampOrRoom) => Pinned | undefined {
   return over => pinnedLight(model, over, now);
 }
 
-/**
- * A command a remote sends for its room (from its gestures, or another
- * caller). A remote with no room does nothing.
- */
 function remotePressed(model: Model, pressed: RemotePressed): Model {
   const room = model.config.remotes[pressed.remote]?.room;
   if (room === undefined) return model;
   return roomCommand(model, pressed.remote, room, pressed.command, pressed.anyOn, pressed.at);
 }
 
-/**
- * A remote's command, to what it changes: the toggle to the room's power
- * (against what the room reports, `anyOn`), the reset to the room's overlays,
- * the mode press to the mode overlay, and brighter, dimmer, left and right to
- * the remote's overlay, which reads the room's carried overlay and held block
- * from the lighting state.
- */
 function roomCommand(model: Model, remote: RemoteId, room: RoomId, command: RemoteCommand, anyOn: boolean, now: Instant): Model {
   switch (command) {
     case 'toggle': return withOverlays(model, { roomPower: roomPowerToggled(model.overlays.roomPower, room, anyOn) });
@@ -136,10 +98,8 @@ function roomCommand(model: Model, remote: RemoteId, room: RoomId, command: Remo
 }
 
 /**
- * A button pressed on a remote. The windows of this remote that closed before
- * the press are closed first, as today's timers would have, then the press
- * goes through the gestures, and the command they give goes to the room. A
- * remote with no room does nothing.
+ * This remote's windows that closed before the press close first; then the
+ * press goes through the gestures, and their command goes to the room.
  */
 function remoteButtonPressed(model: Model, pressed: RemoteButtonPressed): Model {
   const room = model.config.remotes[pressed.remote]?.room;
@@ -176,12 +136,9 @@ export type Msg =
 export type OverlayRequest = BlockHeld | ClearAll | DashboardControlSet | RoomPowerRequested;
 
 /**
- * `update(model, msg)`: everything that can happen to the Model, one case per
- * message, each calling its concept's update.
- *
  * The clock removes the overlays a reset makes due and those the next-block
- * reset released, then closes the remotes' chords and power bursts whose
- * window has closed, and drops the plant overrides that no longer apply.
+ * reset released, then closes the remotes' windows that have closed, and
+ * drops the plant overrides that no longer apply.
  */
 export function update(model: Model, msg: Msg): Model {
   switch (msg.kind) {

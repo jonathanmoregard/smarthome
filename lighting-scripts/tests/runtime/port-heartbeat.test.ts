@@ -8,10 +8,9 @@ import type { HouseMirror } from '../../src/adapter/codecs/house.ts';
 import { rereading, startHeartbeat } from '../../src/main.ts';
 
 /**
- * The port's heartbeat: while it runs, it tells Home Assistant it is alive
- * and which rooms it may drive. A Home Assistant watchdog turns off every
- * port switch the heartbeat does not cover, so a port that stops, crashes or
- * was started without a room hands those rooms back to the old scripts.
+ * The port's heartbeat tells Home Assistant it is alive and which rooms it may
+ * drive. A Home Assistant watchdog turns off every port switch the heartbeat
+ * does not cover, handing those rooms back to the old scripts.
  */
 test('the heartbeat names the time and the rooms the port may drive', () => {
   assert.deepEqual(heartbeatCall(parseLiveRooms('studio,den'), Date.parse('2026-10-26T12:00:00Z')), {
@@ -45,8 +44,6 @@ test('the heartbeat beats until stopped, and a failed beat does not stop it', as
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
 test('the heartbeat is held while the host is paused, so the watchdog sees the port stall', async () => {
-  // Re-review 2. Break: the port beats on while it is paused (Home Assistant out of reach, or not read again), and the
-  // watchdog takes a port that drives nothing for alive.
   const sent: ServiceCall[] = [];
   let paused = true;
   const stop = startHeartbeat(() => parseLiveRooms('studio'), async call => { sent.push(call); }, () => {}, 5, () => paused);
@@ -62,8 +59,6 @@ test('the heartbeat is held while the host is paused, so the watchdog sees the p
 });
 
 test('a house read that fails is tried again on its backoff until one lands', async () => {
-  // Re-review 2. Break: a read that fails once the connection is back is only reported, never tried again, so the host
-  // stays paused for good.
   const landed: number[] = [], reports: string[] = [], timers: { delayMs: number; wake: () => void }[] = [];
   const house: HouseMirror = { state: {}, areas: {} };
   let reads = 0;

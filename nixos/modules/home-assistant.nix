@@ -3,9 +3,8 @@
 let
   stateDir = "/var/lib/hass";
 
-  # Household phones reach Home Assistant over the wired LAN on plain HTTP
-  # when this names an interface, so an unreachable tailnet no longer means an
-  # unreachable house. Tailscale Serve keeps carrying TLS from outside.
+  # Household phones reach Home Assistant on this wired LAN interface over plain
+  # HTTP, so the house stays usable without the tailnet.
   lanInterface = config.homeServer.homeAssistantLanInterface;
   lanEnabled = lanInterface != null;
 
@@ -13,18 +12,14 @@ let
 
   # Tailscale Serve's target. Home Assistant does not count a tailnet 100.x
   # address as local, so a "local only" account could not sign in over the
-  # tailnet while Serve handed that address on. This proxy replaces it with
-  # 127.0.0.1 and logs the original per request, so which device made it
-  # stays on record. cloudflared never comes through here: tunnel clients
-  # keep their public address and stay remote.
+  # tailnet; this proxy passes 127.0.0.1 and logs the original address.
+  # cloudflared never comes through here, so tunnel clients stay remote.
   tailnetProxyPort = 8124;
 
   # What the Internet may reach through the tunnel: the claude.ai connector's
-  # OAuth sign-in (discovery, the authorize page and the files it loads, the
-  # login flow, the token endpoint) and the MCP endpoint. Everything else,
-  # the REST and WebSocket APIs included, gets the tunnel's 404, so the
-  # connector's token can do no more than the scripts exposed to Assist.
-  # Go regexp, matched unanchored against the URL path.
+  # OAuth sign-in and the MCP endpoint. Everything else, the REST and WebSocket
+  # APIs included, gets the tunnel's 404, so the connector's token can do no
+  # more than the scripts exposed to Assist. Go regexp, unanchored, on the path.
   publicPaths =
     "^/(auth/|\\.well-known/|api/mcp/assist$|frontend_latest/|frontend_es5/|static/|manifest\\.json$)";
 
@@ -41,9 +36,8 @@ let
     ];
   });
 
-  # Wraps a group of cards in one framed card; the lighting-schedule
-  # dashboard uses it to box each room. Not in nixpkgs; the release is a
-  # single plain JS file, so there is nothing to build.
+  # The lighting-schedule dashboard boxes each room with it. Not in nixpkgs;
+  # the release is a single plain JS file, so there is nothing to build.
   vertical-stack-in-card = pkgs.stdenvNoCC.mkDerivation rec {
     pname = "vertical-stack-in-card";
     version = "1.1.4";
@@ -59,10 +53,8 @@ let
   };
 in
 {
-  # Declared beside its only consumer, below. The option lives in the shared
-  # `homeServer` namespace, but nothing outside this file reads it, and a
-  # module that declared it elsewhere would leave this one failing on an
-  # option that does not exist whenever it is imported on its own.
+  # Declared beside its only consumer, so this module still evaluates when
+  # imported on its own.
   options.homeServer.homeAssistantLanInterface = lib.mkOption {
     type = lib.types.nullOr lib.types.str;
     default = null;
@@ -114,8 +106,8 @@ in
         "mqtt"
         "mobile_app"
         "backup"
-        # Model Context Protocol server, the claude.ai connector's way in
-        # through the Cloudflare Tunnel. docs/home-server/home-assistant.md.
+        # Model Context Protocol server, the claude.ai connector's way in through the
+        # Cloudflare Tunnel.
         "mcp_server"
         # Local to-do lists (needs ical): the "Telefonlarm" list records the
         # phone alarms Claude sets, so it can list and remove them.
@@ -155,20 +147,14 @@ in
         # NixOS module defaults time_zone to time.timeZone; null drops it.
         homeassistant.time_zone = null;
 
-        # Without a LAN interface this is loopback only, and the sole ways in
-        # are Tailscale Serve and the Cloudflare Tunnel below, both of which
-        # proxy from loopback.
-        #
-        # With one, only the IPv4 wildcard widens; IPv6 stays on loopback. A
-        # per-interface firewall rule does not restrict the source address, and
-        # IPv6 has no NAT to fall back on, so a router that ever delegates a
-        # routable prefix would otherwise put plain 8123 on the Internet and
-        # leave "not exposed" resting on that router's inbound filter. Not
-        # binding a routable IPv6 address keeps that true by construction.
-        # IPv4 reaches the LAN alone via the firewall rule below, behind NAT.
-        # Binding the wildcard rather than the lease keeps a DHCP renewal from
-        # breaking startup. `trusted_proxies` stays loopback-only: LAN clients
-        # connect directly, so no LAN address may forge an X-Forwarded-For.
+        # Without a LAN interface this is loopback only; Tailscale Serve and the
+        # Cloudflare Tunnel both proxy from loopback. With one, only the IPv4 wildcard
+        # widens, and the firewall rule below limits it to the LAN. IPv6 stays on
+        # loopback: a per-interface rule does not restrict the source and IPv6 has no
+        # NAT, so a delegated routable prefix would put plain 8123 on the Internet.
+        # The wildcard, not the lease's address, survives a DHCP renewal.
+        # `trusted_proxies` stays loopback-only: LAN clients connect directly and must
+        # not forge an X-Forwarded-For.
         http = {
           server_host =
             if lanEnabled then [ "0.0.0.0" "::1" ] else [ "127.0.0.1" "::1" ];
@@ -192,20 +178,18 @@ in
           "scripts.yaml"
         ];
 
-    # HTTPS for the web UI over the tailnet, with a certificate Tailscale issues
-    # for `<node>.<tailnet>.ts.net`. Serve listens on tailscale0:443 only. Port
-    # 8123 is opened on the wired LAN alone, so plain HTTP never reaches the
-    # tailnet. Needs "HTTPS Certificates" enabled once in the Tailscale admin
-    # console. The Cloudflare Tunnel needs no port: cloudflared dials out.
+    # HTTPS over the tailnet, with a certificate Tailscale issues for
+    # `<node>.<tailnet>.ts.net` once "HTTPS Certificates" is enabled in its admin
+    # console; plain 8123 opens on the wired LAN alone. The Cloudflare Tunnel
+    # needs no port: cloudflared dials out.
     networking.firewall.interfaces = lib.mkMerge [
       { tailscale0.allowedTCPPorts = [ 443 ]; }
       (lib.mkIf lanEnabled { ${lanInterface}.allowedTCPPorts = [ 8123 ]; })
     ];
 
-    # Home Assistant binds the IPv4 wildcard, which includes the tailnet
-    # address, so on IPv4 only the firewall keeps plain 8123 off the tailnet.
-    # That makes it a rule rather than a property of the listener, and these
-    # assertions guard the three ways the rule is lost by accident.
+    # Home Assistant binds the IPv4 wildcard, tailnet address included, so only
+    # the firewall keeps plain 8123 off the tailnet. These assertions guard the
+    # three ways that rule is lost by accident.
     assertions =
       let
         # iptables reads a trailing `+` as a prefix wildcard, so `tailscale+`
@@ -235,9 +219,8 @@ in
             + " matches it: the tailnet is served over TLS by Tailscale Serve.";
         }
         {
-          # A trusted interface takes a blanket accept ahead of any per-port
-          # rule. The common NixOS snippet that adds tailscale0 is exactly how
-          # this would happen by accident.
+          # A trusted interface takes a blanket accept ahead of any per-port rule,
+          # and the common NixOS snippet adds tailscale0 to it.
           assertion =
             !lanEnabled || !(builtins.any reachesTailnet firewall.trustedInterfaces);
           message =
@@ -256,11 +239,9 @@ in
         }
       ];
 
-    # The tailnet proxy, see tailnetProxyPort. Loopback only: whatever reaches
-    # it is taken for local, so it must never listen where the LAN, the
-    # tailnet or the tunnel could reach it. X-Forwarded-Proto and
-    # X-Forwarded-Host from Serve pass through untouched, so Home Assistant
-    # still sees https and the tailnet hostname.
+    # The tailnet proxy. Loopback only: whatever reaches it is taken for local.
+    # Serve's X-Forwarded-Proto and X-Forwarded-Host pass through, so Home
+    # Assistant still sees https and the tailnet hostname.
     services.nginx = {
       enable = true;
       # nginx error lines, whatever their level, quote the full request,
@@ -327,9 +308,8 @@ in
 
   (lib.mkIf (tunnel != null) {
     # Its own unit rather than services.cloudflared: switch-to-configuration
-    # counts a unit waiting to auto-restart as failed, and cloudflared exits
-    # on errors such as bad credentials, so a deploy would roll back. The
-    # retry stays inside the unit instead, like the Serve unit above.
+    # counts a unit waiting to auto-restart as failed, and cloudflared exits on
+    # errors such as bad credentials, so the retry stays inside the unit.
     environment.etc."cloudflared/home-assistant.json".source = tunnelConfig;
 
     systemd.services.cloudflared-home-assistant = {

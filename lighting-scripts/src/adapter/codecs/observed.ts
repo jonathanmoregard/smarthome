@@ -28,16 +28,13 @@ export function decodeObserved(states: Readonly<Record<string, EntityState>>, co
   return { bulbs, switches, bridge: bridgeOf(states[BRIDGE_SENSOR]) };
 }
 
-/** The sensor Zigbee2MQTT reports its connection on. */
 export const BRIDGE_SENSOR = 'binary_sensor.zigbee2mqtt_bridge_connection_state';
 
-/** Connected when the sensor is `on`, disconnected for any other state, unknown when Home Assistant has none. */
 function bridgeOf(state: EntityState | undefined): BridgeState {
   if (state === undefined) return 'unknown';
   return state.state === 'on' ? 'connected' : 'disconnected';
 }
 
-/** A bulb `on` with its level and colour, or `off`; anything else cannot be reached. */
 function observedBulb(state: EntityState | undefined): ObservedBulb {
   if (state?.state === 'off') return { reach: 'reachable', light: { power: 'off' } };
   if (state?.state !== 'on') return { reach: 'unreachable' };
@@ -53,7 +50,6 @@ function levelOf(state: EntityState): Level {
   return toLevel(brightness === undefined ? FULL : Math.min(FULL, Math.max(1, Math.round(brightness))));
 }
 
-/** A switch `on` or `off`; anything else cannot be reached. */
 export function observedSwitch(state: EntityState | undefined): Power | 'unreachable' {
   return state?.state === 'on' || state?.state === 'off' ? state.state : 'unreachable';
 }

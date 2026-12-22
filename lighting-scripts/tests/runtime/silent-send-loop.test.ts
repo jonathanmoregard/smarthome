@@ -16,11 +16,7 @@ import type { FakeBulbs } from './fake-bulbs.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 
-/**
- * The silent-send rule through the loop (close-out r1, 2026-12-19): the heard times reach the turn, a silent send is
- * sent again on its own topic, a bulb parked for silence is said once, the turn is woken when a send's answer is due,
- * an announce's hold survives a report within it, and the journal keeps what the rule holds.
- */
+/** The silent-send rule through the loop. */
 
 const HOUSE: RoomsGiven = { kind: 'house' };
 const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
@@ -52,7 +48,6 @@ const publishedTo = (turn: Turn, bulb: BulbId): Publish[] =>
 const lostToA3 = (publish: Publish) => publish.topic === `zigbee2mqtt/${bulbA3}`;
 
 test('the heard times reach the turn: a silent send is sent again on its own topic', () => {
-  // r1 A3/B1. Break: the host's heard times never reach unheard(), and a lost send is believed.
   const house = new Heard(lostToA3);
   house.heard = { [bulbA3]: instant('11:59:00') };
   house.turn('12:00:00', { kind: 'started' });
@@ -73,7 +68,6 @@ test('a bulb parked for its silence is said once', () => {
 });
 
 test('the turn is woken when a heard bulb\'s answer is due', () => {
-  // r1 B2. Break: the silence is found only at the next unrelated turn, up to a minute later.
   const house = new Heard();
   house.heard = { [bulbA3]: instant('11:59:00') };
   const started = house.turn('12:00:00', { kind: 'started' });
@@ -82,7 +76,6 @@ test('the turn is woken when a heard bulb\'s answer is due', () => {
 });
 
 test('an announce\'s hold survives a report within it', () => {
-  // r1 A1/B3. Break: the bulb's report from out of reach to on, within the hold, makes it back on without the hold.
   const house = new Heard();
   house.turn('12:00:00', { kind: 'started' });
   house.bulbs.cut(bulbA3);
@@ -111,7 +104,6 @@ test('the journal keeps the silent failures and the announce hold', () => {
 });
 
 test('a silent failure is sent again on the backoff, as a failed publish is', () => {
-  // r1 B5. Break: the doc says the backoff; every silent failure is retried at once.
   const house = new Heard(lostToA3);
   house.heard = { [bulbA3]: instant('11:59:00') };
   house.turn('12:00:00', { kind: 'started' });
@@ -125,8 +117,6 @@ test('a silent failure is sent again on the backoff, as a failed publish is', ()
 });
 
 test('a second announce within the hold starts it again', () => {
-  // Close-out r2. Break: the first announce's hold is kept over the second's, so the bulb is sent while Zigbee2MQTT may
-  // still republish its cache from the second.
   const house = new Heard();
   house.turn('12:00:00', { kind: 'started' });
   house.turn('12:01:00', { kind: 'bulb announced', bulb: bulbA3 });

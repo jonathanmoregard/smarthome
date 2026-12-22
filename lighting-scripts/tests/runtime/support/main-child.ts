@@ -1,24 +1,15 @@
 /**
- * `main()` run whole in a child process, over a fake Home Assistant client, for the close-out round 2 reproducers
- * (tests/runtime/closeout-r2.test.ts). Node's `setInterval` is caught so the heartbeat beats only when this script
- * says, and the process exits when done, which ends the catalog watcher and the journal lock with it.
+ * `main()` run whole in a child process, over a fake Home Assistant client, for tests/runtime/closeout-r*.test.ts.
+ * Node's `setInterval` is caught so the heartbeat beats only when this script says, and the process exits when done,
+ * which ends the catalog watcher and the journal lock with it.
  *
- * Usage: main-child.ts <dir> reload|refuse|gap|gap-control|during-read|late-catalog|runtime|reject. Prints one JSON line: every
- * heartbeat call made, those Home Assistant took, what the process logged, how many publishes reached bulb-a, and every
- * call to `sensor.ls_effects_runtime`.
- *   reload: the catalog gains `light.lamp_c`, which the registry has in `room-c`, under `--live-rooms all`.
- *   refuse: Home Assistant refuses every call with an error (not out of reach).
- *   gap: under `--live-rooms room-a`, `input_boolean.ls_room-a_on_port` turns on after the read and before the
- *     state_changed subscription, so no subscriber hears it (close-out round 3, B7); then a bridged recovery tick.
- *   gap-control: the same change, made once the subscription is live, so it is heard; then the same tick.
- *   during-read: while the house read is out, the switch turns off and then on, two state_changed events the read
- *     does not show; then the same tick (close-out round 3, B7 ruling: events held during the read apply after it, in order).
- *   late-catalog: as reload, but the catalog gains `light.lamp_c` while the house read is out, after main() read the
- *     catalog and before it watches it (close-out round 4, B5).
- *   runtime: under `--live-rooms all`, the start's turn and the calls main() makes after it (close-out round 4, B9).
- *   reject: under `--live-rooms all`, a catalog naming one device for two remotes is written twice once main() is up,
- *     then a bridged recovery tick runs a turn (close-out round 4, A4 ruling: the running catalog is kept, and the
- *     rejection logged once).
+ * Usage: main-child.ts <dir> <mode>. Prints one JSON line: every heartbeat call made, those Home Assistant took, what
+ * the process logged, how many publishes reached bulb-a, and every call to `sensor.ls_effects_runtime`.
+ *   gap: `input_boolean.ls_room-a_on_port` turns on after the read and before the state_changed subscription, so no
+ *     subscriber hears it; gap-control makes the same change once the subscription is live.
+ *   during-read: the switch turns off and then on while the house read is out; events held during the read apply
+ *     after it, in order.
+ *   late-catalog: the catalog gains `light.lamp_c` after main() read it and before it watches it.
  */
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -102,9 +93,9 @@ const { main } = await import('../../../src/main.ts');
 await main(['--live', '--config', catalogPath, '--state', join(dir, 'journal.json'), '--live-rooms', gap ? 'room-a' : 'all']);
 const until = async (done: () => boolean) => { for (let waited = 0; !done() && waited < 5000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20)); };
 
-// The reload is logged once its turn is queued, not run: the heartbeat reads the kept config, which that turn updates
-// only after its last send. Wait for the turn's send to the new lamp, then for its timing call, which the host makes
-// once the kept config is committed; or a slow runner beats with the old rooms (seen on CI, PR #54 and PR #55).
+// The reload is logged when its turn is queued, but the kept config the heartbeat reads changes only after that
+// turn's last send: wait for its timing call, made once the config is committed, or a slow runner beats with the old
+// rooms.
 let reloadSettled = false;
 const reloadedTurn = async () => {
   await until(() => logged.includes('Runtime config reloaded.'));
@@ -146,7 +137,7 @@ if (mode === 'late-catalog') {
 const heartbeat = (calls: readonly ServiceCall[]) => calls.filter(call => call.target?.entity_id === 'input_text.ls_port_heartbeat')
   .map(call => String(call.data.value));
 // A beat makes its call asynchronously: wait for each fired beat's call before printing, or a slow runner prints the
-// start's beat alone (seen on CI, PR #50).
+// start's beat alone.
 const beatsBefore = heartbeat(fake.calls).length;
 for (const beat of beats) beat();
 if (beats.length > 0) await until(() => heartbeat(fake.calls).length > beatsBefore);

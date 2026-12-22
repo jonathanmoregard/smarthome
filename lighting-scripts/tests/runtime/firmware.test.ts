@@ -10,29 +10,25 @@ import { bulbsHeard, SUBSCRIBE_RETRY_MS } from '../../src/main.ts';
 import type { BulbsHeardIo } from '../../src/main.ts';
 
 /**
- * Whether a bulb can run the candle comes from the OTA file version Zigbee2MQTT reports for it in the state messages
- * on the bulb's own topic (`update.installed_version`): our candle builds are the `0x1940CAxx` family, anything else is
- * stock, and a message that carries no version reports nothing, so what was last heard stands. A bulb's state topic is
- * its Zigbee2MQTT friendly name, which the catalog's command topic may not carry (it may address the bulb by its IEEE
- * address), so it is looked up in Zigbee2MQTT's device list.
+ * A bulb can run the candle when the OTA file version Zigbee2MQTT reports (`update.installed_version`) is in our
+ * `0x1940CAxx` family; anything else is stock, and a message with no version leaves what was last heard. The state
+ * topic is the bulb's Zigbee2MQTT friendly name, looked up in the device list: the catalog's command topic may use
+ * the IEEE address.
  */
 
-/** A bulb's state message as Zigbee2MQTT publishes it, its update block carrying `installed`. */
 const stateWith = (installed: JsonValue): string =>
   JSON.stringify({ state: 'ON', brightness: 254, update: { installed_version: installed, latest_version: installed, state: 'idle' } });
-/** Zigbee2MQTT's device list as it publishes it on `bridge/devices`: each device's IEEE address and friendly name. */
 const deviceList = (devices: readonly [string, string][]): string =>
   JSON.stringify(devices.map(([ieee_address, friendly_name]) => ({ ieee_address, friendly_name, type: 'Router', definition: null })));
 
 test('each of our candle builds, 0x1940CA4D, 0x1940CA4E and 0x1940CA4F, reports the candle firmware', () => {
-  // Break: the family is matched on the whole version, or on the wrong bits, so a rebuild with a new low byte is stock.
+  // Any low byte is ours, so a rebuild does not read as stock.
   for (const version of [0x1940CA4D, 0x1940CA4E, 0x1940CA4F, 0x1940CA00, 0x1940CAFF]) {
     assert.deepEqual(firmwareOfMessage(stateWith(version)), { kind: 'reported', firmware: 'candle' }, version.toString(16));
   }
 });
 
 test("Innr's own builds, and any version outside the candle family, report stock", () => {
-  // Break: any version at all is taken as the candle, or a neighbour of the family (one high byte off) is.
   for (const version of [0x10013000, 421672581, 422983301, 423900805, 0x1940CB4F, 0x1941CA4F, 0x0040CA4F, 0, 0xFFFFFFFF]) {
     assert.deepEqual(firmwareOfMessage(stateWith(version)), { kind: 'reported', firmware: 'stock' }, version.toString(16));
   }
@@ -44,8 +40,7 @@ test('a version given as decimal text is read as the number it names', () => {
 });
 
 test('no version, or no file version, reports nothing: never a stock that would end a known candle', () => {
-  // Break: a message with no version, or Zigbee2MQTT's -1 for a device it never checked, reads as stock, so a candle
-  // bulb's every plain report takes its candle away.
+  // Zigbee2MQTT reports -1 for a device it never checked.
   const nothing = { kind: 'not reported' };
   for (const version of [-1, 0x100000000, 423676495.5, '', '0x1940CA4F', '-1', ' 423676495', 'candle', true, null, [], {}]) {
     assert.deepEqual(firmwareOfMessage(stateWith(version)), nothing, JSON.stringify(version));
@@ -61,8 +56,6 @@ test('no version, or no file version, reports nothing: never a stock that would 
 });
 
 test("a bulb is heard on its Zigbee2MQTT friendly name's topic, whether the catalog addresses it by that name or by its IEEE address", () => {
-  // Break: the state topic is the catalog's command topic less `/set`, so a bulb the catalog reaches by its IEEE address
-  // but Zigbee2MQTT names otherwise (live: four of the candle bulbs) is never heard.
   const catalog = parseCatalog({
     members: { 'light.desk': ['light.desk_1'], 'light.hall': ['light.hall_1', 'light.hall_2'], 'light.loft': ['light.loft_1'] },
     topics: { 'light.desk_1': 'zigbee2mqtt/0x00000000000000d1/set', 'light.hall_1': 'zigbee2mqtt/Hall lamp 1/set',
@@ -92,8 +85,6 @@ test("Zigbee2MQTT's device list is read leniently: a malformed device is skipped
 });
 
 test("the live process hears each bulb's state topic once, follows the device list and the catalog, and names the bulb heard", async () => {
-  // Break: a reload subscribes every topic again, so each message is heard twice; a bulb the catalog or the device list
-  // adds is never heard; or a message is handed on under the bulb its topic named when it was first subscribed.
   const subscribed: string[] = [], heard: [BulbId, JsonValue | undefined][] = [];
   const handlers = new Map<string, (payload: JsonValue | undefined) => void>();
   const hearing = bulbsHeard({ ...quietIo(), subscribe: async (topic, handler) => { subscribed.push(topic); handlers.set(topic, handler); },
@@ -138,15 +129,11 @@ const settled = () => new Promise<void>(done => setImmediate(done));
 const announce = (name: string) => JSON.stringify({ type: 'device_announce', data: { friendly_name: name, ieee_address: '0x02' } });
 
 test("a bulb whose firmware is not known is asked once for its state, on its Zigbee2MQTT name's topic, a bulb known is not", async () => {
-  // Break: no bulb is asked, so after a deploy every candle bulb is stock until it happens to report (hours); the ask
-  // goes to the catalog's command topic (an IEEE address or a group, which Zigbee2MQTT answers under another name);
-  // or a bulb already known is asked too.
   const { asks } = await asking(() => ({ [toBulbId('bulb-1')]: 'candle' }));
   assert.deepEqual(asks, [['zigbee2mqtt/Shelf/get', '{"state":""}'], ['zigbee2mqtt/Hall/get', '{"state":""}']]);
 });
 
 test('asks go out one at a time, the named gap between them', async () => {
-  // Break: every unknown bulb is asked in the same instant, a burst on the Zigbee network at each start.
   const { asks, waits } = await asking();
   assert.equal(asks.length, 3);
   assert.deepEqual(waits, [FIRMWARE_ASK_GAP_MS, FIRMWARE_ASK_GAP_MS, FIRMWARE_ASK_GAP_MS]);
@@ -154,8 +141,8 @@ test('asks go out one at a time, the named gap between them', async () => {
 });
 
 test("the first ask waits the gap too, longer than Home Assistant's subscribe debounce, before it goes out", async () => {
-  // Break: the first ask goes out on Home Assistant's subscribe ack. HA sends the broker SUBSCRIBE only after a cooldown
-  // (0.5 s at its own start), so a quick reply arrives before the topic is forwarded and is lost: the bulb stays stock.
+  // Home Assistant sends the broker SUBSCRIBE only after a cooldown (0.5 s at its own start), so a reply to an
+  // earlier ask arrives before the topic is forwarded and is lost.
   const events: string[] = [];
   let release: () => void = () => {};
   const hearing = bulbsHeard({ ...quietIo(),
@@ -172,8 +159,6 @@ test("the first ask waits the gap too, longer than Home Assistant's subscribe de
 });
 
 test('a bulb is asked once a start: a new device list or a reloaded catalog asks no bulb again', async () => {
-  // Break: each retained device list or catalog reload asks every unknown bulb again, so a bulb that never reports a
-  // version (never updated over the air) is asked on and on.
   const { asks, hearing, catalog, devices } = await asking();
   await hearing.devices(devices);
   await hearing.catalog(catalog);
@@ -183,8 +168,7 @@ test('a bulb is asked once a start: a new device list or a reloaded catalog asks
 });
 
 test('a bulb that announces itself while its firmware is not known is asked once more; one known is not', async () => {
-  // Break: a bulb that was off at the wall at the start's ask, and so answered nothing, is never asked again; or an
-  // announce asks a bulb already known, or asks more than once.
+  // A bulb off at the wall at the start's ask answered nothing, so its announce asks again.
   let known: KnownFirmware = NO_FIRMWARE;
   const { asks, hearing } = await asking(() => known);
   hearing.announced(announce('Shelf'));
@@ -199,7 +183,6 @@ test('a bulb that announces itself while its firmware is not known is asked once
 });
 
 test('a bulb that reports while its ask waits its turn is not asked', async () => {
-  // Break: the queue sends every ask it planned, so a bulb heard meanwhile is asked anyway.
   let known: KnownFirmware = NO_FIRMWARE;
   const asks: string[] = [];
   const hearing = bulbsHeard({ ...quietIo(), known: () => known, ask: async call => {
@@ -219,9 +202,6 @@ const twoBulbs = parseCatalog({ members: { 'light.a': ['bulb-1', 'bulb-2'] },
 const twoDevices = deviceList([['0x01', 'Desk'], ['0x02', 'Shelf']]);
 
 test('a state topic whose subscription fails is reported and subscribed again on the next device list; the other bulbs are still heard and asked', async () => {
-  // Break: the topic is marked subscribed before its subscription is confirmed, so one that fails is never tried again
-  // and that bulb's firmware is never heard (it stays stock); or the failure ends the pass, so the bulbs after it are
-  // neither subscribed nor asked.
   const tried: string[] = [], asks: string[] = [], reports: string[] = [], heard: BulbId[] = [];
   const handlers = new Map<string, (payload: JsonValue | undefined) => void>();
   const hearing = bulbsHeard({ ...quietIo(), report: message => reports.push(message), heard: bulb => heard.push(bulb),
@@ -249,8 +229,6 @@ test('a state topic whose subscription fails is reported and subscribed again on
 });
 
 test('a state topic whose subscription fails is tried again after the retry pause, with no new device list, and its bulb is then asked', async () => {
-  // Break: a failed subscription is retried only by a new catalog or device list, which may not come for days, so the
-  // bulb is never asked and stays stock.
   const tried: string[] = [], asks: string[] = [], waits: number[] = [];
   const pauses: (() => void)[] = [];
   const hearing = bulbsHeard({ ...quietIo(),
@@ -272,8 +250,6 @@ test('a state topic whose subscription fails is tried again after the retry paus
 });
 
 test('topics that keep failing are retried once each per retry pause, not once per failure', async () => {
-  // Break: every failed subscription arms its own retry, and each retry pass tries every failing topic, so with two
-  // failing topics the attempts double every pause.
   const tried: string[] = [];
   const pauses: (() => void)[] = [];
   const hearing = bulbsHeard({ ...quietIo(),
@@ -306,8 +282,6 @@ async function confirmedLater() {
 }
 
 test("a bulb is asked only once its state topic's subscription is confirmed, also when a second device list comes while it is in flight", async () => {
-  // Break: a second pass skips a topic whose subscription is still in flight and asks its bulb at once, so the reply
-  // comes before Home Assistant forwards the topic and is lost, and the bulb is never asked again this start.
   const { events, confirm, hearing } = await confirmedLater();
   const first = hearing.devices(deviceList([['0x01', 'Desk']]));
   const second = hearing.devices(deviceList([['0x01', 'Desk']]));
@@ -320,7 +294,6 @@ test("a bulb is asked only once its state topic's subscription is confirmed, als
 });
 
 test("a bulb that announces itself while its state topic's subscription is in flight is not asked before it is confirmed", async () => {
-  // Break: the announce asks on the device list's routes whether or not their topics are heard yet, so the reply is lost.
   const { events, confirm, hearing } = await confirmedLater();
   const listed = hearing.devices(deviceList([['0x01', 'Desk']]));
   await settled();

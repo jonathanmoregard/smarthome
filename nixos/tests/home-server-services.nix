@@ -67,14 +67,12 @@ let
 in
 assert builtins.elem "home-assistant.service" host.config.services.system-auto-deploy.healthUnits;
 # The declarative configuration.yaml copy must still run as a pre-start step.
-# `toList` because upstream defines ExecStartPre as a bare string and this
-# module no longer contributes a list definition to merge it into one.
+# `toList` because upstream defines ExecStartPre as a bare string.
 assert pkgsSystem.lib.any
   (entry: pkgsSystem.lib.hasInfix "configuration.yaml" entry)
   (pkgsSystem.lib.toList host.config.systemd.services.zigbee2mqtt.serviceConfig.ExecStartPre);
-# The deployer's real schedule and wiring, asserted against the production
-# configuration because the VM node below pushes the timer outside this run's
-# window. Without these, that override could quietly mask a regression here.
+# The deployer's real schedule and wiring, asserted on the production
+# configuration because the VM node below moves the timer out of this run.
 assert host.config.systemd.timers.system-deploy.timerConfig.OnBootSec == "3min";
 assert host.config.systemd.timers.system-deploy.timerConfig.OnUnitActiveSec == "15min";
 assert host.config.systemd.timers.system-deploy.wantedBy == [ "timers.target" ];
@@ -124,9 +122,9 @@ pkgsSystem.testers.runNixOSTest {
       services.smartd.enable = lib.mkForce false;
       services.tailscale.enable = lib.mkForce false;
 
-      # QEMU's USB serial device supplies a real tty.  The rule deliberately
-      # gives it the physical coordinator's by-id name, exercising the exact
-      # dependency path without requiring the radio in the VM.
+      # QEMU's USB serial device supplies a real tty, and the rule gives it the
+      # physical coordinator's by-id name, so the exact dependency path runs
+      # without the radio.
       virtualisation.qemu.options = [
         "-device qemu-xhci,id=zigbee-xhci"
         "-chardev null,id=zigbee-radio"
@@ -137,7 +135,6 @@ pkgsSystem.testers.runNixOSTest {
       '';
 
       homeServer = {
-        # These defaults are intentional boundaries for this task.
         mqttNetworkPasswordFile = null;
         matrixServerName = null;
         matrixSecretFile = null;
@@ -153,22 +150,18 @@ pkgsSystem.testers.runNixOSTest {
       age.secrets.cloudflared-home-assistant.file =
         lib.mkForce "${zigbeeTestAgenix}/cloudflared-home-assistant.age";
 
-      # Keep the real timer loaded and active, but out of this run's window.
-      # Production fires at OnBootSec=3min, inside the ~9 minutes this VM takes,
-      # and the sandbox has no network for the fetch, so system-deploy exits 1
-      # and the no-failed-units assertion below trips on a timing accident.
-      # Same override, and the same reason, as nixos/tests/home-server.nix.
-      # Transaction behaviour has its own VM in home-server-cd.nix.
+      # Keep the real timer loaded and active, but out of this run's window:
+      # production fires at OnBootSec=3min, inside the ~9 minutes this VM takes,
+      # and with no network for the fetch system-deploy exits 1 and trips the
+      # no-failed-units assertion below.
       systemd.timers.system-deploy.timerConfig = {
         OnBootSec = lib.mkForce "1h";
         OnUnitActiveSec = lib.mkForce "1h";
       };
 
-      # Same treatment, same reason: this run stops and starts Zigbee2MQTT
-      # repeatedly, and a watchdog tick landing in the middle of that would make
-      # the cases below depend on timing. Its behaviour is pinned far more
-      # thoroughly by checks.zigbee2mqtt-watchdog, which can stub the broker and
-      # systemd instead of needing a radio the VM does not have.
+      # The same for the watchdog: this run stops and starts Zigbee2MQTT
+      # repeatedly, and a tick in between would make the cases below depend on
+      # timing. checks.zigbee2mqtt-watchdog covers its behaviour.
       systemd.timers.zigbee2mqtt-watchdog.timerConfig = {
         OnBootSec = lib.mkForce "1h";
         OnUnitActiveSec = lib.mkForce "1h";
@@ -238,17 +231,8 @@ pkgsSystem.testers.runNixOSTest {
     home_server.succeed("test -c '${physicalCoordinator}'")
 
     home_server.succeed("systemctl show zigbee2mqtt.service -P LoadState | grep -Fx loaded")
-    # Three different dependency strengths, each load-bearing:
-    #   - the broker is a Wants=, because a failed Requires= cancels this
-    #     unit's start and leaves it inactive in a state indistinguishable
-    #     from a deliberate stop (Result=success either way), which the
-    #     watchdog then stands down from;
-    #   - the coordinator is a BindsTo=, because only BindsTo= propagates an
-    #     *unexpected* inactive transition, which is what an unplug is;
-    #   - both are After=, for ordering.
-    # Asserting the device under Requires= -- as this did until the unplug half
-    # of the replug test below was actually exercised -- pins the wiring that
-    # leaves Zigbee2MQTT running against a serial port that no longer exists.
+    # Wants= for the broker, BindsTo= for the coordinator, After= for both; the
+    # module says why.
     home_server.succeed(
         "systemctl cat zigbee2mqtt.service | grep '^Wants=' | grep -F mosquitto.service"
     )
@@ -278,9 +262,8 @@ pkgsSystem.testers.runNixOSTest {
         7, 1, 255, 0, 42, 9, 100, 3, 200, 17, 66, 5, 250, 13, 77, 1,
     ], network_key.group(0)
     home_server.succeed("systemctl stop zigbee2mqtt.service")
-    # The null QEMU radio can make Zigbee2MQTT's SIGTERM path throw "write
-    # after end".  This is an expected fixture-only teardown failure, not a
-    # production boot failure; clear it before the next independent case.
+    # The null QEMU radio can make Zigbee2MQTT's SIGTERM path throw "write after
+    # end", a fixture-only failure; clear it before the next case.
     home_server.succeed("systemctl reset-failed zigbee2mqtt.service")
     home_server.succeed("systemctl show zigbee2mqtt.service -P ActiveState | grep -Fx inactive")
 
@@ -335,21 +318,11 @@ pkgsSystem.testers.runNixOSTest {
     home_server.fail("ss -lnt | grep -F ':8080'")
     home_server.succeed("systemctl stop zigbee2mqtt.service; rm /var/lib/zigbee2mqtt/devices.yaml")
 
-    # A broker failure must not be able to cancel this unit's start. Masking
-    # mosquitto is how the VM gets a dependency that cannot be satisfied: under
-    # Requires= the start job is cancelled and Zigbee2MQTT lands inactive with
-    # Result=success, indistinguishable from a deliberate stop, which the
-    # watchdog stands down from -- so one mosquitto failure at boot left the
-    # radio dead for good. Under Wants= it starts regardless. This fails if the
-    # broker is ever moved back to Requires=.
-    # A broker that fails, rather than a masked one, which is both closer to
-    # the real scenario and the only thing that works here. Masking cannot be
-    # used: NixOS puts a store symlink in /etc/systemd/system for every unit,
-    # `systemctl mask` refuses to replace it, and a /run/systemd/system
-    # symlink to /dev/null is ignored because systemd.unit(5)'s search path
-    # ranks /etc/systemd/system *above* /run/systemd/system. Drop-ins behave
-    # differently: they merge from every load path rather than the highest one
-    # winning, so a /run drop-in does apply.
+    # A broker failure must not cancel this unit's start; this fails if the
+    # broker moves back to Requires=. The broker fails through a /run drop-in:
+    # masking cannot work, since NixOS links every unit into /etc/systemd/system,
+    # which outranks /run and which systemctl mask will not replace, while
+    # drop-ins merge from every load path.
     home_server.succeed("systemctl stop mosquitto.service")
     home_server.succeed(
         "mkdir -p /run/systemd/system/mosquitto.service.d && "
@@ -358,9 +331,8 @@ pkgsSystem.testers.runNixOSTest {
         "> /run/systemd/system/mosquitto.service.d/fail.conf && "
         "systemctl daemon-reload"
     )
-    # Preconditions, asserted rather than assumed: the broker has to really be
-    # unstartable. If it still came up, Zigbee2MQTT would go active for the
-    # wrong reason and this test would pass while proving nothing.
+    # The broker must really be unstartable, or Zigbee2MQTT would go active for
+    # the wrong reason and this would prove nothing.
     home_server.fail("systemctl start mosquitto.service")
     home_server.succeed("systemctl show mosquitto.service -P ActiveState | grep -Fx failed")
     home_server.succeed(
@@ -382,13 +354,8 @@ pkgsSystem.testers.runNixOSTest {
     home_server.wait_for_unit("mosquitto.service")
 
     # Replugging the coordinator must bring the radio back with no human in the
-    # loop, and that is two independent propagations: the unplug has to stop
-    # the service, and the re-add has to start it. Both need proving
-    # separately. An earlier version of this test asserted "inactive" right
-    # after a hand `systemctl stop` further up, so the unplug half was
-    # satisfied by that manual stop and was never exercised at all -- the
-    # second way this test has managed to pass while proving less than it
-    # claimed.
+    # loop: the unplug has to stop the service, and the re-add has to start it.
+    # Each half is proven on its own, the unplug half from a running service.
     device_unit = home_server.succeed(
         "systemd-escape -p --suffix=device '${physicalCoordinator}'"
     ).strip()
@@ -397,11 +364,9 @@ pkgsSystem.testers.runNixOSTest {
     )
     tty = home_server.succeed("readlink -f '${physicalCoordinator}'").strip()
 
-    # The unplug half. The VM's coordinator is a null character device, so the
-    # real Zigbee2MQTT cannot stay up long enough to watch a dependency-driven
-    # stop land. A drop-in replaces ExecStart and nothing else, leaving the
-    # unit's own bindsTo/after/wantedBy wiring -- the thing actually under test
-    # -- intact, against a process that stays put.
+    # The unplug half. The real Zigbee2MQTT cannot stay up on the VM's null
+    # device, so a drop-in replaces ExecStart alone and keeps the unit's
+    # bindsTo/after/wantedBy wiring, the thing under test.
     home_server.succeed(
         "mkdir -p /run/systemd/system/zigbee2mqtt.service.d && "
         "printf '%s\\n' '[Service]' 'ExecStart=' "
@@ -416,14 +381,8 @@ pkgsSystem.testers.runNixOSTest {
         timeout=60,
     )
 
-    # "Whatever the cause" includes a *clean* death. Under upstream's
-    # Restart=on-failure, systemd.service(5) counts exit code 0 and
-    # SIGHUP/SIGINT/SIGTERM/SIGPIPE as clean and does not restart, so a
-    # Zigbee2MQTT that exited 0 or took a SIGPIPE sat in "inactive" -- which
-    # the watchdog skips as somebody's decision, leaving the radio dead with
-    # nothing acting on it. `systemctl kill` signals the process without
-    # enqueueing a stop job, so Restart= applies and the unit has to come back
-    # on its own. This fails under on-failure.
+    # systemctl kill signals the process without enqueueing a stop job, so
+    # Restart= applies and the unit has to come back on its own.
     home_server.succeed("systemctl kill -s TERM zigbee2mqtt.service")
     home_server.wait_until_succeeds(
         "systemctl show zigbee2mqtt.service -P NRestarts | grep -vFx 0", timeout=90
@@ -433,11 +392,8 @@ pkgsSystem.testers.runNixOSTest {
         timeout=90,
     )
 
-    # Nothing stops the service here except the unplug itself. With Requires=
-    # in place of BindsTo= this assertion fails: systemd.unit(5) propagates
-    # only an *explicit* stop through Requires=, while BindsTo= "also does so
-    # when a listed unit stops unexpectedly", naming an unplugged backing
-    # device as exactly that case.
+    # Nothing stops the service here but the unplug, which systemd.unit(5)
+    # propagates through BindsTo= and not through Requires=.
     home_server.succeed(f"udevadm trigger --action=remove {tty}; udevadm settle")
     home_server.wait_until_succeeds(
         f"systemctl show '{device_unit}' -P ActiveState | grep -Fx inactive", timeout=60
@@ -452,10 +408,9 @@ pkgsSystem.testers.runNixOSTest {
         "systemctl daemon-reload"
     )
 
-    # The re-add half, with the real binary back in place. `wants` are pulled
-    # in when a unit *starts*, so re-announcing a device that never left
-    # produces no transition and therefore no recovery -- an add-only trigger
-    # passes while proving nothing, which is how this test first lied.
+    # The re-add half, with the real binary back in place. Wants= are pulled
+    # in when a unit starts, so re-announcing a device that never left
+    # produces no transition, and an add-only trigger proves nothing.
     starts_before = int(home_server.succeed(
         "journalctl -u zigbee2mqtt.service --no-pager -o cat | "
         "grep -c 'Starting Zigbee2MQTT version' || true"
@@ -474,24 +429,16 @@ pkgsSystem.testers.runNixOSTest {
         "systemctl stop zigbee2mqtt.service; systemctl reset-failed zigbee2mqtt.service"
     )
 
-    # The watchdog stands down during a deploy by reading ActiveState rather
-    # than calling `systemctl is-active`, and that is only correct because of
-    # what systemd reports for a running Type=oneshot. Both halves are pinned
-    # here against real systemd: that the deploy unit has that shape, and that
-    # a unit of that shape reports "activating" -- with is-active failing --
-    # for the whole time its ExecStart runs. The hermetic watchdog test has to
-    # stub this, and stubbed it as is-active=active until this assertion
-    # existed, which let a stand-down that could never fire look tested.
+    # The watchdog's deploy check relies on a running Type=oneshot without
+    # RemainAfterExit reporting activating, with is-active failing. Pinned
+    # against real systemd here, since the hermetic watchdog test stubs it.
     home_server.succeed("systemctl show system-deploy.service -P Type | grep -Fx oneshot")
     home_server.succeed(
         "systemctl show system-deploy.service -P RemainAfterExit | grep -Fx no"
     )
-    # --no-block, because the start job of a oneshot is not done until its
-    # process exits: systemd-run would otherwise block for the full sleep and
-    # only ever show the settled state.
-    # --collect, because stopping a oneshot mid-run leaves Result=exit-code and
-    # the unit parked in `failed`, which would trip the no-failed-units
-    # assertion that closes this composition.
+    # --no-block: a oneshot's start job is not done until its process exits.
+    # --collect: stopping a oneshot mid-run leaves it failed, which would trip
+    # the no-failed-units assertion that closes this composition.
     home_server.succeed(
         "systemd-run --unit=oneshot-contract --service-type=oneshot --no-block --collect "
         "/run/current-system/sw/bin/sleep 30"
@@ -507,14 +454,9 @@ pkgsSystem.testers.runNixOSTest {
     )
     home_server.fail("systemctl --failed --no-legend --plain | grep -F oneshot-contract")
 
-    # The deploy's baseline excuses a unit that is already down, and the thing
-    # that stops that from stranding Zigbee2MQTT is this reverse dependency: a
-    # switch starts every active target, so being wanted by multi-user.target is
-    # what gets an excused unit a start job. The module above adds the device
-    # unit to `wantedBy` for replug recovery, and a device unit is not a target
-    # -- if that list ever became only the device unit, the deploy would quietly
-    # stop reviving it and the watchdog would skip the result as a deliberate
-    # stop. home-server-cd pins the behaviour; this pins the wiring it needs.
+    # Only being wanted by multi-user.target gets an excused, stopped
+    # Zigbee2MQTT a start job at the next switch; the device unit in wantedBy
+    # is no target.
     home_server.succeed(
         "systemctl show zigbee2mqtt.service -P WantedBy | grep -F multi-user.target"
     )
@@ -523,11 +465,10 @@ pkgsSystem.testers.runNixOSTest {
     home_server.wait_until_succeeds(
         "curl -fsS http://127.0.0.1:8123/api/onboarding", timeout=300
     )
-    # Observed sockets, not a restatement of the module: Home Assistant answers
-    # on the IPv4 wildcard, keeps its IPv6 listener on loopback, and holds no
-    # routable IPv6 listener, so plain 8123 cannot follow a delegated IPv6
-    # prefix onto the Internet. The peer column reads `[::]:*`, never
-    # `[::]:8123`, so the negative check cannot match it by accident.
+    # Observed sockets: the IPv4 wildcard and IPv6 loopback, and no IPv6
+    # wildcard for a delegated IPv6 prefix to reach. The peer column reads
+    # [::]:* and never [::]:8123, so the negative check cannot match it by
+    # accident.
     listeners = home_server.succeed("ss -lnt | grep -F ':8123'")
     print("[diag] home-assistant listeners:\n" + listeners)
     assert "0.0.0.0:8123" in listeners, listeners

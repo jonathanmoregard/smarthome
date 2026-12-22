@@ -6,13 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-/**
- * The rollout bridges run beside the old automations, one room at a time, so
- * each is a new automation that acts only for rooms whose port switch is on.
- * Made-up automations: a remote, the dashboard controls, the app lamp change,
- * the schedule engine, the recovery tick, a house-wide store writer and a
- * retained legacy automation.
- */
+/** Rollout bridges are new automations beside the legacy ones, for the rooms handed to the port. */
 const SCRIPT = fileURLToPath(new URL('../../scripts/export-bridge.py', import.meta.url));
 const automations: Record<string, object> = {
   lighting_studio_remote_center: { id: 'r1', alias: 'Studio remote center', mode: 'queued',
@@ -89,8 +83,6 @@ test('the dashboard controls keep their own conditions and add the room check', 
 });
 
 test("the app lamp change keeps its person check and adds no room check: a call's reach is the port's to decide", async () => {
-  // Close-out r3 B2 ruling: the bridge passes every person's light call, whatever it targets; the port resolves the
-  // reach and drops the rooms not live (src/adapter/live-rooms.ts ownPart). Break: a second copy of the reach in Jinja.
   const { read } = await exportRollout();
   const change: Bridge = await read('lighting_schedule_lamp_change_detector.json');
   assert.match(templates(change), /user_id is not none/);
@@ -129,9 +121,6 @@ test('an automation the rollout does not know is refused rather than guessed', a
 });
 
 test('closeout r2 A1: the app lamp change bridge forwards a person\'s turn_off, which the port reads as a lamp switched off', async () => {
-  // The captured detector's own condition (reference/live/automations/lighting_schedule_lamp_change_detector.json:21)
-  // passes only `turn_on`: the old scripts made no override of a power-only call. The port reads `turn_off` as a
-  // person's off (src/adapter/codecs/inputs.ts:498), so its bridge must not keep that filter.
   const detector = { id: 'c1', alias: 'Lamp change', mode: 'queued',
     triggers: [{ trigger: 'event', event_type: 'call_service', event_data: { domain: 'light' } }],
     conditions: [{ condition: 'template', value_template: "{{ trigger.event.context.user_id is not none and trigger.event.data.service == 'turn_on' }}" }],
@@ -142,8 +131,8 @@ test('closeout r2 A1: the app lamp change bridge forwards a person\'s turn_off, 
 });
 
 test('the full cutover\'s lamp change bridge forwards a person\'s turn_off too, and keeps the rest of its condition', async () => {
-  // Break: the cutover export (`bridge()`, no --rollout) keeps the detector's `service == 'turn_on'` filter, so after
-  // the cutover a person's turn_off reaches the port only as a state change, and the next tick lights the lamp again.
+  // With the turn_on filter kept, a person's turn_off reaches the port only as a state change and the next tick
+  // relights the lamp.
   const root = await mkdtemp(join(tmpdir(), 'export-bridge-cutover-'));
   const source = join(root, 'automations'), output = join(root, 'out');
   await mkdir(source); await mkdir(join(root, 'scripts'));
@@ -168,8 +157,6 @@ test('a bridge forwards the automation\'s own variables, so the port reads the d
 });
 
 test('a bridge calls as_dict only on trigger values that are not strings, since the homeassistant start trigger\'s event is "start"', async () => {
-  // Break: TRIGGER_DATA calls value.as_dict() on every to_state, from_state and event, so a string event raises once on
-  // every HA restart in the three automations triggered by `homeassistant` start.
   const { run, read } = await exportRollout();
   assert.equal(run.status, 0, run.stderr);
   const engine = await read('lighting_schedule_engine.json') as { actions: Array<{ event_data: { args: Record<string, string> } }> };

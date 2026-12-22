@@ -13,9 +13,9 @@ import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 import { houseView, syntheticStates, world, writeBack } from './fixtures/house-view.ts';
 
 /**
- * A wall switch turned on is a person asking for light (owner, 2026-12-19, "a"): a bulb's power-up, its announce, in a
- * room switched off (the remote's power, a dashboard control) switches the room on, and it shows its block's light. A
- * room already on is unchanged: the bulb is sent its light, as before.
+ * A wall switch turned on is a person asking for light: a bulb's power-up, its announce, in a room switched off (the
+ * remote's power, a dashboard control) switches the room on, and it shows its block's light. A room already on is
+ * unchanged: the bulb is sent its light.
  */
 
 const HOUSE: RoomsGiven = { kind: 'house' };
@@ -48,7 +48,6 @@ const publishedTo = (turn: Turn, bulb: BulbId): Publish[] =>
   turn.outputs.flatMap(output => output.kind === 'publish' && output.publish.topic === `zigbee2mqtt/${bulb}` ? [output.publish] : []);
 
 test('a bulb powered up at the wall in a room switched off switches the room on', () => {
-  // Break: the room's off wins, so the bulb that lit at the wall is sent off again and the room stays dark.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   house.turn('12:00:10', roomOff);
@@ -60,7 +59,6 @@ test('a bulb powered up at the wall in a room switched off switches the room on'
 });
 
 test('a bulb powered up in a room already on changes no room\'s power', () => {
-  // Break: the announce toggles the room, or writes a power nobody asked for.
   const house = new House();
   house.turn('12:00:00', { kind: 'started' });
   const before = structuredClone(house.state?.model.overlays.roomPower);

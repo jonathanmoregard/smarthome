@@ -1,12 +1,11 @@
 """World model of bulbs and switches for the e2e harness.
 
-Both backends (the old Jinja scripts and the port) record the service calls
-they make against the same simulator. The `World` turns each recorded call
-into bulb and switch state, so a later task can compare where the lamps end
-up rather than the commands that got them there. Payloads are parsed, never
-compared as text: the backends format their JSON differently.
+The `World` turns each service call a backend records into bulb and switch
+state, so runs are compared on where the lamps end up, not on the commands.
+Payloads are parsed, never compared as text: the backends format JSON
+differently.
 
-Assumptions (the plan gives no ruling, so they are stated here):
+Assumptions:
 - A bulb starts on, at full level, with no colour ever sent.
 - A bulb remembers its last level and colour across Off, so a bare `ON` brings
   it back as it was.
@@ -67,10 +66,7 @@ class BulbInfo:
 
 @dataclass(frozen=True)
 class Line:
-    """A transition in progress.
-
-    A fade from Off ramps from level 0; a fade to Off ramps to 0 and is Off at `t1`.
-    """
+    """A transition in progress: a fade from Off ramps from level 0, one to Off ramps to 0 and is Off at `t1`."""
     start: BulbState
     end: BulbState
     t0: float

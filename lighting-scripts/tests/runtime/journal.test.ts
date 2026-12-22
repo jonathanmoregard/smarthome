@@ -46,7 +46,6 @@ test('round trip: every kind of belief comes back as it went in', () => {
 });
 
 test('an unreadable journal is no beliefs', () => {
-  // Break: a missing, empty, garbled or foreign file raises, or is read as something held.
   for (const text of [undefined, '', 'not json', 'null', '[]', '"text"', '{}', '{"version":2,"bulbs":{},"switches":{}}',
     '{"version":1,"bulbs":[],"switches":{}}']) {
     assert.deepEqual(loadBeliefs(text), NO_BELIEFS, String(text));
@@ -54,8 +53,6 @@ test('an unreadable journal is no beliefs', () => {
 });
 
 test('the share the beliefs were sent under comes back; a journal without one drove no room', () => {
-  // Review finding 8. Break: the share is lost, so a restart cannot tell a room handed over while the process was down;
-  // or a journal saved before the share was kept reads as the whole house, and its beliefs are trusted everywhere.
   const rooms = { kind: 'rooms' as const, rooms: new Set([toRoomId('den'), toRoomId('studio')]) };
   assert.deepEqual(loadJournal(saveJournal({ beliefs: EVERY_KIND, share: rooms, firmware: NO_FIRMWARE })),
     { beliefs: EVERY_KIND, share: rooms, firmware: NO_FIRMWARE });
@@ -83,7 +80,6 @@ test('an unreadable entry is no belief for that bulb or switch; the rest are kep
 });
 
 test('a send journalled before the report at the send was kept is no belief', () => {
-  // Break: an old entry is read with a made-up report, which the next turn would take as the bulb's answer or not.
   const text = JSON.parse(saveBeliefs(EVERY_KIND)) as { bulbs: Record<string, Record<string, unknown>> };
   delete text.bulbs['light.a3']?.reportedWhenSent;
   const loaded = loadBeliefs(JSON.stringify(text));
@@ -92,8 +88,6 @@ test('a send journalled before the report at the send was kept is no belief', ()
 });
 
 test("each bulb's firmware heard comes back; one that does not read is not known; a journal saved before it was kept reads its running candles' bulbs as candle", () => {
-  // Break: the firmware is not kept, so every restart takes each candle bulb for stock and ends its candle until the
-  // bulb reports again; or a garbled entry is read as stock or the candle.
   const firmware = { [toBulbId('light.a1')]: 'candle', [toBulbId('light.b1')]: 'stock' } as const;
   assert.deepEqual(loadJournal(saveJournal({ beliefs: EVERY_KIND, share: { kind: 'house' }, firmware })).firmware, firmware);
   const text = JSON.parse(saveJournal({ beliefs: EVERY_KIND, share: { kind: 'house' }, firmware })) as Record<string, unknown>;
