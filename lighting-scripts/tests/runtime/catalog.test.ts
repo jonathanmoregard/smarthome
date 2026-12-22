@@ -62,8 +62,7 @@ test('fields no consumer raises on default to empty instead of absent', () => {
 });
 
 test('the two row arrays keep absence distinct from emptiness', () => {
-  // Break: effects_ui_sync raises when the document names no rows, so a [] default would let a catalog that forgot
-  // its UI rows publish nothing instead of complaining.
+  // Break: ui_rows defaults to [], so a catalog that forgot its UI rows reads as one that has none.
   const parsed = parseCatalog(minimal);
   assert.equal(parsed.ui_rows, undefined);
   assert.equal(parsed.ui_discovery, undefined);

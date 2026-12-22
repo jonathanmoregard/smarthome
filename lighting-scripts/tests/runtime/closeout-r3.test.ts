@@ -337,8 +337,8 @@ function passes(conditions: JsonObject[], service: string, serviceData: JsonObje
 }
 
 test("closeout r3 B2: the rollout's lamp change bridge passes a person's call that names a port room by area, device or label", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: LAMP_CHANGE_ON_PORT (scripts/export-bridge.py) reads only service_data.entity_id; a call with no entity_id
-  // is not the port's, though callReach reads area_id, device_id and label_id.
+  // Break: the bridge reads only service_data.entity_id, so a call with no entity_id is not the port's, though
+  // callReach reads area_id, device_id and label_id.
   const { status, stderr, conditions } = rolloutDetector();
   assert.equal(status, 0, stderr);
   assert.equal(passes(conditions, 'turn_off', { entity_id: 'light.lamp_a2' }), true, 'control: by entity_id it passes');
@@ -364,8 +364,8 @@ test("closeout r3 B5: the rendered rollout lamp change conditions pass a person'
 });
 
 test("closeout r3 B9: a detector whose turn_on filter is worded otherwise is widened, or the export fails", { skip: WITHOUT_CAPTURES }, () => {
-  // Break: passing_turn_off is a str.replace of one exact text (scripts/export-bridge.py); the same filter with
-  // double quotes is left as it is, and the export still exits 0.
+  // Break: the export rewrites one exact text of the turn_on filter, so the same filter with double quotes is left
+  // as it is, and the export still exits 0.
   const captured = JSON.parse(readFileSync(CAPTURED, 'utf8')) as { config: JsonObject };
   const condition = (captured.config.conditions as { value_template: string }[])[0]!.value_template;
   assert.match(condition, /service == 'turn_on'/, 'control: the capture has the exact wording the export replaces');

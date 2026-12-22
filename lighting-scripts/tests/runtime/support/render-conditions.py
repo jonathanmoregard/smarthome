@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render an automation's template conditions as Home Assistant decides them, for tests/runtime/closeout-r3.test.ts.
+"""Render an automation's template conditions as Home Assistant decides them, for tests/runtime/closeout-r*.test.ts.
 
 Reads one JSON object on stdin: {conditions, trigger, areas, on}. `areas` maps an entity, device or label id to its
 area; `on` lists the entities `is_state(..., 'on')` holds for. Prints a JSON list of each template condition's verdict.

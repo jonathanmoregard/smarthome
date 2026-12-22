@@ -1,9 +1,9 @@
 /**
  * Decodes the helpers the dashboard edits, the registry's rooms and labels and
- * the catalog into `Config`. Decode only: the port never writes these helpers,
- * and their names appear nowhere in `src/domain/`. The catalog is refused at
- * load, since CI checks it before deploy; a helper a person edits at run time
- * recovers to a named default and never raises.
+ * the catalog into `Config`. The helpers' names appear nowhere in
+ * `src/domain/`. The catalog is refused at load, since CI checks it before
+ * deploy; a helper a person edits at run time recovers to a named default and
+ * never raises.
  */
 import type {
   BlockSchedule, BlockTiming, Config, Lamp, OverlayReset, OwnOrHouse, Remote, Room, RoomBlock, Schedule, Switch, WakeLight,

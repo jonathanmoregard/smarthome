@@ -3,7 +3,7 @@
  *
  * A write leaves when Home Assistant has it (it answered the call, or its state shows the value) or when a newer
  * change by someone else supersedes it; the sensor's changes are settled key by key. A refused write is retried on the
- * bulbs' backoff up to {@link MAX_ATTEMPTS} times, then parked and reported once; a call not made counts no try.
+ * bulbs' backoff, then parked and reported once at its {@link MAX_ATTEMPTS}th refusal; a call not made counts no try.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Instant } from '../domain/types/time.ts';

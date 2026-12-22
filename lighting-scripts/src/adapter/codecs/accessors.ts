@@ -1,4 +1,4 @@
-/** Lenient accessors for raw JSON read at the edge. */
+/** Accessors for raw JSON read at the edge. `list` and `timestamp` raise on a malformed value. */
 import type { JsonObject, JsonValue } from '../ha-client.ts';
 import type { HouseView } from './house.ts';
 import { isObject, jinjaList, ParseError, requireArray } from './parse.ts';

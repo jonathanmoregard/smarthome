@@ -9,10 +9,11 @@
 # change the watcher does not see.
 #
 # The code changes without a deploy, so this is no deploy health unit, and no
-# unit here may end `failed` or in auto-restart after a non-zero exit:
 # switch-to-configuration counts either (exit 4) and the deployer rolls the
-# whole system back. What only the operator can fix exits 78 and is not
-# retried; every other failure exits 0 and Restart=always retries it.
+# whole system back. Clone and npm ci run in the service process, not in
+# ExecStartPre or a oneshot before it, which a switch would wait for. Setup
+# that only the operator can fix exits 78 (`refuse`) and is not retried; every
+# other failure exits 0 and Restart=always retries it.
 
 let
   inherit (lib) mkEnableOption mkIf mkOption types;

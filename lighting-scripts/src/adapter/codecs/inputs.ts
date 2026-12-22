@@ -395,7 +395,7 @@ function rangeSaveOf(entity: string | undefined, profile: JsonValue | undefined,
   };
 }
 
-/** A switch's range save, refused first for a plant light, which takes no range (one kind per plug), then by `rangeRule`'s checks. */
+/** A switch's range save; a plant light is refused, as it takes no range (one kind per plug). */
 function rangeSaved(save: RangeSave, model: Model, now: Instant, house: HouseView): Msg[] {
   if (save.entity === undefined) throw new ParseError(NOT_PHYSICAL);
   const entity = save.entity, domain = entity.split('.')[0];

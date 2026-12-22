@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { fixSource, ownership, scan } from '../../scripts/item-order.mjs';
 
 /**
- * `scripts/item-order.mjs` is the TypeScript twin of `item_order_lint.rs`:
+ * `scripts/item-order.mjs` is the TypeScript twin of `item_order_lint.rs`, a Rust lint outside this repository:
  * types first, each with its own code; a callee below a caller; a single-use
  * helper inside its caller's block; public entry points first; tables after
  * their types. These cases mirror the Rust test's where they apply.

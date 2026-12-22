@@ -142,7 +142,7 @@ export function describe(value: JsonValue | undefined): string {
 
 /**
  * {@link parseFinite}, but a boolean is `1`/`0`, as Python's `float(True)` is.
- * Kept apart so that every other numeric parse still rejects a boolean.
+ * Kept apart from `parseFinite`, which rejects a boolean.
  */
 export function parsePythonNumeric(value: JsonValue | undefined): number | undefined {
   if (typeof value === 'boolean') return value ? 1 : 0;
@@ -232,7 +232,7 @@ export function requireNumber(container: JsonObject, key: string, context = 'val
   return value;
 }
 
-/** A parse deferred to its first read, then remembered, raise included. */
+/** A parse deferred to its first call, so a raise comes where the inline read sat. A value is kept; a raise is not. */
 export function lazy<T>(parse: () => T): () => T {
   let parsed = false;
   let value: T;

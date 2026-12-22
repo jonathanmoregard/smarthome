@@ -5,7 +5,7 @@ import type { JsonObject } from '../../src/adapter/ha-client.ts';
 
 /**
  * The lamps run Candle and their normal light only; a saved profile that
- * names Breathe or Colour loop shows the normal light instead of failing.
+ * names Breathe or Colour loop shows the normal light instead of failing (`lamp-profiles-codec.test.ts`).
  */
 
 const catalogDocument: JsonObject = {

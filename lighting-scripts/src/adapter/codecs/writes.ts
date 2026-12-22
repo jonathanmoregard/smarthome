@@ -109,11 +109,12 @@ export type DashboardWrite =
 
 /**
  * What the proxies and the discovered lights show otherwise: each row's
- * availability, each available profile editor's channels as its source light
- * shows them, and each discovered light's effect list (a light Home Assistant
- * does not report is left until it does). Nothing is sent that the proxy
- * already shows, except that `force` (a start) sends every row's availability
- * and every editor's channels. A live control's channels come from {@link dashboardWrites}.
+ * availability, each available profile editor's channels (the effect from its
+ * saved profile, the rest from its source light), and each discovered light's
+ * effect list (a light Home Assistant does not report is left until it does).
+ * Nothing is sent that the proxy already shows, except that `force` (a start)
+ * sends every row's availability and every editor's channels. A live control's
+ * channels come from {@link dashboardWrites}.
  */
 export function uiSyncWrites(house: HouseView, force: boolean): DashboardWrite[] {
   const writes: DashboardWrite[] = [];

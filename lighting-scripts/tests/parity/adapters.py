@@ -103,9 +103,10 @@ def pure_templates(module, rpc, compare=False):
 
 
 def simulator(stage, rpc, module_path=None):
-    """Patch `DrySim` so every run crosses the TypeScript RPC; its fixture builders stay, its interpreter never runs.
+    """Patch `DrySim` so every run crosses the TypeScript RPC; its fixture builders stay.
 
-    `Sim.__init__` runs `effects_catalog` once to seed its fixture: that export is a literal, read here without Jinja.
+    Its sequence interpreter raises, and it renders only the frozen wake oracle. `Sim.__init__` runs `effects_catalog`
+    once to seed its fixture: that export is a literal, read here without Jinja.
     """
     dry = importlib.import_module('dry_harness')
     original_init = dry.DrySim.__init__

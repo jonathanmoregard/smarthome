@@ -25,7 +25,7 @@ export type Config = {
   plantHours: PlantHours;
   /**
    * The plant dashboard's shared start, for plant lights with no start of their own; never a room's day start. None
-   * when the dashboard's time does not read, and such a plant light stays off.
+   * when the dashboard's time does not read, which leaves such a plant light with no start.
    */
   plantStart: TimeOfDay | undefined;
 };

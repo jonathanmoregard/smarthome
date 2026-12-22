@@ -22,9 +22,8 @@ import type { LampOverlay } from '../../src/domain/lamp-overlays.ts';
 import type { RemoteAdjustment, RemoteOverlay } from '../../src/domain/remote.ts';
 
 /**
- * The lighting state: the schedule with every overlay over it. Every test
- * starts from the synthetic house with its overlays taken away and changes one
- * thing. Times are UTC, on Monday 2026-09-21 unless a test names another day.
+ * The lighting state: the schedule with every overlay over it. Times are UTC,
+ * on Monday 2026-09-21 unless a test names another day.
  */
 
 const at = (time: string, day = 21): Instant => toInstant(Date.parse(`2026-09-${day}T${time}Z`) / 1000);
@@ -153,7 +152,7 @@ test('a block held over a room replaces its scheduled block', () => {
 
 test('over the house it reaches every room but not as a room\'s own', () => {
   // The house's hold reaches a room through the room's own hold, which holding a block over the house also writes for
-  // every room. On its own it reaches the lamps in no room.
+  // every room but the private ones. On its own it reaches the lamps in no room.
   const lampC = toLampId('light.lamp_c');
   const model = house(m => {
     m.config.lamps[lampC] = { room: undefined, bulbs: [{ bulb: toBulbId('bulb-c'), firmware: 'stock' }] };
@@ -329,7 +328,7 @@ test('steps beyond day and below cosy stay inside the step range', () => {
 });
 
 test('a remote step does nothing on a lamp running the candle', () => {
-  // The catalog's candle has remote_adjustment `ignore`. `light.lamp_a1` follows its room in cosy here, so its blend
+  // The candle ignores remote steps (`ignoresRemoteSteps`). `light.lamp_a1` follows its room in cosy here, so its blend
   // could move it.
   const model = house(m => {
     m.lampProfiles[lampA1] = { ...m.lampProfiles[lampA1]!, cosy: { ...m.lampProfiles[lampA1]!.cosy, follows: 'room' } };
@@ -386,7 +385,7 @@ test('a later brightness, colour or effect, from anyone, ends the off hold', () 
 });
 
 test('a room switched off by a person, then a colour on one lamp, lights that lamp only', () => {
-  // The off is its own flag, so a colour change, which leaves `lit` alone, still ends it.
+  // The off is an overlay of its own, so a newer colour part on one lamp still ends it there.
   const model = house(m => {
     m.overlays.lamps = [
       switchedOff({ kind: 'room', room: roomA }, at('12:00:00')),

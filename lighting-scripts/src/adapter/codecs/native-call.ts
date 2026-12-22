@@ -183,7 +183,7 @@ function xyRgb(x: number, y: number): number[] {
   return gamma.map(v => roundEven(v / peak * 255));
 }
 
-/** The white range of a lamp that reports none: the Jinja `| int(6500)` and `| int(2000)` defaults. */
+/** The white range with no lamp to read: the `| int(6500)` and `| int(2000)` defaults, as in `lampKelvinRange`. */
 const UNKNOWN_WHITE_RANGE = { max: 6500, min: 2000 };
 
 /**

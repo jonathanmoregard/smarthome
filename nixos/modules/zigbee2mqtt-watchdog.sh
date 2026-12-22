@@ -4,8 +4,9 @@
 # systemd sees only that the process exists (Type=simple: "active" means
 # "execed"). The bridge's availability topic is retained and backed by an MQTT
 # will, so the broker flips it to offline when Zigbee2MQTT dies or its
-# connection drops. Deaths are Restart=always's job; this covers a Zigbee2MQTT
-# still running with its broker connection dead or wedged.
+# connection drops; "online" proves the broker link, not that the radio passes
+# traffic. Beyond Restart=always, this restarts a unit left failed and a
+# Zigbee2MQTT still running with its broker connection dead or wedged.
 #
 # It stands down when something else owns the unit: a deploy in progress, the
 # broker down, the coordinator absent (the device unit brings the service back

@@ -82,7 +82,7 @@ export type RequestedLight =
   | { power: 'on'; brightness: RequestedBrightness | undefined; colour: Colour | undefined; effect: RequestedEffect | undefined }
   | { power: 'toggle' };
 
-/** A step moves each lamp the call reaches from the level that lamp shows (off counts as 0). */
+/** A step from the level shown, off as 0: each lamp's own, or for a room named whole, its first reached lamp's. */
 export type RequestedBrightness = { kind: 'fixed'; brightness: Brightness } | { kind: 'step'; by: BrightnessStep };
 
 /** A fixed level as it is; a step from the level shown, held to 0 to 255 as Home Assistant holds it. */

@@ -317,7 +317,6 @@ in
     })
 
     (mkIf zigbeeEnabled {
-      # Covers any cause of a dead radio that the unit settings above do not.
       systemd.services.zigbee2mqtt-watchdog = {
         description = "Restart Zigbee2MQTT when its bridge is not online";
         after = [ "mosquitto.service" ];

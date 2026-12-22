@@ -1,7 +1,8 @@
 """No household identifier in the committed e2e harness or its design documents: the repo is public.
 
 Every identifier the private captures hold is read as the reference backend loads them, in a child process, and no
-committed file in scope may name one. A failure gives file:line and the identifier's kind, never the identifier.
+committed file in scope may name one but those `PUBLIC_HELPERS` and `GENERIC_WORDS` allow. A failure gives
+file:line and the identifier's kind, never the identifier.
 """
 from __future__ import annotations
 from collections.abc import Mapping

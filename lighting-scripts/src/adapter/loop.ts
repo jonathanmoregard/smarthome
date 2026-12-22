@@ -74,8 +74,8 @@ export type AdapterState = {
 };
 
 /**
- * The overrides sensor's overlays and ranges replace the Model's only on its first read after being unread; it is
- * read with the port's own waiting writes laid over it.
+ * Decoded whole at a start. Otherwise the kept Model; on the overrides sensor's first read after being unread, its
+ * overlays and ranges replace the Model's. The sensor is read with the port's own waiting writes laid over it.
  */
 function modelRead(state: AdapterState | undefined, input: HaInput, house: HouseView, reported: HouseView, firmware: KnownFirmware, now: Instant):
   { model: Model; from: ConfigFrom; overrides: OverridesRead } {

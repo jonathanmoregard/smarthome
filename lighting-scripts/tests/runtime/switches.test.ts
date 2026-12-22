@@ -11,8 +11,8 @@ import type { Model } from '../../src/domain/update.ts';
 
 /**
  * Whether each switch is on (`switchPower`): a switch overlay that still
- * applies, else the switch's range rule against its room's level, else its
- * block's on/off setting.
+ * applies, else its range rule against its room's level, else the plug's own
+ * profile, else its block's on/off setting.
  *
  * The synthetic house without its overlays, Monday 2026-09-21, UTC:
  * `switch.plug_a` in `room-a` is on from 20 % to 60 % of the room's level.

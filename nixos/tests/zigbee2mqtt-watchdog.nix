@@ -8,8 +8,6 @@ pkgs.runCommand "zigbee2mqtt-watchdog-contract"
   nativeBuildInputs = [ pkgs.bash pkgs.coreutils ];
 }
 ''
-  # Not piped into tee: a pipeline reports tee's status, so every failing
-  # check would pass.
   if bash ${driver} ${script} > "$out"; then
     cat "$out"
   else

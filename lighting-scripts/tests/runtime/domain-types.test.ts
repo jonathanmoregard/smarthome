@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * `scripts/domain-types.mjs` fails when an exported signature in `src/domain` types a value as plain `string` or
- * `number` and no allowlist entry covers the site. It runs against small fixture trees, each with its own allowlist.
+ * `number` and no allowlist entry covers the site. It runs against small fixture trees, each case with its allowlist.
  */
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/domain-types.mjs', import.meta.url));

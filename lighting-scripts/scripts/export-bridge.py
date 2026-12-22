@@ -143,9 +143,9 @@ def bridge(slug, original):
 
 
 # Rollout: the old automations skip rooms whose input_boolean.ls_<room>_on_port
-# is on, and each rollout bridge is a new automation (id + '_port') that forwards
-# only those rooms. House-wide store writers get none: the old scripts stay the
-# overlay store's one writer, since a second would commit every event twice.
+# is on, and each rollout bridge is a new automation (id + '_port') beside its
+# old one. House-wide store writers get none: the old scripts stay the overlay
+# store's one writer, since a second would commit every event twice.
 ROLLOUT_OLD_ONLY = {
     'lighting_schedule_override_store_writer': 'Commits the ls_override events the old automations fire; one writer for the overlay store.',
     'lighting_schedule_end_overrides': 'Expires overlays house-wide; the old scripts commit, the port renders from the store.',
@@ -165,7 +165,6 @@ def template(text):
 
 
 def rollout_bridge(slug, original, remotes):
-    """The bridge as a new automation beside the old one, acting only for rooms on the port."""
     if 'id' not in original:
         raise ValueError(f'{slug} has no id to derive the rollout id from')
     result = bridge(slug, original)

@@ -135,8 +135,8 @@ export function parseCatalog(document: JsonValue | undefined): Catalog {
     throw new ParseError(`catalog must be an object, got ${describe(document)}`);
   }
   const at = 'catalog';
-  // Nothing is required here: tests and single-script snapshots carry partial
-  // catalogs, and every consumer treats absent as empty.
+  // Nothing is required here, so the partial catalogs of tests and single-script snapshots parse;
+  // `parseDeployedCatalog` checks a deployed one.
   return {
     effects: withoutRemovedEffects(recordMap(document, 'effects', at, parseEffect)),
     members: lampMembers(document, at),
@@ -191,7 +191,7 @@ function lampMembers(document: JsonObject, context: string): Record<LampId, Bulb
   return Object.fromEntries(Object.entries(members).map(([lamp, bulbs]) => [toLampId(lamp), bulbs.map(toBulbId)]));
 }
 
-/** `{}` when the key is absent, because every consumer only iterates these. */
+/** `{}` when the key is absent: to an iteration or a lookup, absent and empty are the same. */
 function stringListMap(document: JsonObject, key: string, context: string): Record<string, string[]> {
   if (document[key] === undefined) return {};
   const mapping = requireObject(document, key, context);

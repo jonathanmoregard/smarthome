@@ -650,10 +650,10 @@ pkgs.runCommand "smarthome-hydrator-harness"
       publisher_pid=$!
 
       helper_status=0
-      # Enough retries to outlast a slow publisher; BUDGET still caps them.
       NIX_STORE_DIR="$TARGET_STORE" \
       NIX_STATE_DIR="$TARGET_STATE" \
       NIX_LOG_DIR="$TARGET_LOG" \
+        # Enough retries to outlast a slow publisher; BUDGET still caps them.
         bash "$script" --timeout-seconds "$BUDGET" --interval 1 --attempts 30 \
           --from "file://$DELAYED_CACHE" \
           --trusted-key "$PUBLIC_KEY" \

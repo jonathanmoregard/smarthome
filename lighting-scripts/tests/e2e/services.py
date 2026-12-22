@@ -1,9 +1,10 @@
 """Helper services on the reference simulator, written as the port's simulator writes them.
 
 The preserved reference simulator blocks most helper services, so a remote press stops in its gesture script.
-`install` gives it the port's versions: the helper's state becomes JavaScript's `String(value)` (`2.0` is `"2"`,
-`1e21` is `"1e+21"`) and its attributes stay. `timer.start` and `timer.cancel` are not helpers, but the gesture
-scripts call them between the helper writes. A saved profile still goes through the reference's template-light shim.
+`install` gives it the port's versions (`WRITES`): a value written as text is JavaScript's `String(value)` (`2.0`
+is `"2"`, `1e21` is `"1e+21"`), and the helper's attributes stay. `timer.start` and `timer.cancel` are not
+helpers, but the gesture scripts call them between the helper writes. A saved profile still goes through the
+reference's template-light shim.
 """
 from __future__ import annotations
 from collections.abc import Callable, Mapping

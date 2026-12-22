@@ -34,8 +34,8 @@ test('official HA client sends service frames and releases event subscriptions o
 });
 
 test('a guarded call is made as a script that answers refused, with the stamp seen, when its entity changed since it was read', async () => {
-  // Home Assistant's execute_script answers `{guard: 'written'}` when fresh and `{guard: 'refused', seen: <last_updated>}`
-  // when stale, success either way.
+  // Over this sequence, Home Assistant's execute_script answers `{guard: 'written'}` when fresh and
+  // `{guard: 'refused', seen: <last_updated>}` when stale, success either way.
   class ScriptPort extends SocketPort {
     override send(data: string) {
       const frame = JSON.parse(data) as Record<string, unknown>; this.frames.push(frame);

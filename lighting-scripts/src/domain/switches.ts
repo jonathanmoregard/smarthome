@@ -29,9 +29,8 @@ export type RangeDefaults = Record<'bright' | 'cosy', PercentRange>;
 
 /**
  * What a room's switches read: the room's stage, still in a block or moving (a
- * fade or the wake fade, during which switches are sent nothing), and the
- * room's own light, its block light with the room's overlays, whose level a
- * range rule reads.
+ * fade or the wake fade), and the room's own light, its block light with the
+ * room's overlays, whose level a range rule reads.
  */
 export type RoomLight = {
   stage: { moving: false; block: Block } | { moving: true };
@@ -60,11 +59,12 @@ export function switchButtonPressed(overlays: SwitchOverlays, config: Config, pr
 }
 
 /**
- * The checks that read Home Assistant's devices stay at the edge. A switch
- * overlay on it stays. A plug the config does not hold yet (no on/off label,
- * no rule before) becomes one of the house's switches, in the room the save
- * names, as reading the config again would make it; until then a room the
- * config holds no schedule for follows the house's.
+ * A switch's range rule saved from the dashboard; the checks that read Home
+ * Assistant's devices stay at the edge. A switch overlay on the switch stays. A
+ * plug the config does not hold yet (no on/off label, no rule before) becomes
+ * one of the house's switches, in the room the save names, as reading the
+ * config again would make it; until then a room the config holds no schedule
+ * for follows the house's.
  */
 export function rangeSaved(config: Config, rules: RangeRules, saved: RangeSaved): { config: Config; switchRanges: RangeRules } {
   const held = config.switches[saved.switch];

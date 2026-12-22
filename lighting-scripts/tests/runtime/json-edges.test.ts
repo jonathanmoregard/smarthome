@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-/** Runs `scripts/json-edges.mjs` on a fixture whose only JSON sits in `src/domain/types/bag.ts`. */
+/** `scripts/json-edges.mjs` counts JSON types in src/domain, and in src/adapter outside its edges. */
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/json-edges.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('./fixtures/json-edges/', import.meta.url));

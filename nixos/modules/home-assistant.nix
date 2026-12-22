@@ -36,8 +36,8 @@ let
     ];
   });
 
-  # Not in nixpkgs; the release is a single plain JS file, so there is nothing
-  # to build.
+  # The lighting-schedule dashboard boxes each room with it. Not in nixpkgs;
+  # the release is a single plain JS file, so there is nothing to build.
   vertical-stack-in-card = pkgs.stdenvNoCC.mkDerivation rec {
     pname = "vertical-stack-in-card";
     version = "1.1.4";

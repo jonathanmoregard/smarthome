@@ -12,11 +12,10 @@ import type { RemoteModel, RemotePreset } from '../../src/domain/remote.ts';
 import type { ModeOverlay } from '../../src/domain/mode.ts';
 
 /**
- * `npm test` strips types without checking them and `npm run check` reads only
- * `src/`, so the first test compiles this file and the fixture: every
- * `satisfies` and `@ts-expect-error` below is checked there, and an
- * expect-error line whose type stops refusing the value is reported unused
- * (TS2578).
+ * `npm test` strips types without checking them, so the first test compiles
+ * this file and the fixture: every `satisfies` and `@ts-expect-error` below is
+ * checked there, and an expect-error line whose type stops refusing the value
+ * is reported unused (TS2578).
  */
 
 const PROJECT = fileURLToPath(new URL('../../', import.meta.url));

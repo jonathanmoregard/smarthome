@@ -355,7 +355,7 @@ pkgsSystem.testers.runNixOSTest {
 
     # Replugging the coordinator must bring the radio back with no human in the
     # loop: the unplug has to stop the service, and the re-add has to start it.
-    # Each half is proven on its own, from a running service.
+    # Each half is proven on its own, the unplug half from a running service.
     device_unit = home_server.succeed(
         "systemd-escape -p --suffix=device '${physicalCoordinator}'"
     ).strip()
@@ -465,10 +465,10 @@ pkgsSystem.testers.runNixOSTest {
     home_server.wait_until_succeeds(
         "curl -fsS http://127.0.0.1:8123/api/onboarding", timeout=300
     )
-    # Observed sockets: the IPv4 wildcard and IPv6 on loopback only, so plain
-    # 8123 cannot follow a delegated IPv6 prefix onto the Internet. The peer
-    # column reads [::]:* and never [::]:8123, so the negative check cannot
-    # match it by accident.
+    # Observed sockets: the IPv4 wildcard and IPv6 loopback, and no IPv6
+    # wildcard for a delegated IPv6 prefix to reach. The peer column reads
+    # [::]:* and never [::]:8123, so the negative check cannot match it by
+    # accident.
     listeners = home_server.succeed("ss -lnt | grep -F ':8123'")
     print("[diag] home-assistant listeners:\n" + listeners)
     assert "0.0.0.0:8123" in listeners, listeners

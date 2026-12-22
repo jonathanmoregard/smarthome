@@ -124,8 +124,7 @@ function decodePower(count: number, token: string | undefined, anyOn: boolean): 
 /**
  * The cursor as a button; any cursor that is not one of the five (`-1` after
  * a power press, `-2` unreadable) is none, which the dial reads as "after a
- * power press". The scripts instead turned `-2` nowhere for every button (see
- * `dialTurn` in `src/domain/remote.ts`).
+ * power press". The scripts instead turned `-2` nowhere for every button.
  */
 function decodePresetButton(cursor: number): PresetButton | undefined {
   return Number.isInteger(cursor) ? PRESET_BUTTONS[cursor] : undefined;

@@ -633,7 +633,7 @@ test('a look that shows a switch differing from our open send is no press: the s
     'control: with no send of ours it is a press');
 });
 
-/* Known defects, marked `todo` while they stand so the suite stays green. */
+/* Closeout reproducers. A defect that still stands is marked `todo`, so the suite stays green. */
 
 test('closeout r1 A2: a level set behind our back under a running candle is put back, the candle with it', { todo: 'owner decision: candle unobservable' }, () => {
   // A bulb believed to run the candle is checked for its power only, so a level the firmware took from someone else

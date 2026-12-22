@@ -1,6 +1,6 @@
 /**
- * The only place a wire string becomes a domain id, and the parse layer's range
- * wrappers. Only the codecs call them. Most id constructors check nothing.
+ * Turns wire strings into domain ids, and holds the parse layer's range
+ * wrappers. Most id constructors check nothing.
  */
 import type { BulbId, DashboardControlId, Id, LampId, RemoteId, RoomId, SwitchId } from '../../domain/types/ids.ts';
 import type { Brightness, BrightnessStep, ColourChannel, Kelvin, Level, Percent, PercentRange } from '../../domain/types/light.ts';

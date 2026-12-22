@@ -10,7 +10,7 @@ import { bulbsHeard, SUBSCRIBE_RETRY_MS } from '../../src/main.ts';
 import type { BulbsHeardIo } from '../../src/main.ts';
 
 /**
- * A bulb runs the candle when the OTA file version Zigbee2MQTT reports (`update.installed_version`) is in our
+ * A bulb can run the candle when the OTA file version Zigbee2MQTT reports (`update.installed_version`) is in our
  * `0x1940CAxx` family; anything else is stock, and a message with no version leaves what was last heard. The state
  * topic is the bulb's Zigbee2MQTT friendly name, looked up in the device list: the catalog's command topic may use
  * the IEEE address.

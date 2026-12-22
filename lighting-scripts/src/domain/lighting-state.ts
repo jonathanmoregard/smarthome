@@ -305,7 +305,7 @@ export function lightingState(model: LightingSources, now: Instant): LightingSta
   return { lamps, switches: { ...switchPower(model, rooms, now), ...plantPower(model, now) } };
 }
 
-/** After the next-block reset; shared by `lightingState` and the remote. */
+/** The overlays that apply to a lamp at `now`, after the next-block reset. */
 export function overlaysOn(model: LightingSources, lamp: LampId, now: Instant): AppliedOverlays {
   const room = roomOfLamp(model.config, lamp);
   return applied(model, room, lamp, blockPosition(model.config, room, now), true);

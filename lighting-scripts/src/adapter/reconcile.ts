@@ -309,7 +309,7 @@ export function nextRetry(beliefs: Beliefs, now: Instant): Instant | undefined {
 /**
  * A switch we sent `power`, first at `sentAt`, not yet seen to show it: `open`, sent `attempts` times and sent again
  * from `retryAt`; or `parked`, after {@link MAX_ATTEMPTS} sends it did not show, sent nothing more until its target
- * moves or Home Assistant is back. Only Home Assistant's report of the target ends it ({@link switchesSeen}).
+ * moves or Home Assistant is back. It ends when the switch shows `power` or the target leaves it ({@link switchesSeen}).
  */
 export type SwitchSent =
   | { kind: 'open'; power: Power; sentAt: Instant; attempts: Attempts; retryAt: Instant }
@@ -317,7 +317,7 @@ export type SwitchSent =
 
 /**
  * A switch was pressed when it was in reach at the last look (one back from out of reach is a return, sent its
- * target: Amendment 8.1), now shows another power, and no send of ours is open.
+ * target: Amendment 8.1), now shows another power, and we hold no send to it, open or parked.
  *
  * The host runs a turn on each change of a switch's power, in Home Assistant's order, so the last look is the one
  * just before it; a switch is sent only a power it does not show, so a change under an open send is ours landing. No
@@ -386,7 +386,7 @@ export function litByUs(before: Observed, after: Observed, beliefs: Beliefs): Bu
   });
 }
 
-/** How long after its target moved a superseded switch send may still land: the longest wait between switch sends. */
+/** How long a superseded switch send may still land after its target moved: no less than any wait between sends. */
 const LATE_LANDING: Seconds = RETRY_CAP;
 
 /**

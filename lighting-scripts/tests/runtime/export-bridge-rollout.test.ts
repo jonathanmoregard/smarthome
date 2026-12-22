@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-/** Rollout bridges run beside the legacy automations, so each acts only for rooms whose port switch is on. */
+/** Rollout bridges are new automations beside the legacy ones, for the rooms handed to the port. */
 const SCRIPT = fileURLToPath(new URL('../../scripts/export-bridge.py', import.meta.url));
 const automations: Record<string, object> = {
   lighting_studio_remote_center: { id: 'r1', alias: 'Studio remote center', mode: 'queued',

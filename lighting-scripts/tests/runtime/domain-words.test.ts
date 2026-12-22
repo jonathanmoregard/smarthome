@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url';
 /**
  * `scripts/domain-words.mjs` counts, over `src/domain`, the words spec v3
  * section 5.1 wants gone from the domain, and fails when a count rises above
- * its ceiling. The expected counts below are counted by hand from
- * `fixtures/domain-words/src/domain/sample.ts`, not by the script.
+ * its ceiling. The expected counts below are counted by hand from the fixture
+ * tree `fixtures/domain-words/src/domain/`, not by the script.
  */
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/domain-words.mjs', import.meta.url));

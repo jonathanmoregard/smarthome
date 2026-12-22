@@ -365,8 +365,8 @@ test("a remote's helpers and a block light's store of a room that is not live ar
 });
 
 test('the whole house is the port\'s only by `--live-rooms all`, never by listing every room', () => {
-  // Listing every lamp room leaves the old house-wide automations running: two writers of the dashboard, the mode
-  // and the house's overlays.
+  // Break: listing every lamp room makes the port the whole house's while the old house-wide automations still run:
+  // two writers of the dashboard, the mode and the house's overlays.
   assert.deepEqual(roomsGiven(['--live', '--live-rooms', 'all']), { kind: 'house' });
   assert.deepEqual(roomsGiven(['--live-rooms', 'studio']), { kind: 'listed', rooms: new Set(['studio']) });
   const run = (given: RoomsGiven) => {
