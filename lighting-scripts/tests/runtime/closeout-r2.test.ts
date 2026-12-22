@@ -31,10 +31,8 @@ import { servicesTook } from './support/fake-ha-services.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
 /**
- * Close-out round 2 reproducers (`.superpowers/sdd/2026-11-22-m2-m6-build/closeout-r2-{A,B}.md`). Each defect that
- * reproduced is a test marked `todo` with its id while it stands; the fixer makes it pass and drops the mark. A test
- * not marked is a refuted claim, kept as the check that refuted it. The synthetic house, Monday 2026-09-21, UTC:
- * `room-a` (light.lamp_a1: bulb-a1, bulb-a2; light.lamp_a2: bulb-a3; switch.plug_a), `room-b` (light.lamp_b1: bulb-b1).
+ * The synthetic house, Monday 2026-09-21, UTC: `room-a` (light.lamp_a1: bulb-a1, bulb-a2; light.lamp_a2: bulb-a3;
+ * switch.plug_a), `room-b` (light.lamp_b1: bulb-b1). A `refuted` test keeps the check that refuted the claim.
  */
 
 const catalog = parseCatalog(CATALOG);
@@ -43,8 +41,6 @@ const bulbA3 = 'bulb-a3' as BulbId;
 const roomA = toRoomId('room-a'), roomB = toRoomId('room-b');
 const HOUSE: RoomsGiven = { kind: 'house' };
 const AREAS = { 'light.lamp_a1': 'room-a', 'light.lamp_a2': 'room-a', 'light.lamp_b1': 'room-b', 'switch.plug_a': 'room-a', 'remote-a': 'room-a' };
-
-/* The host over a fake Home Assistant, as tests/runtime/host.test.ts runs it. */
 
 /** Home Assistant as the host sees it: each call recorded, its helper writes applied, its publishes reaching the bulbs. */
 class FakeHa implements HaClient {
@@ -61,9 +57,9 @@ class FakeHa implements HaClient {
   }
 
   /**
-   * A guarded call is refused, as the script the client sends stops, when its entity was updated since the guard's
-   * read. Home Assistant answers it as it answers that script, success with the script's response, and the client's
-   * own reading of that answer decides whether the call was taken.
+   * A guarded call is refused when its entity was updated since the guard's read. Home Assistant answers it as it
+   * answers the script the client sends, success with the script's response, so the client's own reading of that
+   * answer decides whether the call was taken.
    */
   async call(call: ServiceCall): Promise<string | undefined> {
     this.calls.push(call);
@@ -86,7 +82,6 @@ class FakeHa implements HaClient {
     return takenContext(call.guard === undefined ? { context } : { context, response: { guard: 'written' } }, call.guard);
   }
 
-  /** A probe is answered. */
   async probe(): Promise<void> {}
 
   mirror(): HouseMirror {
@@ -113,8 +108,6 @@ async function open(ha: FakeHa, now: { time: Instant }, rooms: RoomsGiven = HOUS
   return { host: await Host.open(io, ha.mirror(), catalog), logged };
 }
 
-/* The loop alone, as tests/runtime/loop.test.ts runs it: each output taken, the house left as the test sets it. */
-
 const STARTING: Kept = { kind: 'starting', beliefs: NO_BELIEFS, share: { kind: 'house' }, firmware: SYNTHETIC_FIRMWARE };
 
 /** Turns over `states`, with the bulbs written in, each settled with every output taken; `view` may change the house the turn reads. */
@@ -130,8 +123,8 @@ function loop(states: Record<string, EntityState>) {
 }
 
 test("closeout r2 A1: a person's bridged turn_off holds the lamp off at the next tick", async () => {
-  // The bridge now forwards a person's turn_off (export-bridge-rollout.test.ts). An off that reaches the port only as a
-  // state change, with no call behind it, is put back: the owner's rule (2026-11-23) restores a lamp wrongly off.
+  // The bridge forwards a person's turn_off. An off that reaches the port only as a state change, with no call behind
+  // it, is put back, as any lamp wrongly off is restored.
   const offAfterTick = async (bridgedCall: boolean) => {
     const ha = new FakeHa(), now = { time: at('12:00:00') };
     const { host } = await open(ha, now);
@@ -156,8 +149,8 @@ test("closeout r2 A1: a person's bridged turn_off holds the lamp off at the next
 });
 
 test('closeout r2 A2: a wake time changed in Home Assistant is the one the next tick uses', () => {
-  // Break: the config is read again only on `helper changed` (src/adapter/loop.ts:156); a state_changed only moves the
-  // host's mirror (src/host.ts:157-159), and no rollout bridge forwards the wake helper, so the Model keeps 06:00.
+  // Break: the config is read again only on `helper changed`; a state_changed only moves the host's mirror, and no
+  // rollout bridge forwards the wake helper, so the Model keeps 06:00.
   const moved = at('05:15:00', 22);
   const wakeAt = (input: HaInput) => {
     const states = syntheticStates(), turn = loop(states);
@@ -244,8 +237,8 @@ test("closeout r3 B4: a guarded sensor write Home Assistant answered refused sta
 });
 
 test("closeout r2 B1: a lamp moved to another room in Home Assistant's registry is in that room at the next tick", () => {
-  // Break: a registry event re-reads the house into the mirror only (src/main.ts:58, 68; src/host.ts:165-167), queuing
-  // no input, and the next tick keeps the config's rooms (src/adapter/loop.ts:156).
+  // Break: a registry event re-reads the house into the mirror only, queuing no input, and the next tick keeps the
+  // config's rooms.
   const lampB1 = 'light.lamp_b1' as LampId;
   const roomOf = (input: HaInput) => {
     const turn = loop(syntheticStates());
@@ -258,9 +251,8 @@ test("closeout r2 B1: a lamp moved to another room in Home Assistant's registry 
 });
 
 test('closeout r2 B3: a missing Zigbee2MQTT bridge sensor is not silent: the bulbs are sent their light, or the log names it', async () => {
-  // Break: an absent `binary_sensor.zigbee2mqtt_bridge_connection_state` reads as disconnected
-  // (src/adapter/codecs/observed.ts:34), so nextSends sends no bulb (src/adapter/reconcile.ts:299), nothing is
-  // logged, and the host's heartbeat stays on (src/host.ts:182).
+  // Break: an absent `binary_sensor.zigbee2mqtt_bridge_connection_state` reads as disconnected, so no bulb is sent,
+  // nothing is logged, and the host's heartbeat stays on.
   const started = async (states: Record<string, EntityState>) => {
     const ha = new FakeHa(states), now = { time: at('12:00:00') };
     const { host, logged } = await open(ha, now);
@@ -278,8 +270,8 @@ test('closeout r2 B3: a missing Zigbee2MQTT bridge sensor is not silent: the bul
 });
 
 test('closeout r2 B4: a bulb the catalog gives no topic is not believed sent', () => {
-  // Break: `publishes` makes no publish for a bulb with no topic (src/adapter/encode.ts:84), so its send is carried by
-  // no output (src/adapter/loop.ts:226) and is settled as sent (src/adapter/loop.ts:116-121).
+  // Break: `publishes` makes no publish for a bulb with no topic, so its send is carried by no output and is settled
+  // as sent.
   const { 'bulb-a3': _dropped, ...topics } = CATALOG.topics as Record<string, string>;
   const noTopic = parseCatalog({ ...CATALOG, topics });
   const turn = loop(syntheticStates())('12:00:00', { kind: 'started' }, house => ({ ...house, catalog: noTopic }));
@@ -290,7 +282,6 @@ test('closeout r2 B4: a bulb the catalog gives no topic is not believed sent', (
 });
 
 test('closeout r2 B4 (ruling): a bulb the catalog gives no topic gets no belief, and the error names it once', () => {
-  // Break: the bulb is believed (sent, or retrying) for a publish never made; or nothing names it; or it is named every turn.
   const { 'bulb-a3': _dropped, ...topics } = CATALOG.topics as Record<string, string>;
   const noTopic = parseCatalog({ ...CATALOG, topics }), turn = loop(syntheticStates());
   const view = (house: ReturnType<typeof houseView>) => ({ ...house, catalog: noTopic });
@@ -301,8 +292,8 @@ test('closeout r2 B4 (ruling): a bulb the catalog gives no topic gets no belief,
 });
 
 test('closeout r2 B5: a range saved for a plug alone in its room applies at once', () => {
-  // Break: rangeSaved adds the plug but not its room to config.rooms (src/domain/switches.ts:82-84), so switchPower
-  // takes it as roomless and skips the rule (src/domain/switches.ts:110, 118) until the config is read again.
+  // Break: rangeSaved adds the plug but not its room to config.rooms, so switchPower takes it as roomless and skips
+  // the rule until the config is read again.
   const plugC = toSwitchId('switch.plug_c'), roomC = toRoomId('room-c'), now = at('12:00:00');
   const saved = (model: ReturnType<typeof syntheticHouse>) => update(model, { kind: 'rangeSaved', switch: plugC,
     rule: { kind: 'custom', range: toPercentRange(0, 100) }, room: roomC, at: now });
@@ -313,8 +304,7 @@ test('closeout r2 B5: a range saved for a plug alone in its room applies at once
 });
 
 test('closeout r2 B6: under --live-rooms all, a room that gains a lamp by a catalog reload is named by the next heartbeat', () => {
-  // Break: main() fixes the heartbeat's rooms at start (src/main.ts:54, 69); the reload only hands the host the new
-  // catalog (src/main.ts:70-75). Runs main() whole in a child, over a fake client (tests/runtime/support/main-child.ts).
+  // Break: main() fixes the heartbeat's rooms at start; the reload only hands the host the new catalog.
   const run = mainChild('reload');
   assert.match(run.catalog, /light\.lamp_c/, 'control: the reload landed');
   assert.ok(run.logged.includes('Runtime config reloaded.'), 'control: the port took it');
@@ -324,7 +314,7 @@ test('closeout r2 B6: under --live-rooms all, a room that gains a lamp by a cata
 
 test('closeout r2 B2 (refuted): a Home Assistant that refuses every call takes no heartbeat, so its watchdog hands the rooms back', () => {
   // The claim's mechanism holds: refused calls throw no turn, so paused() stays false and main() keeps beating. But
-  // main() makes each beat through the same client call (src/main.ts:69), which Home Assistant refuses too.
+  // main() makes each beat through the same client call, which Home Assistant refuses too.
   const run = mainChild('refuse');
   assert.ok(run.others > 0, 'control: the start made calls, and they were refused');
   assert.ok(run.made.length >= 2, `the heartbeat kept beating after the refused turn: ${JSON.stringify(run.made)}`);
@@ -332,8 +322,7 @@ test('closeout r2 B2 (refuted): a Home Assistant that refuses every call takes n
 });
 
 test("closeout r2 B7: a switch's open send sets a wake at its retry", () => {
-  // Break: afterOutputs' wake reads nextRetry, which covers bulbs only (src/adapter/reconcile.ts:213-216;
-  // src/adapter/loop.ts:123), so the switch's retryAt sets no wake.
+  // Break: afterOutputs' wake reads nextRetry, which covers bulbs only, so the switch's retryAt sets no wake.
   const states = syntheticStates(change => { change['switch.plug_a'] = { state: 'on', attributes: {} }; });
   const turn = loop(states)('12:00:00', { kind: 'started' });
   const open = turn.state.beliefs.switches[toSwitchId('switch.plug_a')];

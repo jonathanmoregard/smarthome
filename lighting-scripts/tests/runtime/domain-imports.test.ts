@@ -29,20 +29,18 @@ function run(tree: Record<string, string>): { status: number | null; output: str
 }
 
 test('a domain file importing outside src/domain fails', () => {
-  // Break: the guard stops reading a domain file's imports, or allows a sibling folder.
   const result = run({ 'src/domain/a.ts': "import { x } from '../adapter/x.ts';\nexport const a = x;\n", 'src/adapter/x.ts': 'export const x = 1;\n' });
   assert.equal(result.status, 1);
   assert.match(result.output, /src\/domain\/a\.ts imports \.\.\/adapter\/x\.ts/);
 });
 
 test('a domain file importing inside src/domain passes', () => {
-  // Break: the guard flags the domain's own imports.
   const result = run({ 'src/domain/a.ts': "import { b } from './types/b.ts';\nexport const a = b;\n", 'src/domain/types/b.ts': 'export const b = 1;\n' });
   assert.equal(result.status, 0, result.output);
 });
 
 test('an import() type reference counts as an import', () => {
-  // Amendment 5.3. Break: `import('…')` in a type position slips past the guard.
+  // Amendment 5.3.
   const result = run({ 'src/domain/a.ts': "export type A = import('../adapter/x.ts').X;\n", 'src/adapter/x.ts': 'export type X = number;\n' });
   assert.equal(result.status, 1);
   assert.match(result.output, /src\/domain\/a\.ts imports \.\.\/adapter\/x\.ts/);

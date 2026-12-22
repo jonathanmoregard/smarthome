@@ -6,9 +6,8 @@ import { fileURLToPath } from 'node:url';
 /**
  * `scripts/domain-words.mjs` counts, over `src/domain`, the words spec v3
  * section 5.1 wants gone from the domain, and fails when a count rises above
- * its ceiling. It runs here against a hand-counted fixture
- * (`fixtures/domain-words/src/domain/sample.ts`); the expected counts below are
- * counted by hand from that file, not by the script.
+ * its ceiling. The expected counts below are counted by hand from
+ * `fixtures/domain-words/src/domain/sample.ts`, not by the script.
  */
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/domain-words.mjs', import.meta.url));
@@ -60,12 +59,10 @@ test('domain-words reports no column beyond the ones it was asked for', () => {
 });
 
 test('counts at their ceilings pass', () => {
-  // Break: the ceiling comparison is `<` instead of `<=`.
   assert.equal(guard('exact').status, 0);
 });
 
 test('a count above its ceiling fails and names the column', () => {
-  // Break: a rise is reported but does not fail the build.
   const { status, output } = guard('nullish-0');
   assert.equal(status, 1);
   assert.match(output, /nullish: 1 exceeds the ceiling of 0/);

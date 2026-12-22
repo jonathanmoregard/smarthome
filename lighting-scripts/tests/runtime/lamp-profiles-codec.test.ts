@@ -21,7 +21,6 @@ const lit = (brightness: number, colour: Colour | undefined, effect: EffectName 
 const kelvin = (value: number): Colour => ({ kind: 'kelvin', kelvin: toKelvin(value) });
 
 test('a profile store that is not JSON or not a mapping follows the room', () => {
-  // Break: a garbage store raises, or is read as the lamp's own light.
   for (const store of ['', 'unknown', 'unavailable', '{"own":', '[1,2]', '"own"', 'null', '7']) {
     assert.deepEqual(decodeLampProfile(store), FOLLOWS_ROOM, store);
     assert.equal(encodeLampProfile(decodeLampProfile(store), store), store, store);
@@ -29,7 +28,6 @@ test('a profile store that is not JSON or not a mapping follows the room', () =>
 });
 
 test('a profile that does not own its light follows the room, by Jinja truthiness, and keeps the light it saved', () => {
-  // Review item 1. Break: a profile that follows its room forgets its own light, so owning it again resets it.
   const kept: LampProfile = { follows: 'room', own: { power: 'on', light: light(90, kelvin(3000)) } };
   for (const own of [false, 0, '', [], {}, null]) assert.deepEqual(decodeLampProfile(text({ own, b: 90, m: 'ct', k: 3000 })), kept, JSON.stringify(own));
   assert.deepEqual(decodeLampProfile(text({ b: 90, m: 'ct', k: 3000 })), kept);
@@ -37,18 +35,16 @@ test('a profile that does not own its light follows the room, by Jinja truthines
 });
 
 test('an off profile shows no brightness and no colour, and remembers the lit light it saved', () => {
-  // Review Focus 2 and item 1. Break: an off profile shows its saved level or colour, or forgets them.
   assert.deepEqual(decodeLampProfile(text({ own: true, on: false, b: 100, m: 'ct', k: 3000, effect: 'Candle' })),
     { follows: 'own', own: { power: 'off', remembered: light(100, kelvin(3000), 'Candle') } });
 });
 
 test('a lit profile with no colour has none', () => {
-  // Review Focus 2. Break: a colour is invented (white) for a profile that saves none.
   assert.deepEqual(decodeLampProfile(text({ own: true, on: true, b: 120 })), lit(120, undefined));
 });
 
 test('a saved Breathe is Normal', () => {
-  // Review Focus 1. Break: a removed effect is kept, or read as the candle.
+  // Removed effects, and anything unreadable, read as Normal.
   for (const effect of ['Breathe', 'Colour loop', 'Normal light', 7]) {
     const profile = decodeLampProfile(text({ own: true, b: 120, effect }));
     assert.equal(profile.own.power === 'on' ? profile.own.light.effect : 'none', 'Normal', JSON.stringify(effect));
@@ -57,7 +53,6 @@ test('a saved Breathe is Normal', () => {
 });
 
 test('the saved colour: kelvin in colour-temperature mode, hue and saturation as rgb', () => {
-  // Break: the mode is ignored, or hue and saturation are read the wrong way round.
   assert.deepEqual(decodeLampProfile(text({ own: true, b: 200, m: 'ct', k: 2700 })), lit(200, { kind: 'kelvin', kelvin: toKelvin(2700) }));
   const rgb = (red: number, green: number, blue: number) => ({ kind: 'rgb', rgb: { red: toColourChannel(red), green: toColourChannel(green), blue: toColourChannel(blue) } }) as const;
   assert.deepEqual(decodeLampProfile(text({ own: true, b: 200, m: 'hs', h: 120, s: 100 })), lit(200, rgb(0, 255, 0)));
@@ -72,7 +67,6 @@ test('a brightness the store does not hold is full; one it cannot read is zero, 
 });
 
 test('an unchanged profile encodes back to the stored text exactly', () => {
-  // Break: the encoder re-serialises a store it decoded unchanged (key order, spacing, extra fields).
   for (const store of [
     '{"on": true, "own": true, "b": 120, "m": "ct", "k": 2700, "effect": "Normal light", "effect_channels": []}',
     text({ own: true, on: false, b: 3 }),
@@ -81,7 +75,6 @@ test('an unchanged profile encodes back to the stored text exactly', () => {
 });
 
 test('a changed profile writes only the fields it changed, as ls_store does', () => {
-  // Break: the change drops a field it did not touch, or keeps an effect's channels after the effect changed.
   const found = text({ on: true, own: true, b: 120, m: 'ct', k: 2700, effect: 'Normal light', effect_channels: [], note: 'kept' });
   assert.deepEqual(JSON.parse(encodeLampProfile(lit(120, { kind: 'kelvin', kelvin: toKelvin(2700) }, 'Candle'), found)),
     { on: true, own: true, b: 120, m: 'ct', k: 2700, effect: 'Candle', effect_channels: ['brightness', 'color'], note: 'kept' });
@@ -92,7 +85,6 @@ test('a changed profile writes only the fields it changed, as ls_store does', ()
 });
 
 test('a profile that follows its room or is off writes its own light under it, as ls_store keeps it', () => {
-  // Review item 1. Break: following the room or switching off clears or rewrites the saved light.
   const found = text({ on: false, own: false, b: 120, m: 'ct', k: 2700, effect: 'Candle', effect_channels: ['brightness', 'color'] });
   const owned: LampProfile = { follows: 'own', own: { power: 'off', remembered: light(120, kelvin(2700), 'Candle') } };
   assert.deepEqual(JSON.parse(encodeLampProfile(owned, found)),
@@ -102,8 +94,7 @@ test('a profile that follows its room or is off writes its own light under it, a
 });
 
 test("a brightness or colour saved without an effect leaves the effect's channels, as ls_store's planStore did", () => {
-  // Carry-over 7. The old scripts read `effect_channels` as the parts the effect claims. Break: a saved brightness or
-  // colour stays claimed by the candle, so an old script still driving the room keeps the candle's level or colour.
+  // The legacy scripts read `effect_channels` as the parts the effect claims.
   const candle = (fields: Record<string, unknown>) => text({ on: true, own: true, b: 120, m: 'ct', k: 2700, effect: 'Candle', ...fields });
   const channels = (profile: LampProfile, found: string) => JSON.parse(encodeLampProfile(profile, found)).effect_channels;
   const saved = candle({ effect_channels: ['brightness', 'color'] });
@@ -116,7 +107,6 @@ test("a brightness or colour saved without an effect leaves the effect's channel
 });
 
 test('a profile written over an empty store decodes back to itself', () => {
-  // Break: a field is written under a key the decoder does not read.
   const profiles: LampProfile[] = [
     lit(100, undefined, 'Candle'),
     lit(200, { kind: 'kelvin', kelvin: toKelvin(3000) }),

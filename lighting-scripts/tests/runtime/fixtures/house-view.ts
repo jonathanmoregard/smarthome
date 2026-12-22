@@ -1,8 +1,6 @@
 /**
- * The synthetic house as Home Assistant shows it to the adapter: its states,
- * rooms, labels and devices, the catalog with a topic per bulb, the Zigbee
- * bridge connected, and the clock. Each bulb is an entity of its own, kept by
- * a `FakeBulbs` world that the publishes move.
+ * The synthetic house as Home Assistant shows it to the adapter. Each bulb is an
+ * entity of its own, kept by a `FakeBulbs` world that the publishes move.
  */
 import type { MqttTopic } from '../../../src/adapter/codecs/ids.ts';
 import type { BulbId } from '../../../src/domain/types/ids.ts';
@@ -63,7 +61,6 @@ export function houseView(states: Record<string, EntityState>, now: string, plan
   };
 }
 
-/** The bulbs' world: every bulb starts on at full, as `FakeBulbs` does. */
 export function world(): FakeBulbs {
   const topics: Record<BulbId, MqttTopic> = Object.fromEntries(entriesOf(CATALOG.topics as Record<BulbId, string>)
     .map(([bulb, topic]) => [bulb, toMqttTopic(topic)]));

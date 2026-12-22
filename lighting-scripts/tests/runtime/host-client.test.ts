@@ -34,11 +34,8 @@ test('official HA client sends service frames and releases event subscriptions o
 });
 
 test('a guarded call is made as a script that answers refused, with the stamp seen, when its entity changed since it was read', async () => {
-  // Review finding 2, close-out r3 A1/B1. Break: the port's write of the overrides sensor lands over an old scripts'
-  // commit made since the port read it, and the commit is lost; the script answers nothing that tells a refused write
-  // from a made one; or a call with no guard is sent as anything but the plain service call. Home Assistant 2026.7.4's
-  // handle_execute_script, run offline over this sequence, answers `{guard: 'written'}` when fresh and
-  // `{guard: 'refused', seen: <last_updated>}` when stale, success either way.
+  // Home Assistant's execute_script answers `{guard: 'written'}` when fresh and `{guard: 'refused', seen: <last_updated>}`
+  // when stale, success either way.
   class ScriptPort extends SocketPort {
     override send(data: string) {
       const frame = JSON.parse(data) as Record<string, unknown>; this.frames.push(frame);

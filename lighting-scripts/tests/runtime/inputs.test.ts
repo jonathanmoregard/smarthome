@@ -20,10 +20,7 @@ import { CATALOG, houseView, syntheticStates, world, writeBack } from './fixture
 import type { Model, Msg } from '../../src/domain/update.ts';
 import { SYNTHETIC_FIRMWARE } from './fixtures/synthetic-house.ts';
 
-/**
- * Home Assistant's inputs read into messages (M3 Task 3, spec 5.1): one test
- * per row, on the synthetic house at noon on Monday 2026-09-21 (UTC).
- */
+/** Home Assistant's inputs read into messages, on the synthetic house at noon on Monday 2026-09-21 (UTC). */
 
 const NOW_TEXT = '2026-09-21T12:00:00Z';
 const NOW: Instant = toInstant(Date.parse(NOW_TEXT) / 1000);
@@ -70,7 +67,6 @@ test('a tick is a clock message: the time-pattern automations are the clock, whi
 });
 
 test('the dashboard\'s UI refresh scripts are a wake: the turn re-syncs the controls and discovery', () => {
-  // Break: the catalog refresh, which HA still bridges as a command, is dropped as not an input.
   assert.deepEqual(haInput('effects_ui_sync', {}, undefined), { kind: 'wake' });
   assert.deepEqual(haInput('effects_ui_catalog', {}, undefined), { kind: 'wake' });
 });
@@ -90,7 +86,6 @@ test('a person\'s light.turn_on with a brightness is a lamp change', () => {
 });
 
 test('a person\'s brightness step moves from the level the lamp shows', () => {
-  // Carried from the deleted resolution-native test. Break: the step is taken as an absolute brightness, or from 0.
   const house = houseView(states(), NOW_TEXT), model = modelOf(house), shown = lightingState(model, NOW).lamps[lampA1];
   assert.ok(shown !== undefined && shown.power === 'on');
   const input = haInput('automation.lighting_schedule_lamp_change_detector', call('turn_on', { entity_id: [lampA1], brightness_step: 30 }), undefined);
@@ -103,7 +98,6 @@ test('a person\'s brightness step moves from the level the lamp shows', () => {
 });
 
 test('a brightness step on a lamp that shows off starts from 0, as Home Assistant steps an off light', () => {
-  // Carried from the deleted off-lamp-blend test. Break: the step starts from the lamp's scheduled level under its off hold.
   const house = houseView(states(), NOW_TEXT);
   const off = update(modelOf(house), { kind: 'lampChangedByPerson', lamps: [lampA1], rooms: [], light: { power: 'off' },
     at: toInstant(NOW - 60) });
@@ -156,7 +150,6 @@ test('a remote\'s action is a press, with what its room reports', () => {
 });
 
 test('a dashboard power message whose on is not a boolean is dropped, not read as off', () => {
-  // Break: `on` is read as `data.on === true`, so an absent or unreadable one switches the room off.
   const house = houseView(states(), NOW_TEXT);
   const power = (on: JsonObject): HaInput => {
     const input = haInput('ls_commit', { data: { op: 'power', area: roomA, ...on } }, undefined);
@@ -199,8 +192,7 @@ test('the mode switch in the dashboard is the mode toggled, only from a person',
 });
 
 test("the mode is the catalog's: its script, its switch, its record and its key carry the catalog's name", () => {
-  // M5 carry-over: the mode's name is the household's, so the code names none. Break: a name built in reads that
-  // name's runs and records, and misses the ones the catalog names.
+  // The mode's name is the household's, so the code names none.
   const house: HouseView = { ...houseView(states(), NOW_TEXT), catalog: parseCatalog({ ...CATALOG, mode: 'evening' }) };
   const on: Msg[] = [{ kind: 'modeToggled', on: true, at: NOW }], off: Msg[] = [{ kind: 'modeToggled', on: false, at: NOW }];
   const switched = { trigger: { id: 'on', to_state: { context: { user_id: PERSON } } } };
@@ -225,7 +217,6 @@ test('a dashboard control over a whole room switches the room, and sets a light 
 });
 
 test("a save to a plug's store is the plug's profile saved, and a lamp's store the lamp's", () => {
-  // Break: a plug's store save reads as no message (the plug's profile is not saved), or as a lamp's.
   assert.deepEqual(read('ls_store', { store: 'input_text.ls_lamp_plug_a_cosy', own: true, on: true }),
     [{ kind: 'switchProfileSaved', switch: toSwitchId('switch.plug_a'), block: 'cosy', change: { own: true, power: 'on' }, at: NOW }]);
   assert.deepEqual(read('ls_store', { store: 'input_text.ls_lamp_lamp_a2_day', on: false }), [{
@@ -235,7 +226,6 @@ test("a save to a plug's store is the plug's profile saved, and a lamp's store t
 });
 
 test("a save to a block's light is no message, and a store whose name is no block light's raises", () => {
-  // Amendment 8.2. Break: a store that is no profile is taken as a block light whatever its name.
   assert.deepEqual(read('ls_store', { store: 'input_text.ls_house_day', on: false }), []);
   assert.deepEqual(read('ls_store', { store: `input_text.ls_${roomA}_night`, on: false }), []);
   assert.deepEqual(read('ls_store', { store: 'input_text.ls_nowhere_day', on: false }), []);
@@ -250,7 +240,6 @@ test('a name that is not an input is not ours, and a field that cannot be read r
 });
 
 test('a remote automation\'s source picks the remote, where its room has two and the press names no device', () => {
-  // Break: the source is dropped, so the press goes to the first remote of the room (today's automation forwarded it).
   const remoteC = toRemoteId('remote-c');
   const base = houseView(states(), NOW_TEXT);
   const two: HouseView = {
@@ -263,7 +252,6 @@ test('a remote automation\'s source picks the remote, where its room has two and
 });
 
 test('a missing room or topic is absent, not empty text, and an input that needs it raises', () => {
-  // Break: an empty text stands in for the missing room or topic.
   const nowhere = { device: undefined, room: undefined, source: undefined };
   assert.deepEqual(haInput('ls_remote_gesture', { command: 'power' }, undefined), { kind: 'remote action', from: nowhere, button: { kind: 'power' } });
   assert.deepEqual(haInput('automation.lighting_room_a_remote_center', { trigger: { payload: 'on' } }, undefined),
@@ -277,8 +265,6 @@ test('a missing room or topic is absent, not empty text, and an input that needs
 });
 
 test("a run's fields are read once, where it is named, into the input's own types", () => {
-  // M5 carry-over (brief item 2): the input carries what its run says, read, not the run's JSON for later readers.
-  // Break: a variant keeps the raw payload, and each reader parses it again.
   const store = 'input_text.ls_lamp_lamp_a2_day';
   assert.deepEqual(haInput('ls_override_block', { scope: 'house', block: 'Night' }, undefined),
     { kind: 'dashboard script', script: { kind: 'hold block', over: 'house', block: 'night' } });
@@ -305,8 +291,6 @@ test("a run's fields are read once, where it is named, into the input's own type
 });
 
 test("a control's power and a mode switch's trigger read as on or off; any other payload makes the run unreadable, so it is dropped", () => {
-  // Closeout r1 B6. Break: an unreadable payload becomes a power: a control's anything-but-OFF reads as on, a mode
-  // switch's anything-but-on as off.
   const mode = parseCatalog({ mode: 'evening' }).mode, person = { context: { user_id: PERSON } };
   const switched = (id: string) => haInput('automation.lighting_schedule_evening_mode_switch', { trigger: { id, to_state: person } }, mode);
   const powerSet = (value: string) => haInput('effects_set', { source: 'light.room_a_all', attribute: 'power', value }, undefined);
@@ -325,7 +309,6 @@ test("a control's power and a mode switch's trigger read as on or off; any other
 });
 
 test('no input type holds raw JSON: JSON stays at the run, where haInput reads it', () => {
-  // M5 carry-over. Break: a variant (or a type one carries) is declared with JsonObject or JsonValue again.
   const source = readFileSync(new URL('../../src/adapter/codecs/inputs.ts', import.meta.url), 'utf8');
   const types = [...source.matchAll(/^(?:export )?type (\w+)[^=]*=([\s\S]*?);\n/gm)];
   assert.ok(types.some(([, name]) => name === 'HaInput'), 'HaInput is declared here');
@@ -344,12 +327,9 @@ function view(state: string | undefined, changed?: string): HouseView {
 }
 /** The plant house's config, which says when an all off still holds. */
 const plants = modelOf(view('off')).config;
-// The brief's tests name the clock `now`.
 const now = NOW;
 
 test('the all-off control is read against what the Model held', () => {
-  // Break: the control is read alone, so its on sets all off every turn (a newer hold each time), or its off clears
-  // nothing; or it is read against the wrong held, so a change is missed.
   assert.deepEqual(plantsAllOffMessages(view('on'), false, plants, now), [{ kind: 'plantsAllOffSet', on: true, at: now }]);
   assert.deepEqual(plantsAllOffMessages(view('off'), true, plants, now), [{ kind: 'plantsAllOffSet', on: false, at: now }]);
   assert.deepEqual(plantsAllOffMessages(view('on'), true, plants, now), []);
@@ -357,16 +337,14 @@ test('the all-off control is read against what the Model held', () => {
 });
 
 test('Review Focus 2: a control that holds no power says nothing', () => {
-  // Break: anything but `on` reads as off, so a control Home Assistant has not loaded yet (or lost) clears a stored
-  // all off, and the plant lights come on.
   for (const state of ['unavailable', 'unknown', undefined]) for (const held of [true, false]) {
     assert.deepEqual(plantsAllOffMessages(view(state), held, plants, now), [], `${state} held ${held}`);
   }
 });
 
 test('Review Focus 3: an on switched before the start that released it is no new switch-on', () => {
-  // Break: the control's on is read as a level, so the port's own off that never landed (refused until parked, or lost
-  // in a restart) leaves an on from yesterday that sets all off again for a day no person chose.
+  // The port's own off may never land (refused until parked, or lost in a restart), so an on from before today's
+  // start is left over, not a person's choice.
   assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-20T12:05:00Z'), false, plants, now), [], 'switched on yesterday');
   assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T07:59:00Z'), false, plants, now), [], 'just before today\'s start');
   assert.deepEqual(plantsAllOffMessages(view('on', '2026-09-21T08:00:00Z'), false, plants, now), [{ kind: 'plantsAllOffSet', on: true, at: now }],

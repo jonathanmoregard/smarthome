@@ -4,10 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 /**
- * `scripts/domain-types.mjs` fails when an exported signature in `src/domain`
- * types a value as plain `string` or `number` and no allowlist entry covers the
- * site. It runs here against small fixture trees, each with an allowlist
- * chosen per case.
+ * `scripts/domain-types.mjs` fails when an exported signature in `src/domain` types a value as plain `string` or
+ * `number` and no allowlist entry covers the site. It runs against small fixture trees, each with its own allowlist.
  */
 
 const SCRIPT = fileURLToPath(new URL('../../scripts/domain-types.mjs', import.meta.url));
@@ -21,7 +19,6 @@ function guard(root: string, allow: string): { status: number | null; output: st
 }
 
 test('a plain string parameter on an exported function fails the guard and names the site', () => {
-  // Break: the guard skips parameters, or exits 0 when it finds a site.
   const { status, output } = guard('one-site', 'none');
   assert.equal(status, 1);
   assert.match(output, /src\/domain\/lamp\.ts/);
@@ -37,25 +34,20 @@ test('keywords in function bodies and in unexported functions are not signature 
 });
 
 test('an allowlist entry with a reason covers its symbol', () => {
-  // Break: allow entries are ignored, or matched by file only.
   assert.equal(guard('one-site', 'by-symbol').status, 0);
 });
 
 test('an allowlist entry without a reason is rejected', () => {
-  // Break: an entry with an empty reason is accepted, so the allowlist stops
-  // saying why each plain type is open.
   const { status, output } = guard('one-site', 'no-reason');
   assert.equal(status, 1);
   assert.match(output, /reason/);
 });
 
 test('a file ceiling covers that many sites', () => {
-  // Break: the ceiling is compared with `<` instead of `<=`.
   assert.equal(guard('one-site', 'ceiling-1').status, 0);
 });
 
 test('a count above its file ceiling fails the guard', () => {
-  // Break: ceilings are treated as allow-all for the file.
   const { status, output } = guard('two-sites', 'ceiling-1');
   assert.equal(status, 1);
   assert.match(output, /Lamp\.level/);
