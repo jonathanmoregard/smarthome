@@ -4,7 +4,7 @@ import { toRemoteId, toRoomId } from './ids.ts';
 
 /**
  * The rooms one turn drives: the whole house, or some rooms while the old scripts drive the rest (the room-by-room
- * rollout, spec 5.4). Each room is driven by exactly one system.
+ * rollout). Each room is driven by exactly one system.
  */
 export type Share = { kind: 'house' } | { kind: 'rooms'; rooms: ReadonlySet<RoomId> };
 
@@ -13,30 +13,22 @@ export function drives(share: Share, room: RoomId | undefined): boolean {
   return share.kind === 'house' || (room !== undefined && share.rooms.has(room));
 }
 
-/**
- * Which room the Home Assistant registry puts each thing in, parsed once from
- * the snapshot's area map by {@link parseRooms}.
- */
 export interface Rooms {
   /** Each remote's room: the room of the remote's device. */
   readonly ofRemote: Readonly<Record<RemoteId, RoomId>>;
   /**
    * The room of every entity and device the registry places, by its Home
-   * Assistant id. Its readers look up lists that mix lamps, bulbs, on/off
-   * lights and switches in one (a switch range can be set on an on/off light),
-   * so the key stays the registry's own id until those lists are split.
+   * Assistant id: its readers look up lists that mix lamps, bulbs, on/off lights
+   * and switches (a switch range can be set on an on/off light).
    */
   readonly ofId: Readonly<Record<string, RoomId>>;
 }
 
 /**
- * The snapshot's area map, parsed: the registry's rooms by the kind of thing
- * placed in them. This is the step that turns the registry's area ids into
- * rooms, so it may brand them.
- *
- * The area map holds entity ids (`light.lamp`, always with a dot) and device
- * ids (no dot) side by side. A remote is read by its device id, so the device
- * entries are its remotes' rooms.
+ * The snapshot's area map, parsed: the one step that turns the registry's area
+ * ids into rooms, so it may brand them. The map holds entity ids (`light.lamp`,
+ * always with a dot) and device ids (no dot) side by side; a remote is read by
+ * its device id, so the device entries are its remotes' rooms.
  */
 export function parseRooms(areas: Readonly<Record<string, string>>): Rooms {
   const ofId: Record<string, RoomId> = {}, ofRemote: Record<RemoteId, RoomId> = {};
@@ -61,7 +53,6 @@ export function portSwitchesMissing(state: Readonly<Record<string, EntityState>>
   return [...listed].filter(room => state[portSwitch(room)] === undefined);
 }
 
-/** A room's port switch, the helper that hands it to the port. */
 export function portSwitch(room: RoomId): string {
   return `input_boolean.ls_${room}_on_port`;
 }

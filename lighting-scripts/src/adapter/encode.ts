@@ -1,6 +1,8 @@
 /**
- * A reconciler's sends as Zigbee2MQTT publishes. The sending rule for the
- * candle lives here (spec 3.4.3): the candle's colour and level first, then
+ * A reconciler's sends as Zigbee2MQTT publishes, and a turn's outputs as Home
+ * Assistant calls.
+ *
+ * Candle rule (spec 3.4.3): the candle's colour and level first, then
  * `effect: channel_change`, and nothing after the start carries On or a
  * brightness, because the firmware ends the candle on either. Leaving the
  * candle sends `stop_effect` first.
@@ -30,11 +32,7 @@ import type { LiveRooms } from './live-rooms.ts';
 import type { HelperValue } from './codecs/remote-helpers.ts';
 import type { DashboardWrite, HelperWrite, SensorWrite, StoreWrite } from './codecs/writes.ts';
 
-/**
- * The Zigbee2MQTT keys a bulb is sent, closed: an effect command, Off, or a
- * level with the colour when the lamp has one. Wire keys, because this is the
- * wire: `color_temp` is in mireds, `color.rgb` is `r,g,b` text.
- */
+/** Zigbee2MQTT wire keys: `color_temp` is in mireds, `color.rgb` is `r,g,b` text. */
 export type BulbPayload =
   | { effect: 'stop_effect' }
   | { effect: 'channel_change' }
@@ -43,7 +41,6 @@ export type BulbPayload =
   | { brightness: Level; color_temp: number; transition: Seconds }
   | { brightness: Level; color: { rgb: string }; transition: Seconds };
 
-/** What the bulb is to show, with its transition: OFF, or its level and, when the lamp has one, its colour. */
 function lightPayload(appearance: BulbAppearance, transition: Seconds): BulbPayload {
   if (appearance.power === 'off') return { state: 'OFF', transition };
   const brightness = appearance.level, colour = appearance.colour;
@@ -51,12 +48,10 @@ function lightPayload(appearance: BulbAppearance, transition: Seconds): BulbPayl
   return { brightness, ...colourKeys(colour), transition };
 }
 
-/** Two payloads are the same publish when they go out as the same text. */
 function payloadText(payload: BulbPayload): string {
   return JSON.stringify(payload);
 }
 
-/** A colour's keys: kelvin as whole mireds, RGB as whole channels joined `r,g,b`. */
 function colourKeys(colour: Colour): { color_temp: number } | { color: { rgb: string } } {
   switch (colour.kind) {
     case 'kelvin': return { color_temp: roundEven(1_000_000 / colour.kelvin) };
@@ -66,15 +61,13 @@ function colourKeys(colour: Colour): { color_temp: number } | { color: { rgb: st
 
 export type Publish = { topic: MqttTopic; payload: BulbPayload };
 
-/** A publish as Home Assistant's `mqtt.publish` call: the payload as JSON text, not retained. */
 export function publishCall(publish: Publish): ServiceCall {
   return mqttPublishCall(publish.topic, JSON.stringify(publish.payload), false);
 }
 
 /**
- * The sends as publishes, in three rounds: stop_effect for each bulb leaving the candle; each light (level and colour,
- * or OFF) with its transition; then each candle's start, a start sent alone included. Nothing after a start carries
- * On or a brightness. A bulb with no topic is sent nothing.
+ * Three rounds: every stop, then every light (level and colour, or OFF), then every candle start, so no bulb
+ * receives a light after its own start. A bulb with no topic is sent nothing.
  */
 export function publishes(sends: readonly Send[], topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups,
   alone: ReadonlySet<BulbId> = new Set()): Publish[] {
@@ -116,7 +109,6 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** A send to a bulb: its light, or its candle's start alone. */
 export type BulbSend = Exclude<Send, { kind: 'switch' }>;
 
 /** Leaving the candle: the Innr firmware's stop. */
@@ -124,7 +116,6 @@ const STOP: BulbPayload = { effect: 'stop_effect' };
 /** The candle's start: Identify TriggerEffect 0x0b on the candle firmware. */
 const START = { effect: 'channel_change' } as const satisfies BulbPayload;
 
-/** One thing a turn asks Home Assistant to do, in the order it is asked. */
 export type Output =
   | { kind: 'publish'; publish: Publish }
   | { kind: 'switch'; switch: SwitchId; power: Power }
@@ -133,7 +124,6 @@ export type Output =
   | { kind: 'store'; write: StoreWrite }
   | { kind: 'dashboard'; write: DashboardWrite };
 
-/** An output as the Home Assistant call that carries it out, at the turn's clock `now`. */
 export function outputCall(output: Output, now: Instant): ServiceCall {
   switch (output.kind) {
     case 'publish': return publishCall(output.publish);
@@ -149,12 +139,10 @@ export function outputCall(output: Output, now: Instant): ServiceCall {
   }
 }
 
-/** A switch's power as Home Assistant's `homeassistant.turn_on` or `homeassistant.turn_off` on the switch. */
 export function switchCall(target: SwitchId, power: Power): ServiceCall {
   return { service: `homeassistant.turn_${power}`, data: {}, target: { entity_id: target } };
 }
 
-/** A remote helper's write, as the gesture script made it: a value set, or the chord timer started or cancelled. */
 function helperCall(entity: string, value: HelperValue, now: Instant): ServiceCall {
   const target = { entity_id: entity };
   switch (value.kind) {
@@ -166,7 +154,7 @@ function helperCall(entity: string, value: HelperValue, now: Instant): ServiceCa
   }
 }
 
-/** A timer's duration in whole seconds, as `HH:MM:SS`: the chord's three seconds are `00:00:03`. */
+/** `HH:MM:SS`, in whole seconds. */
 function duration(seconds: number): string {
   const whole = Math.max(0, Math.round(seconds));
   const two = (part: number) => `${part}`.padStart(2, '0');
@@ -186,15 +174,13 @@ function dashboardCall(write: DashboardWrite): ServiceCall {
 /** One bulb's wanted publish. */
 export type BulbPublish = { bulb: BulbId; topic: MqttTopic; payload: BulbPayload };
 
-/** Does `publish` carry part of `send`: is it to the bulb's own topic, or to a Zigbee group the bulb is in? */
 export function carries(send: BulbSend, publish: Publish, topics: Readonly<Record<BulbId, MqttTopic>>, groups: BulbGroups): boolean {
   return publish.topic === topics[send.bulb] || groups.some(group => group.topic === publish.topic && group.members.includes(send.bulb));
 }
 
 /**
- * How a bulb's send went, from the publishes carrying it that failed (see {@link carries}). Its light (or OFF)
- * failed: `failed`, every member of a failed group publish alike. Only its candle's start failed: `start failed`, or
- * `failed` for a start sent alone. A failed stop alone is no failure: the light after it ends the candle too.
+ * Light (or OFF) failed: `failed`, for every member of a failed group publish. Only the start failed: `start failed`,
+ * or `failed` for a start-only send. A failed stop alone is no failure: the light after it ends the candle too.
  */
 export function outcomeOf(send: BulbSend, failed: readonly Publish[]): Outcome {
   const startFailed = failed.some(publish => 'effect' in publish.payload && publish.payload.effect === START.effect);
@@ -203,7 +189,6 @@ export function outcomeOf(send: BulbSend, failed: readonly Publish[]): Outcome {
   return startFailed ? 'start failed' : 'sent';
 }
 
-/** The time a turn's sends took, in seconds, as the runtime sensor shows it (`last_latency`). */
 export function timingCall(seconds: number): ServiceCall {
   return { service: 'variable.update_sensor', target: { entity_id: RUNTIME_SENSOR },
     data: { attributes: { last_latency: Math.round(seconds * 1000) / 1000 }, replace_attributes: false } };
@@ -220,12 +205,8 @@ const RUNTIME_SENSOR = 'sensor.ls_effects_runtime';
 const HEARTBEAT = 'input_text.ls_port_heartbeat';
 
 /**
- * The port's heartbeat: `<unix seconds>|<live rooms>`. Home Assistant's
- * watchdog turns off every port switch on for a room this does not name, or
- * every one once it stops changing, so a port that stopped, crashed or was
- * started without a room hands those rooms back to the old scripts. The time
- * makes every beat a change; staleness is judged by Home Assistant's own
- * clock. A port with no live room beats nothing, so it sends nothing at all.
+ * `<unix seconds>|<live rooms>`. Home Assistant's watchdog hands a room back to the old scripts (turns its port switch
+ * off) when the beat stops naming it or stops changing, judged by its own clock; the time makes every beat a change.
  */
 export function heartbeatCall(live: LiveRooms, nowMs: number): ServiceCall | undefined {
   if (live.size === 0) return undefined;

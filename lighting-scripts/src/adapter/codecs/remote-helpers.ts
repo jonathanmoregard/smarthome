@@ -1,16 +1,9 @@
 /**
- * The remote helpers codec: a remote's gesture state, read from and written to
- * the helpers the gesture script keeps per room (`ls_<room>_remote_*`): the
- * chord step, the chord timer, the power count, the power token and the preset
- * cursor.
- *
- * Today these helpers belong to a room, and the Model keeps the state per
- * remote. A remote reads its room's helpers; two remotes in one room read the
- * same helpers, as they share them today (M3 Task 2 decides what each does).
- *
- * The helpers are values a person's presses change at run time, so a helper in
- * `unknown` or `unavailable`, or holding garbage, reads as today's fallback
- * (the old `gestureState`) and never raises.
+ * A remote's gesture state, read from and written to the helpers the gesture
+ * script keeps per room (`ls_<room>_remote_*`). The helpers belong to a room
+ * and the Model keeps the state per remote, so two remotes in one room read the
+ * same helpers. A helper in `unknown` or `unavailable`, or holding garbage,
+ * reads as the script's fallback and never raises.
  */
 import type { RoomId } from '../../domain/types/ids.ts';
 import { entriesOf } from '../../domain/types/ids.ts';
@@ -21,33 +14,30 @@ import type { ConfigSource } from './config.ts';
 import { dateSeconds, nowText } from './time-text.ts';
 import type { ChordProgress, PresetButton, RemoteModel } from '../../domain/remote.ts';
 
-/** The helpers one room's remotes keep their gesture state in. */
 export type RemoteHelper = 'preset' | 'power count' | 'chord step' | 'chord timer' | 'power token';
 
-/** The entity a remote helper is for one room. */
 export function remoteHelperEntity(room: RoomId, helper: RemoteHelper): string {
   return HELPER_ENTITY[helper](room);
 }
 
-/** What a helper is set to: a number or text helper's value, or the chord timer started until a time, or stopped. */
 export type HelperValue =
   | { kind: 'number'; value: number }
   | { kind: 'text'; value: string }
   | { kind: 'timer'; running: true; until: Instant }
   | { kind: 'timer'; running: false };
 
-/** The chord's steps as today's `chord_step` counts them. */
+/** The chord's steps as the script's `chord_step` counts them. */
 const CHORD_STEPS: Readonly<Record<ChordProgress, number>> = {
   'power': -1, 'power power': 1, 'power power left': 2, 'power power left right': 3, 'power power left right left': 4,
 };
 
-/** The preset buttons in today's `presets` order, coolest first: the cursor is the index. */
+/** The preset buttons in the script's `presets` order, coolest first: the cursor is the index. */
 const PRESET_BUTTONS: readonly PresetButton[] = ['coolest', 'cool', 'neutral', 'warm', 'warmest'];
 
-/** The cursor today's gesture writes when the power button is pressed: no preset button since. */
+/** The cursor the gesture writes on a power press: no preset button since. */
 const NO_PRESET_CURSOR = -1;
 
-/** A burst of power presses stays open this long after its token: today's 600 ms. */
+/** A burst of power presses stays open this long after its token. */
 const POWER_WINDOW_SECONDS = 0.6;
 
 /** The epoch: a chord timer that runs with no readable end has ended, so the next clock closes it. */
@@ -61,7 +51,7 @@ const HELPER_ENTITY: Readonly<Record<RemoteHelper, (room: RoomId) => string>> = 
   'power token': room => `input_text.ls_${room}_remote_power_token`,
 };
 
-/** The order the writes go out in: the power press's, today's most common gesture (see `remoteHelperWrites`). */
+/** The order the writes go out in: the power press's, the most common gesture (see `remoteHelperWrites`). */
 const WRITE_ORDER: readonly RemoteHelper[] = ['preset', 'power count', 'chord step', 'chord timer', 'power token'];
 
 function sameValue(a: HelperValue, b: HelperValue): boolean {
@@ -75,11 +65,9 @@ export type HelperWrite = { helper: RemoteHelper; value: HelperValue };
 
 /**
  * The helper writes that take a remote from one state to the next: only the
- * helpers whose value changed. Today's reducer writes them in an order that
- * depends on the gesture; these follow the power press (preset, count, chord
- * step, chord timer, then the token). A burst that completes writes its token
- * before the chord today; the order between the two helpers carries no
- * meaning, since each is set on its own.
+ * helpers whose value changed, in the power press's order. The script's order
+ * depends on the gesture, but each helper is set on its own, so the order
+ * carries no meaning.
  */
 export function remoteHelperWrites(before: RemoteModel, after: RemoteModel): HelperWrite[] {
   const was = helperValues(before), now = helperValues(after);
@@ -114,7 +102,6 @@ export function decodeRemoteModel(source: ConfigSource, room: RoomId, anyOn: boo
   };
 }
 
-/** A chord is in progress while its timer runs and its step is one of the chord's. */
 function decodeChord(step: number, running: boolean, finishesAt: unknown): RemoteModel['chord'] {
   const progress = entriesOf(CHORD_STEPS).find(([, counted]) => counted === step)?.[0];
   if (!running || progress === undefined) return { active: false };
@@ -123,9 +110,9 @@ function decodeChord(step: number, running: boolean, finishesAt: unknown): Remot
 }
 
 /**
- * A burst of power presses: today's count stops at three, and the burst is
- * open until 600 ms after its token, read to the microsecond it was written
- * with. A count with no readable token has closed.
+ * A burst of power presses: the count stops at three, and the burst is open
+ * for `POWER_WINDOW_SECONDS` after its token, read to the microsecond it was
+ * written with. A count with no readable token has closed.
  */
 function decodePower(count: number, token: string | undefined, anyOn: boolean): RemoteModel['power'] {
   if (count <= 0) return { presses: 0 };
@@ -137,8 +124,8 @@ function decodePower(count: number, token: string | undefined, anyOn: boolean): 
 /**
  * The cursor as a button; any cursor that is not one of the five (`-1` after
  * a power press, `-2` unreadable) is none, which the dial reads as "after a
- * power press". A named difference: today `-2` turned nowhere for every
- * button (see `dialTurn` in `src/domain/remote.ts`).
+ * power press". The scripts instead turned `-2` nowhere for every button (see
+ * `dialTurn` in `src/domain/remote.ts`).
  */
 function decodePresetButton(cursor: number): PresetButton | undefined {
   return Number.isInteger(cursor) ? PRESET_BUTTONS[cursor] : undefined;

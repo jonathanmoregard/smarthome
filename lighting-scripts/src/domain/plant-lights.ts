@@ -1,15 +1,12 @@
 /**
- * Plant lights: a plant light is on from its start for its hours (its own,
- * else the house's default), whatever the rest of the lights do. Its start is
- * its own time, the same every day of the week, or else the plant dashboard's
- * shared start; it never follows a room's day start.
- * A hand switch or the all-off hold keeps it as set until its next start.
- * It shares only the clock with the schedule: no block, fade, room power,
- * remote, overlay or mode reaches it.
+ * Plant lights: on from a start for some hours (its own, else the house's),
+ * whatever the rest of the lights do. The start is its own time every day, or
+ * else the plant dashboard's shared start, never a room's day start. A hand
+ * switch or the all-off hold keeps it as set until its next start.
  *
- * Changing a start (own or shared) mid-day takes effect at once, since the start in force is
- * the last one before now: moved later than now, `last` becomes yesterday's, so
- * the timer may switch the plug off now until the new start; moved earlier, a
+ * A start changed mid-day takes effect at once, since the start in force is
+ * the last one before now: moved later than now, `last` becomes yesterday's,
+ * so the timer may switch the plug off until the new start; moved earlier, a
  * hand switch made before the new `last` is released at once.
  */
 import type { Config, PlantLight } from './config.ts';
@@ -29,7 +26,6 @@ export type HandSwitch = { power: Power; since: Instant };
 /** Every plant light held off from the dashboard, until each one's next start. */
 export type AllOff = { since: Instant };
 
-/** What holds plant lights over their timer: a hand switch each, and all off. */
 export type PlantOverrides = { handSwitches: Partial<Record<SwitchId, HandSwitch>>; allOff: AllOff | undefined };
 
 export const NO_PLANT_OVERRIDES: PlantOverrides = { handSwitches: {}, allOff: undefined };
@@ -96,7 +92,6 @@ function timerPower(config: Config, placed: PlantLight, last: Instant | undefine
   return off !== undefined && now < off ? 'on' : 'off';
 }
 
-/** All plant lights switched off from the dashboard, or handed back to their timers. */
 export type PlantsAllOffSet = { kind: 'plantsAllOffSet'; on: boolean; at: Instant };
 
 /**
@@ -109,7 +104,6 @@ export function plantsAllOffSet(overrides: PlantOverrides, set: PlantsAllOffSet)
   return { ...overrides, allOff: undefined };
 }
 
-/** The instants a plant light changes next: each one's next start, and its timer's switch-off when that is still to come. */
 export function plantChanges(config: Config, now: Instant): Instant[] {
   const times: Instant[] = [];
   for (const [, placed] of plantLightsOf(config)) {
@@ -135,27 +129,23 @@ export function plantSwitchOffTimes(config: Config, now: Instant): Partial<Recor
   return times;
 }
 
-/** The plant lights of the config, each with its id. */
 function plantLightsOf(config: Config): [SwitchId, PlantLight][] {
   const lights: [SwitchId, PlantLight][] = [];
   for (const [id, placed] of entriesOf(config.switches)) if (placed.kind === 'plant light') lights.push([id, placed]);
   return lights;
 }
 
-/** The starts of a plant light either side of `now`: its own time every day where it has one, else the plant dashboard's shared start; neither, none. */
 function startsOf(config: Config, placed: PlantLight, now: Instant): DayStarts {
   const start = placed.start.follows === 'own' ? placed.start.own : config.plantStart;
   return start === undefined ? { last: undefined, next: undefined } : fixedDayStarts(config.timezone, start, now);
 }
 
-/** When the timer switches off: its hours after the last start. Undefined with no start, or at 24 hours, which never switches off. */
 function switchOffAt(config: Config, placed: PlantLight, last: Instant | undefined): Instant | undefined {
   const hours = hoursOf(config, placed);
   if (last === undefined || hours === 24) return undefined;
   return instantOrThrow(last + hours * 3600);
 }
 
-/** Its own hours where it keeps its own, else the house's default. */
 function hoursOf(config: Config, placed: PlantLight): PlantHours {
   return placed.hours.follows === 'own' ? placed.hours.own : config.plantHours;
 }

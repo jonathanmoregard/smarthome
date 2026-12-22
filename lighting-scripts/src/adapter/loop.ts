@@ -1,11 +1,7 @@
 /**
- * One turn of the adapter: read the input, update the Model, write back what
- * changed, compute the lighting state and reconcile the bulbs and switches to
- * it (spec 5.2). The Model lives in this process between turns; with none
- * (the process's first input) or on a start, it is read from Home Assistant.
- * The config and the profiles are read again when anything they are read from
- * shows otherwise (a helper's state, the registry's rooms or labels), and on a
- * helper change, a reconnect or a catalog change.
+ * One turn of the adapter (spec 5.2): read the input, update the Model, write back what changed, compute the lighting
+ * state and reconcile the bulbs and switches to it. The Model lives in this process between turns; at the first input
+ * or a start it is read from Home Assistant.
  */
 import { dashboardView } from '../domain/dashboard.ts';
 import type { DashboardView } from '../domain/dashboard.ts';
@@ -53,20 +49,16 @@ import type { LightingState } from '../domain/lighting-state.ts';
 import type { LampProfileChange } from '../domain/profiles.ts';
 import type { Model, Msg } from '../domain/update.ts';
 
-/**
- * What the adapter keeps between turns: the Model, what each bulb and switch was sent, the dashboard last shown, what
- * the bulbs and switches reported at the last turn, which the next one reads changes against, and the writes to Home
- * Assistant still to land.
- */
+/** `observed` is what the bulbs and switches reported at the last turn, which the next one reads changes against. */
 export type AdapterState = {
   model: Model; beliefs: Beliefs; view: DashboardView | undefined; observed: Observed; outbox: Outbox;
   /** The share of the house the last turn drove, so a room handed over since is taken as found. */
   share: Share;
-  /** The config's bulbs the catalog gives no topic: sent nothing, and each named once, when first found. */
+  /** The config's bulbs the catalog gives no topic: sent nothing, and each reported once. */
   topicless: readonly BulbId[];
   /**
-   * The config is read again next turn, as on a helper change: a write was parked, and the Model follows what Home
-   * Assistant holds; or the catalog changed, and the config is decoded from the new one.
+   * Read the config again next turn: a write was parked and the Model follows what Home Assistant holds, or the
+   * catalog changed.
    */
   reread: boolean;
   /** What the config was last read from: a turn that finds any of it changed reads the config again. */
@@ -75,18 +67,15 @@ export type AdapterState = {
   overrides: OverridesRead['kind'];
   /** The switch sends whose target moved before they landed, each still on its way for a while: its landing is no press. */
   superseded: Readonly<Record<SwitchId, Superseded>>;
-  /** The firmware each bulb last reported ({@link firmwareReported}); the config reads it, and the journal keeps it. */
+  /** Each bulb's last reported firmware; the config reads it, and the journal keeps it. */
   firmware: KnownFirmware;
   /** When a person's or a control's change last applied: sends shortly after go out at once ({@link actedNow}). */
   actedAt: Instant | undefined;
 };
 
 /**
- * The Model the turn starts from, what its config was read from, and the overrides sensor's read: decoded whole at a
- * start; otherwise the kept one, its config and profiles read again on a helper change, a reconnect, a reread asked
- * for, or when anything they are read from shows otherwise than at the last read, and its overlays and ranges the
- * sensor's when it is read for the first time since it was unread. The sensor is read when Home Assistant reports it;
- * what it holds is read with the port's own writes still waiting laid over it.
+ * The overrides sensor's overlays and ranges replace the Model's only on its first read after being unread; it is
+ * read with the port's own waiting writes laid over it.
  */
 function modelRead(state: AdapterState | undefined, input: HaInput, house: HouseView, reported: HouseView, firmware: KnownFirmware, now: Instant):
   { model: Model; from: ConfigFrom; overrides: OverridesRead } {
@@ -98,29 +87,25 @@ function modelRead(state: AdapterState | undefined, input: HaInput, house: House
   return { model: overrides.kind === 'read' && state.overrides === 'unread' ? { ...model, ...overrides.overrides } : model, from, overrides };
 }
 
-/** The Model with its config and profiles read again from `source`, and what they were read from. */
 function reread(model: Model, source: ConfigSource, catalog: Catalog, now: Instant): { model: Model; from: ConfigFrom } {
   const { read, from } = readConfig(source, catalog);
   return { model: update(model, { kind: 'configChanged', ...read, at: now }), from };
 }
 
 /**
- * What the adapter has before a turn: the state it kept from the last turn, or, at the process's start, only what its
- * journal held: the beliefs, so a restart sends nothing a bulb already shows, the share they were sent under, and the
- * firmware the bulbs last reported, with any heard since.
+ * At a start, only what the journal held: the beliefs (so a restart sends nothing a bulb already shows), the share
+ * they were sent under, and the firmware the bulbs last reported, with any heard since.
  */
 export type Kept = { kind: 'running'; state: AdapterState } | ({ kind: 'starting' } & JournalRecord);
 
-/** What is kept once the catalog changed: the next turn reads the config again, through `configChanged`, as a helper change does. A start reads it anyway. */
+/** The next turn reads the config again, as after a helper change; a start reads it anyway. */
 export function catalogChanged(kept: Kept): Kept {
   return kept.kind === 'running' ? { kind: 'running', state: { ...kept.state, reread: true } } : kept;
 }
 
 /**
- * What is kept once a bulb's report is read: its firmware as reported; none when the report changes nothing, a report
- * that names no firmware keeping the last one heard (a bulb out of reach is still the bulb it was). The firmware is
- * read by the config, so the next turn reads the config again and the lighting follows (`configMoved`); before the
- * first turn, the start reads it.
+ * Undefined when the report changes nothing; a report naming no firmware keeps the last one heard (a bulb out of
+ * reach is still the bulb it was). The config reads the firmware, so the next turn reads it again (`configMoved`).
  */
 export function firmwareReported(kept: Kept, bulb: BulbId, report: FirmwareReport): Kept | undefined {
   const known = keptFirmware(kept);
@@ -129,23 +114,18 @@ export function firmwareReported(kept: Kept, bulb: BulbId, report: FirmwareRepor
   return kept.kind === 'running' ? { kind: 'running', state: { ...kept.state, firmware } } : { ...kept, firmware };
 }
 
-/** The firmware the kept state holds: each bulb's as last reported. */
 export function keptFirmware(kept: Kept): KnownFirmware {
   return kept.kind === 'running' ? kept.state.firmware : kept.firmware;
 }
 
-/** The config the kept state holds; before the first turn, the one the house reads as. */
 export function keptConfig(kept: Kept, house: HouseView): Config {
   return kept.kind === 'running' ? kept.state.model.config : decodeConfig(configSource(house, kept.firmware), house.catalog);
 }
 
 /**
- * Whether `entity` changing to `state` is a reason for a turn: the config is read from it, it is the all-off control, a
- * sensor write waits on it, or it is a switch of the config that now shows another power than the last turn saw (its
- * own button, our send landing, or its reach). A switch's change is a live input: its turn reads it against the look
- * just before, so a press is told from our send without a clock (`switchPressed`, reconcile.ts). The same power again
- * (an attribute's report, a bounce) runs no turn. Bulbs run none: their reports come at every step of a fade and the
- * candle's flicker.
+ * Bulbs run no turn: they report at every step of a fade and of the candle's flicker. A config switch's change of
+ * power does, and its turn reads it against the look just before, so a press is told from our send without a clock
+ * (`switchPressed`, reconcile.ts).
  */
 export function wantsTurn(kept: Kept, entity: string, state: EntityState | undefined): boolean {
   if (kept.kind !== 'running') return false;
@@ -155,17 +135,13 @@ export function wantsTurn(kept: Kept, entity: string, state: EntityState | undef
     || (model.config.switches[plug] !== undefined && observedSwitch(state) !== observed.switches[plug]);
 }
 
-/**
- * A turn's result, before its outputs are made: the state to keep, whose beliefs are those before any send; the
- * outputs in order; each send with the outputs that carry it; the turn's clock; the lighting's next change; and why
- * the input was dropped, when it was. {@link afterOutputs} turns it into what to keep once the outputs have gone.
- */
+/** Before its outputs are made: `state.beliefs` are those before any send ({@link afterOutputs}). */
 export type Turn = {
   state: AdapterState; outputs: Output[]; sends: readonly Sending[]; now: Instant; nextChange: Instant | undefined;
   /** When the first bulb send held for the least gap between sends is due (`MIN_GAP`, reconcile.ts). */
   heldUntil: Instant | undefined;
   dropped: string | undefined;
-  /** The host's error log: the input dropped, if it was, and what the turn found wrong with the house, each said once, when first found. */
+  /** For the host's error log: the input dropped, and each problem found with the house, said once when first found. */
   errors: readonly string[];
   /** The outputs, by their place, after which the journal is saved: each bulb's publish, so a crash loses no send. */
   journalled: readonly number[];
@@ -177,7 +153,7 @@ export type Turn = {
   writing: readonly { entry: Entry; output: number }[];
 };
 
-/** A send and the outputs that carry it, by their place in the turn's outputs: a bulb's publishes, a switch's call. */
+/** `carriedBy` indexes the turn's outputs: a bulb's publishes, or a switch's call. */
 export type Sending = { send: Send; carriedBy: readonly number[] };
 
 /**
@@ -230,12 +206,9 @@ function outcomeIn(send: Send, lost: readonly Output[]): Outcome {
 }
 
 /**
- * One turn: read, update, write back what changed, compute the lighting state,
- * reconcile. Pure but for the house it is handed, whose `now` is the clock.
- * Every input applies the clock first, then its own messages, in order. An
- * input that cannot be read is dropped, and the turn goes on with the clock.
- * The turn acts on, writes and sends only its share of the house (`given`,
- * spec 5.4); the rest of the house follows the store the old scripts write.
+ * Pure but for the house it is handed, whose `now` is the clock. Every input applies the clock first, then its own
+ * messages, in order; an input that cannot be read is dropped and the turn goes on with the clock. The turn acts on,
+ * writes and sends only its share of the house (spec 5.4); the rest follows the store the old scripts write.
  */
 export function handleInput(kept: Kept, reported: HouseView, input: HaInput, given: RoomsGiven): Turn {
   const state = kept.kind === 'running' ? kept.state : undefined;
@@ -250,11 +223,10 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // The clock runs first, and the input is read against what it leaves: a reset at this instant is already applied.
   const clocked = update(before, { kind: 'clock', now });
   const taken = takenOver(kept.kind === 'running' ? kept.state.share : kept.share, share, clocked.config);
-  // What changed since the last turn that no send of ours explains: a plug's own button is pressed first, then the input.
-  // A room handed over since was the old scripts' meanwhile, and is taken as found: a change there is theirs.
-  // A switch send of ours whose target moved before it landed may land late, within its window by our clock: no press.
-  // A plant light found changed at a start or when Home Assistant is back is put right, not held (spec 3.7.5): only a
-  // change seen while the port runs is its own button. A lighting switch's stays a press, as today.
+  // Changes since the last turn that no send of ours explains; a plug's own button is pressed before the input.
+  // A room handed over since was the old scripts' meanwhile, and is taken as found. A switch send of ours whose target
+  // moved before it landed may land late, within its window: no press. A plant light found changed at a start or
+  // reconnect is put right, not held (spec 3.7.5); a lighting switch's change stays a press.
   const seen = decodeObserved(house.state, clocked.config);
   const lookedAfresh = input.kind === 'started' || input.kind === 'reconnected';
   const changed = state === undefined ? [] : unexplained(state.observed, seen, state.beliefs)
@@ -273,8 +245,6 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   // The all-off control, read against the Model before the clock: a hold the clock releases this turn, whose off to the
   // control is still to be written, is not read as a new on. Read whether the input read or was dropped.
   const allOffRead = plantsAllOffMessages(house, before.plantOverrides.allOff !== undefined, clocked.config, now);
-  // The turn's messages are its share's parts of the input's, the presses' and the control's alike, whether the input
-  // read or was dropped.
   const own = [...unexplainedMessages(changed, now), ...allOffRead, ...inputMessages].flatMap(msg => {
     const part = ownPart(share, msg, clocked.config);
     return part === undefined ? [] : [part];
@@ -370,7 +340,7 @@ export function handleInput(kept: Kept, reported: HouseView, input: HaInput, giv
   return { state: next, outputs, sends: sending, now, nextChange: nextChange(model, now), heldUntil, dropped, errors, journalled, writing, silenced, listened };
 }
 
-/** The plant lights the Model holds a range rule or a lighting switch overlay for: both ignored, one kind per plug (spec 3.7.4). */
+/** Plant lights holding a range rule or a lighting switch overlay, both ignored for them (spec 3.7.4). */
 function plantLightsWithLightingSettings(model: Model): SwitchId[] {
   return entriesOf(model.config.switches).flatMap(([plug, placed]) => placed.kind === 'plant light'
     && (model.switchRanges[plug] !== undefined || model.overlays.switches[plug] !== undefined) ? [plug] : []);
@@ -389,11 +359,7 @@ function takenOver(previous: Share, share: Share, config: Config): { bulbs: Bulb
   };
 }
 
-/**
- * The house's range defaults from the dashboard's range helpers, saved at a
- * start and on a helper change when both ranges hold (today's
- * `switch_lamps_validate_house_defaults`).
- */
+/** Saved at a start and on a helper change, when both range helpers hold a range. */
 function rangeDefaultsMessages(input: HaInput, house: HouseView, now: Instant): Msg[] {
   if (input.kind !== 'started' && input.kind !== 'helper changed') return [];
   const defaults = decodeRangeDefaults(house.state);
@@ -408,7 +374,6 @@ function blockLightRead(light: BlockLight, change: LampProfileChange, write: Sto
   return { kind: 'configChanged', config, lampProfiles: model.lampProfiles, switchProfiles: model.switchProfiles, at: now };
 }
 
-/** The config's live controls with their proxy topics, from the catalog's UI rows. */
 function controlRows(model: Model, house: HouseView): ControlRow[] {
   return uiRowsOf(house.catalog).flatMap(row => {
     const control = toDashboardControlId(row.source);
@@ -425,16 +390,14 @@ function sharedLighting(lighting: LightingState, config: Config, share: Share): 
 }
 
 /**
- * How long after a person's or a control's change its sends go out at once: past a send held for MIN_GAP. The window
- * is the house's, so a room's step falling inside it sends that room's fading lamps' step at once too; kept short,
- * that is rare (the rooms step apart), though the step is five minutes' worth of the fade.
+ * How long after a person's or a control's change its sends go out at once, past MIN_GAP. The window is house-wide, so
+ * a room's fade step inside it goes out at once too; kept short, that is rare.
  */
 const ACTED_WINDOW = 2;
 
 /**
- * The target with a running fade's step sent at once while a person's or a control's change is fresh: a remote press,
- * a dashboard change or a room switched on during the evening fade otherwise went out over the rest of the step and
- * took that long to land (2026-12-03). The next step fades again from there.
+ * While a person's or a control's change is fresh, a running fade's step is sent at once; otherwise a remote press or
+ * a dashboard change during the evening fade goes out over the rest of the step. The next step fades again from there.
  */
 function actedNow(lighting: LightingState, actedAt: Instant | undefined, now: Instant): LightingState {
   if (actedAt === undefined || now - actedAt >= ACTED_WINDOW) return lighting;

@@ -1,19 +1,9 @@
 /**
- * Lamp overlays: a person's change in Home Assistant and a dashboard control,
- * held over a lamp or a room part by part, or as an off, until a newer part,
- * a remote step or an overlay reset; and the parts they lay over the schedule's
- * light.
- *
- * Moved from `planNativeControls` and `held` in
- * `src/legacy/domain/native-controls.ts`, `lampChangeOverrides` in
- * `src/handlers/automations.ts`, the channel branch of `planUIControls`, and
- * the merge `planCommit` (`src/legacy/domain/state-store.ts`) makes of the
- * channels stored under one key. What stays at the edge for M3 Task 3: which
- * lamps a call reaches and which rooms it names whole (areas, devices, labels,
- * groups), the colour a call's payload stands for (`nativeColor`), the
- * brightness a percent comes to, and the dashboard's checks of its values. A
- * brightness step is resolved here, from the level each lamp or room shows
- * (Amendment 7.2).
+ * Lamp overlays: a person's change in Home Assistant or a dashboard control,
+ * held over a lamp or a room part by part, or as an off, until a newer part, a
+ * remote step or an overlay reset. A brightness step is resolved here, from
+ * the level each lamp or room shows (Amendment 7.2); which lamps and rooms a
+ * call reaches, and the colour and percent it stands for, stay at the edge.
  */
 import type { Config } from './config.ts';
 import { roomPowerSet, roomsOn } from './room-power.ts';
@@ -24,17 +14,11 @@ import { brightnessOrThrow } from './types/range.ts';
 import type { Instant } from './types/time.ts';
 
 /**
- * A lamp or a room held by a person or from the dashboard: part by part, or
- * switched off.
- *
- * Part by part, each part is undefined when this overlay leaves it alone. The
- * effect is a part of its own: a newer level or colour hold on a candle lamp
- * keeps the candle running at the new level or colour, and only a newer effect
- * part ends it.
- *
- * Off (owner, 2026-11-23: a person's off in HA is a hold) holds the lamp or
+ * Each part is undefined when this overlay leaves it alone. The effect is a
+ * part of its own: a newer level or colour on a candle lamp keeps the candle
+ * running at it, and only a newer effect part ends it. Off holds the lamp or
  * room off from `since` until a newer part or remote step, from anyone, or an
- * overlay reset. It has no level, colour or effect, and never switches the room's power.
+ * overlay reset; it never switches the room's power.
  */
 export type LampOverlay =
   | {
@@ -72,10 +56,9 @@ export type ColourOverlay = ColourPart & { at: Instant };
 
 export type EffectOverlay = EffectPart & { at: Instant };
 
-/** A brightness: fixed, or back to the schedule's over any older overlay. */
+/** Fixed, or back to the schedule's over any older overlay; the same for `ColourPart`. */
 export type BrightnessPart = { kind: 'fixed'; brightness: Brightness } | { kind: 'schedule' };
 
-/** A colour: fixed, or back to the schedule's over any older overlay. */
 export type ColourPart = { kind: 'fixed'; colour: Colour } | { kind: 'schedule' };
 
 /**
@@ -84,29 +67,22 @@ export type ColourPart = { kind: 'fixed'; colour: Colour } | { kind: 'schedule' 
  */
 export type EffectPart = { kind: 'candle' } | { kind: 'normal' } | { kind: 'schedule' };
 
-/**
- * A person's HA call: every lamp it reaches, and the rooms it named whole (an
- * area, or a group holding every lamp of the room: today's `roomScopes`).
- */
+/** `rooms` are those the call named whole: an area, or a group holding every lamp of the room. */
 export type LampChangedByPerson = {
   kind: 'lampChangedByPerson'; lamps: readonly LampId[]; rooms: readonly RoomId[]; light: RequestedLight; at: Instant;
 };
 
 /**
- * What a person's call set: off, or on with a brightness, a colour, the
- * candle or the normal light, or each lamp's power the other way (a toggle).
- * Switched on with none of them (a plain `turn_on`), it ends the off holds
- * there and switches the room on.
+ * Off, on with any of a brightness, a colour or an effect, or each lamp's power
+ * the other way (a toggle). On with none of them (a plain `turn_on`) ends the
+ * off holds there and switches the room on.
  */
 export type RequestedLight =
   | { power: 'off' }
   | { power: 'on'; brightness: RequestedBrightness | undefined; colour: Colour | undefined; effect: RequestedEffect | undefined }
   | { power: 'toggle' };
 
-/**
- * A person's brightness: a fixed level, or a step that moves each lamp the
- * call reaches from the level that lamp shows (off counts as 0).
- */
+/** A step moves each lamp the call reaches from the level that lamp shows (off counts as 0). */
 export type RequestedBrightness = { kind: 'fixed'; brightness: Brightness } | { kind: 'step'; by: BrightnessStep };
 
 /** A fixed level as it is; a step from the level shown, held to 0 to 255 as Home Assistant holds it. */
@@ -114,14 +90,12 @@ function resolved(brightness: RequestedBrightness, shown: Brightness): Brightnes
   return brightness.kind === 'fixed' ? brightness.brightness : brightnessOrThrow(Math.round(Math.min(255, Math.max(0, shown + brightness.by))));
 }
 
-/** The effect a person's call can choose: the candle, or the normal light. */
 export type RequestedEffect = Extract<EffectPart, { kind: 'candle' } | { kind: 'normal' }>;
 
 /**
  * What a lamp or a room shows under its overlays, before the mode overlay and
- * an effect's own colour: what choosing the normal light pins (today's `held`,
- * its colour `underlyingColour`). Undefined where it shows off, which has no
- * level or colour to pin. The lighting state works it out.
+ * an effect's own colour: what choosing the normal light pins. Undefined where
+ * it shows off, which has no level or colour to pin.
  */
 export type Pinned = { brightness: Brightness; colour: Colour | undefined };
 
@@ -132,20 +106,17 @@ type Parts = { brightness: BrightnessOverlay | undefined; colour: ColourOverlay 
 export type DashboardControlSet = { kind: 'dashboard control'; control: DashboardControlId; over: LampOrRoom; light: ControlLight };
 
 /**
- * What a dashboard control sets: the lamp or room off (a hold, as a person's
- * off is), or on with the parts it names. Switched on with no part, it ends
- * the off holds there and switches the room on, as a person's plain switch-on does.
+ * Off is a hold, as a person's off is. On with no part ends the off holds there
+ * and switches the room on, as a person's plain switch-on does.
  */
 export type ControlLight =
   | { power: 'off' }
   | { power: 'on'; brightness: BrightnessPart | undefined; colour: ColourPart | undefined; effect: EffectPart | undefined };
 
-/** A power ON with no part: it sets nothing but the lamp's power. */
 function plainOn(light: ControlLight): boolean {
   return light.power === 'on' && light.brightness === undefined && light.colour === undefined && light.effect === undefined;
 }
 
-/** One part a lamp overlay sets, with the instant it was set. */
 export type LampPart =
   | { kind: 'brightness'; part: BrightnessOverlay }
   | { kind: 'colour'; part: ColourOverlay }
@@ -155,24 +126,15 @@ export type LampPart =
   | { kind: 'on'; at: Instant };
 
 /**
- * A person's change in Home Assistant. Each room the call named whole (an
- * area, or a group the edge reads as the room) is one overlay over the room;
- * each lamp it reaches outside those is one over the lamp. Lamps and rooms the
- * config does not hold are left out. Each replaces the person's earlier
- * overlay there: an off replaces it whole, and a light keeps the parts the
- * earlier light set that this one leaves alone (one stored key per lamp or
- * room, whose channels `ls_commit` merges).
+ * One overlay over each room the call named whole, and one over each other lamp
+ * it reaches; lamps and rooms the config does not hold are left out. Each
+ * replaces the person's earlier overlay there: an off replaces it whole, a light
+ * keeps the earlier parts it leaves alone. A light switches on the room of each
+ * lamp it reaches; an off leaves the room's power alone.
  *
- * A light switches the room of each lamp it reaches on; an off leaves the
- * room's power alone (owner, 2026-11-23). Any light ends an older off there,
- * and a plain switch-on (no part) does only that. The normal light pins the
- * level and colour shown, unless the call sets them, and ends a candle.
- *
- * `shown` is what the lighting state shows when the change arrives: each
- * lamp's light, which a step moves from, and what the normal light pins. A
- * toggle is resolved per lamp against it: a lamp shown lit is switched off,
- * and one shown off is switched on, as a plain switch-on; a room named whole
- * stays one overlay where all its lamps the call reaches go the same way.
+ * `shown` is what the lighting state shows when the change arrives: what a step
+ * moves from and the normal light pins. A toggle is resolved per lamp against
+ * it; a room named whole stays one overlay where all its lamps go the same way.
  */
 export function personChanged(
   overlays: { lamps: readonly LampOverlay[]; roomPower: RoomPower }, config: Config,
@@ -232,11 +194,7 @@ function withParts(earlier: LampOverlay | undefined, over: LampOrRoom, from: Lam
   };
 }
 
-/**
- * A person's light as parts: a fixed brightness and colour, the candle, or the
- * normal light, which pins what the call leaves at what the lamp or room shows.
- * A step moves from `shown`, the level there.
- */
+/** The normal light pins what the call leaves at what the lamp or room shows; a step moves from `shown`. */
 function requestedParts(light: Extract<RequestedLight, { power: 'on' }>, shown: Brightness, pinned: Pinned | undefined, now: Instant): Parts {
   const normal = light.effect !== undefined && light.effect.kind === 'normal';
   const brightness = light.brightness === undefined ? undefined : resolved(light.brightness, shown);
@@ -248,25 +206,20 @@ function requestedParts(light: Extract<RequestedLight, { power: 'on' }>, shown: 
 }
 
 /**
- * Today's `held`: the normal light pins the level the lamp or room shows. One
- * that shows off has none, and hands the part back to the schedule. Any other
- * change leaves the part alone.
+ * The normal light pins the level the lamp or room shows; where it shows off,
+ * the part goes back to the schedule. Any other change leaves the part alone.
  */
 function pinnedBrightness(normal: boolean, pinned: Pinned | undefined, now: Instant): BrightnessOverlay | undefined {
   if (!normal) return undefined;
   return pinned === undefined ? { kind: 'schedule', at: now } : { kind: 'fixed', brightness: pinned.brightness, at: now };
 }
 
-/**
- * The same for the colour: the one under an effect and the mode overlay
- * (today's `underlyingColour`), or the schedule's where it shows none.
- */
+/** The same for the colour: the one under an effect and the mode overlay, or the schedule's where it shows none. */
 function pinnedColour(normal: boolean, pinned: Pinned | undefined, now: Instant): ColourOverlay | undefined {
   if (!normal) return undefined;
   return pinned === undefined || pinned.colour === undefined ? { kind: 'schedule', at: now } : { kind: 'fixed', colour: pinned.colour, at: now };
 }
 
-/** The rooms the lamps are in, each once. */
 function roomsOf(config: Config, lamps: readonly LampId[]): RoomId[] {
   return [...new Set(lamps.flatMap(lamp => {
     const room = config.lamps[lamp]?.room;
@@ -275,12 +228,9 @@ function roomsOf(config: Config, lamps: readonly LampId[]): RoomId[] {
 }
 
 /**
- * A dashboard control's change: one overlay per control (today's key
- * `channels:ui:<control>`), replacing the control's earlier one the way a
- * person's change replaces theirs. Its power ON (no part) ends an older off
- * there and switches the room on, as a person's plain switch-on does; any
- * other change leaves the room's power alone. `pinned` is what the normal
- * light pins on a lamp or room, as the lighting state shows it now.
+ * One overlay per control, replacing the control's earlier one as a person's
+ * change does; only a plain switch-on switches the room on. `pinned` is what
+ * the normal light pins, as the lighting state shows it now.
  */
 export function dashboardControlSet(
   overlays: { lamps: readonly LampOverlay[]; roomPower: RoomPower }, config: Config, pinned: (over: LampOrRoom) => Pinned | undefined,

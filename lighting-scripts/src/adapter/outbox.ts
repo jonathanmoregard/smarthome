@@ -1,14 +1,9 @@
 /**
- * The writes to Home Assistant still to land: the overrides sensor, the remote helpers, the profile and block-light
- * stores, and the dashboard's writes. The outbox is held in the adapter's state; nothing derives it from the Model.
+ * The writes to Home Assistant still to land, held in the adapter's state; nothing derives it from the Model.
  *
- * A write enters when a turn makes it, and leaves when Home Assistant has it (it answered the call, or its state shows
- * the value) or when a newer change by someone else, made after the write was queued, supersedes it; the sensor's
- * changes are held key by key, and each is superseded on its own. Nothing else
- * drops it: a helper read, a reconnect or a helper change only update what Home Assistant is read to hold, and the
- * writes still waiting are laid over that read, so the Model keeps them. A refused write is tried again on the bulbs'
- * backoff, {@link MAX_ATTEMPTS} times, then parked and said once; a call not made (Home Assistant out of reach) counts
- * no try. Only the writes due are sent: a write a turn makes again unchanged is the one already waiting.
+ * A write leaves when Home Assistant has it (it answered the call, or its state shows the value) or when a newer
+ * change by someone else supersedes it; the sensor's changes are settled key by key. A refused write is retried on the
+ * bulbs' backoff up to {@link MAX_ATTEMPTS} times, then parked and reported once; a call not made counts no try.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Instant } from '../domain/types/time.ts';
@@ -24,7 +19,6 @@ import { MAX_ATTEMPTS, retryAt } from './reconcile.ts';
 /** A write to Home Assistant other than a bulb's publish or a switch's power: the sensor's as the port's own changes to it. */
 export type Write = { kind: 'sensor'; write: SensorChanges } | Exclude<Output, { kind: 'publish' } | { kind: 'switch' } | { kind: 'sensor' }>;
 
-/** What a write is to: its entity, or for a publish, its topic. */
 export function targetOf(write: Write): string {
   switch (write.kind) {
     case 'sensor': case 'helper': case 'store': return write.write.entity;
@@ -36,19 +30,13 @@ export function targetOf(write: Write): string {
   }
 }
 
-/**
- * Whether two writes to one target set the same: the sensor's by each key's new value, its revision and the reads they
- * were made over aside.
- */
+/** The sensor's writes compare by each key's new value alone, not by revision or the read they were made over. */
 function same(a: Write, b: Write): boolean {
   const keys = (write: SensorChanges) => write.changes.map(({ attribute, key, to }) => ({ attribute, key, to }));
   return a.kind === 'sensor' && b.kind === 'sensor' ? isDeepStrictEqual(keys(a.write), keys(b.write)) : isDeepStrictEqual(a, b);
 }
 
-/**
- * A write waiting: when it was queued, how often Home Assistant refused it, and when it is next due, parked, or held
- * for its store, which Home Assistant does not have.
- */
+/** `no store`: held because Home Assistant does not have the write's store. */
 export type Entry = {
   write: Write; queuedAt: Instant; refusals: number; status: { kind: 'due'; at: Instant } | { kind: 'parked' } | { kind: 'no store' };
 };
@@ -60,9 +48,9 @@ export function outputOf(entry: Entry, reported: HouseView, share: Share): Outpu
 }
 
 /**
- * Whether a waiting write is held for Home Assistant's echo: a guarded sensor write (some room is the old scripts') is
- * made only over a `last_updated` Home Assistant reported, so while the sensor shows a write of ours it has not yet
- * echoed, the write waits for that echo or the next read, rather than going over our own stamp and being refused.
+ * A guarded sensor write (some room is the old scripts') is made only over a `last_updated` Home Assistant reported,
+ * so while the sensor shows a write of ours not yet echoed, the write waits rather than go over our own stamp and be
+ * refused.
  */
 export function awaitsEcho(entry: Entry, reported: HouseView, share: Share): boolean {
   return entry.write.kind === 'sensor' && share.kind !== 'house' && reported.state[entry.write.write.entity]?.laid !== undefined;
@@ -109,7 +97,7 @@ export function unparkedWrites(outbox: Outbox, now: Instant): Outbox {
   return outbox.map(entry => entry.status.kind === 'parked' ? { ...entry, refusals: 0, status: { kind: 'due', at: now } } : entry);
 }
 
-/** How a write's call went: Home Assistant took it, refused it, or the call was not made (it was out of reach first). */
+/** `not made`: Home Assistant was out of reach before the call. */
 export type Tried = 'taken' | 'refused' | 'not made';
 
 /**
@@ -123,10 +111,9 @@ export function queued(outbox: Outbox, writes: readonly Write[], now: Instant): 
 }
 
 /**
- * The outbox with each store write held while Home Assistant has no such store, and made due at `now` once it has;
- * and the writes held anew, each said once. Home Assistant answers a write to an input_text it lacks with success and
- * sets nothing, so a write sent there would be taken and lost. A held write is still laid over the house, so the Model
- * keeps it.
+ * Holds each store write while Home Assistant has no such store, and makes it due at `now` once it has; `held` is
+ * those held anew. Home Assistant answers a write to a missing input_text with success and sets nothing. A held write
+ * is still laid over the house, so the Model keeps it.
  */
 export function heldForStore(outbox: Outbox, reported: HouseView, now: Instant): { outbox: Outbox; held: Entry[] } {
   const held: Entry[] = [];
@@ -148,7 +135,6 @@ export function dueAt(outbox: Outbox, now: Instant): Entry[] {
   return outbox.filter(entry => entry.status.kind === 'due' && entry.status.at <= now);
 }
 
-/** The outbox once the turn's writes were tried, and the writes parked by it. */
 export function afterTries(outbox: Outbox, tried: ReadonlyMap<Entry, Tried>, now: Instant): { outbox: Outbox; parked: Entry[] } {
   const parked: Entry[] = [];
   const next = outbox.flatMap((entry): Entry[] => {
