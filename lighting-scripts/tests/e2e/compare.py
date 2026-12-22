@@ -559,9 +559,9 @@ def _proof_difference(proof: Proof, pair: tuple[tuple[Checkpoint, Checkpoint], t
 
 def _apply_expected(found: Sequence[tuple[Difference, Checkpoint | None]], port: Sequence[Checkpoint],
                     windows: Sequence[ExpectedWindow]) -> tuple[list[Difference], Counter[str]]:
-    """Flow differences an expected window excuses are counted under its name; a window that excuses none is one.
+    """Flow differences an expected window excuses are counted under its name; one that matches none is a difference.
 
-    With `port_holds`, every port checkpoint in a window that excused one is checked, not only the ones that differ."""
+    With `port_holds`, every port checkpoint in a matched window is checked, not only the ones that differ."""
     flow: list[Difference] = []
     excused: Counter[str] = Counter()
     held = {window: _held_value(port, window) for window in windows}

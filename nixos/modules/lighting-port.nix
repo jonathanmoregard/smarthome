@@ -8,12 +8,14 @@
 # never cleaning (.runtime and node_modules stay), and restarts the unit for a
 # change the watcher does not see.
 #
-# The code changes without a deploy, so this is no deploy health unit, and no
-# switch-to-configuration counts either (exit 4) and the deployer rolls the
-# whole system back. Clone and npm ci run in the service process, not in
-# ExecStartPre or a oneshot before it, which a switch would wait for. Setup
-# that only the operator can fix exits 78 (`refuse`) and is not retried; every
-# other failure exits 0 and Restart=always retries it.
+# The code changes without a deploy, so this is no deploy health unit. Nor may
+# a unit here end `failed`, or auto-restart after a non-zero exit:
+# switch-to-configuration then fails (exit 4) and the deployer rolls the whole
+# system back. So setup that only the operator can fix exits 78 (`refuse`; a
+# success by SuccessExitStatus) and is not retried, and every other failure
+# exits 0 and is retried by Restart=always. Clone and npm ci run in the service
+# process, not in ExecStartPre or a oneshot before it, which a switch would
+# wait for.
 
 let
   inherit (lib) mkEnableOption mkIf mkOption types;
