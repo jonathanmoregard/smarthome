@@ -54,8 +54,8 @@
   };
   services.tailscale = {
     enable = true;
-    # Keep authentication repo-owned by OpenSSH; do not let tailscaled
-    # intercept port 22 and shift access policy into external SSH ACL state.
+    # SSH stays with OpenSSH and its repo-owned keys, not tailscaled and its
+    # external SSH ACLs.
     extraSetFlags = [ "--ssh=false" ];
   };
 

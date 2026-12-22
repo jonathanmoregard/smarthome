@@ -1,10 +1,8 @@
 """In-VM client for checks.ha-tailscale-proxy.
 
-Onboards Home Assistant, creates a local-only resident, then signs that
-resident in two ways: as Tailscale Serve delivers a request (to the tailnet
-proxy, carrying the device's 100.x address) and as cloudflared delivers one
-(straight to Home Assistant, carrying a public address). Prints one JSON
-object per check and exits non-zero if any check failed.
+Signs a local-only resident in as Tailscale Serve delivers a request and as
+cloudflared does. Prints one JSON object per check and exits non-zero if any
+check failed.
 
 Usage: ha-tailscale-proxy.py <proxy-port> <ha-port>
 """

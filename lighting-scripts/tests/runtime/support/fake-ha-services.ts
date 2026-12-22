@@ -2,11 +2,9 @@ import type { EntityState, JsonObject, ServiceCall } from '../../../src/adapter/
 import type { Instant } from '../../../src/domain/types/time.ts';
 
 /**
- * Home Assistant's own handling of the services the port calls, for a fake Home Assistant: a sensor update sets its
- * value and its attributes (merged, unless `replace_attributes`), a text or number helper its value as text
- * (`String(value)`), a select its option, a boolean or a switch its power, a timer its run. Any other call changes no
- * state here. The port's own reading of what its writes leave is `leftBy` (src/adapter/codecs/writes.ts); this is the
- * house's side, so it reads the calls by their service names, as Home Assistant does.
+ * Home Assistant's own handling of the services the port calls, for a fake Home Assistant. This is the house's side,
+ * so it reads calls by their service names; the port's own reading of what its writes leave is `leftBy`
+ * (src/adapter/codecs/writes.ts).
  */
 export function servicesTook(states: Readonly<Record<string, EntityState>>, call: ServiceCall, at: Instant): Record<string, EntityState> {
   const next = { ...states }, now = new Date(at * 1000).toISOString();

@@ -1,39 +1,18 @@
 { config, lib, pkgs, ... }:
 
-# The lighting port (lighting-scripts/, the TypeScript Home Assistant lighting
-# controller) runs here from a git checkout, by its own dev watcher: it
-# recompiles when a file under src/ changes and restarts the host, keeping the
-# last good build on a compile error. This module provides Node, the user and
-# the units, never the code: the checkout is cloned once, and from then on
-# lighting-port-follow keeps it at the branch on origin, within about a
-# minute of a push. The checkout is not edited on the server: the follower
-# forces it to the branch and discards local edits to tracked files. It never
-# cleans, so .runtime (catalog, journal) and node_modules stay. What the
-# watcher does not see (lighting-scripts outside src/, a package-lock.json
-# that is not what is installed) restarts the unit.
+# The lighting port (lighting-scripts/) runs from a git checkout under its own
+# dev watcher, which recompiles on a change under src/ and restarts the host,
+# keeping the last good build on a compile error. This module provides Node,
+# the user and the units, never the code. lighting-port-follow keeps the
+# checkout at origin's branch, discarding local edits to tracked files but
+# never cleaning (.runtime and node_modules stay), and restarts the unit for a
+# change the watcher does not see.
 #
-# The port is deliberately not part of a deploy. Its code changes without one,
-# so it is not a system-auto-deploy health unit. That alone is not enough:
-# switch-to-configuration fails (exit 4) when, after a switch, any unit is
-# `failed`, or is in auto-restart after a non-zero exit, and the deployer then
-# rolls the whole system back. A port that is crashing on a pushed change,
-# a first deploy before the env file exists, or a clone that cannot reach
-# GitHub would each block every unrelated deploy. So the unit is built never
-# to be in either state, and never to make a switch wait:
-#   - setup (clone, `npm ci`) runs inside the service process, not in a
-#     oneshot ordered before it, because a switch waits for such a oneshot
-#     and counts its failure;
-#   - something only the operator can fix stops the unit cleanly with status
-#     78 and is not retried (`refuse`);
-#   - any other setup failure, foreseen or not (`retry`, `catch_all`), and the
-#     watcher exiting, exit 0 and are restarted by Restart=always, backing
-#     off while they repeat. The real status is logged;
-#   - a stop reaches the host once, through the watcher, and is clean even
-#     when the port's own shutdown hangs; a watcher that dies alone has its
-#     host stopped the same way before the unit backs off.
-# The follower holds to the same rule: it runs from its timer alone, a switch
-# never restarts it, and every run exits 0, whatever fails (an unreachable
-# origin is tried again next minute).
+# The code changes without a deploy, so this is no deploy health unit, and no
+# unit here may end `failed` or in auto-restart after a non-zero exit:
+# switch-to-configuration counts either (exit 4) and the deployer rolls the
+# whole system back. What only the operator can fix exits 78 and is not
+# retried; every other failure exits 0 and Restart=always retries it.
 
 let
   inherit (lib) mkEnableOption mkIf mkOption types;
@@ -77,10 +56,8 @@ let
       say() { printf 'lighting-port: %s\n' "$*" >&2; }
       refuse() { say "refusing to start: $*"; exit ${toString refusedStatus}; }
 
-      # A failure worth another try. Each consecutive one, counted in
-      # <count file>, waits longer (10 s, doubling, at most 5 min) before
-      # handing back to Restart=, so a deleted branch, an unreachable origin
-      # or a port that refuses its configuration is not hammered.
+      # A failure worth another try: each consecutive one, counted in
+      # <count file>, waits longer before handing back to Restart=.
       # back_off <count file> <what is counted> <message>
       back_off() {
         failures=$(cat -- "$1" 2>/dev/null) || failures=0
@@ -96,17 +73,14 @@ let
       # A setup step failed. The count resets once setup gets through.
       retry() { back_off "$failures_file" "setup failure" "$1"; }
 
-      # A stop (or a restart by a deploy) is never a failure. systemd sends
-      # its SIGTERM to this script alone (KillMode=mixed) and SIGKILLs
-      # whatever is left once the script has exited. Bash runs a trap only
-      # between commands, so a step that can take long runs in the
-      # background and is waited for: a wait ends at the signal, a foreground
-      # command would hold the stop until it finished.
+      # A stop, or a deploy's restart, is never a failure. systemd sends SIGTERM
+      # to this script alone (KillMode=mixed). Bash runs a trap only between
+      # commands, so a long step runs in the background and is waited for: a wait
+      # ends at the signal, a foreground command would hold the stop.
       trap 'exit 0' TERM INT
       interruptible() { "$@" & wait "$!"; }
-      # The catch-all: anything that fails without being refused or retried
-      # above (errexit on a step nobody foresaw) is retried too, instead of
-      # leaving a non-zero status that a switch would count.
+      # The catch-all: a failure not refused or retried above (errexit on a step
+      # nobody foresaw) is retried too, never left as a non-zero status.
       # shellcheck disable=SC2329 # invoked by the EXIT trap
       catch_all() {
         status=$?
@@ -126,10 +100,9 @@ let
           say "moved an interrupted clone aside to $stale; delete it when convenient"
         fi
         say "cloning $repository ($branch) into $checkout"
-        # Git has no transfer timeout of its own: a connection that stalls
-        # after it is made (the handshake is bounded by curl's connect
-        # timeout) would hold the clone, and the unit, forever. Under 1 KB/s
-        # for a minute counts as stalled, and the clone is retried.
+        # Git has no transfer timeout of its own, so a connection that stalls
+        # after the handshake would hold the clone, and the unit, forever. Under
+        # 1 KB/s for a minute counts as stalled.
         interruptible git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
           clone --quiet --branch "$branch" -- "$repository" "$partial" || retry "clone failed"
         # -T: a $checkout the operator put back meanwhile is theirs. Without
@@ -171,7 +144,6 @@ let
       # Before any refusal: the first start refuses for the missing env file,
       # and the operator drops the catalog in here before writing that file.
       mkdir -p .runtime
-      # Setup got through, so the count of its failures starts over.
       printf '0\n' > "$failures_file"
 
       # Which rooms the port may drive is the operator's call, made in the env
@@ -218,13 +190,10 @@ let
         kill -KILL -- "-$watcher" 2>/dev/null || true
       }
 
-      # The stop goes to the watcher alone, which passes it on to the host it
-      # runs: the host handles one SIGTERM, and a second one (as every
-      # process of the unit would get from systemd) kills it halfway through
-      # its shutdown. A host whose shutdown hangs (Home Assistant
-      # unreachable) would outlive TimeoutStopSec, be killed by systemd, and
-      # leave the unit failed, which a switch counts. So it is killed here
-      # first, and the stop stays clean.
+      # The stop goes to the watcher alone, which passes it on: the host handles
+      # one SIGTERM, and a second kills it halfway through its shutdown. A host
+      # whose shutdown hangs (Home Assistant unreachable) is killed here before
+      # TimeoutStopSec, which would leave the unit failed.
       # shellcheck disable=SC2329 # invoked by the TERM/INT trap
       stop_watcher() {
         kill -TERM -- "$watcher" 2>/dev/null || true
@@ -245,10 +214,8 @@ let
       fi
 
       # The watcher can die alone (killed for memory, an fs.watch error) and
-      # leave its host running: unsupervised through the backoff, then killed
-      # outright when this script exits. It gets its one SIGTERM here
-      # instead, and its shutdown. A stop meanwhile waits for that shutdown
-      # (within the same grace), then ends the script.
+      # leave its host running; the host gets its one SIGTERM here instead. A
+      # stop meanwhile waits for that shutdown, then ends the script.
       stopping=no
       trap 'stopping=yes' TERM INT
       if kill -0 -- "-$watcher" 2>/dev/null; then
@@ -260,11 +227,10 @@ let
       # From here a stop has nothing to pass on.
       trap 'exit 0' TERM INT
 
-      # The port exits on what only the operator can fix (a room in
-      # LIVE_ROOMS the house does not have, a catalog it refuses, a revoked
-      # token) as it does on a crash, and says which above; the unit cannot
-      # tell them apart. Either way a port that exits again right after each
-      # start backs off, instead of restarting, and recompiling, every 10 s.
+      # The port exits on what only the operator can fix (a room the house does
+      # not have, a refused catalog, a revoked token) as it does on a crash, so
+      # the unit cannot tell them apart: either way a port that exits right after
+      # each start backs off.
       back_off "$exits_file" "watcher exit" \
         "watcher exited with status $status after $(($(date +%s) - started))s"
     '';
@@ -281,7 +247,6 @@ let
   # npm ci fails on (and leaves the old stamp) is not restarted every minute
   # past the unit's own backoff.
   lockRequested = "${stateDir}/.follow-lock-requested";
-  # Bounds the fetch.
   fetchTimeoutSeconds = 120;
   # Bounds the whole run, fetch included, so the script ends it, exiting 0,
   # well before the follower's TimeoutStartSec would leave it failed.
@@ -313,17 +278,15 @@ let
         touch -- "$restart_request"
       }
 
-      # Never failed, so the timer tries again next minute and no switch
-      # counts it: a stop exits 0, and so does anything that fails.
+      # Never failed, so the timer tries again next minute: a stop exits 0, and
+      # so does anything that fails.
       trap 'exit 0' TERM INT
       interruptible() { "$@" & wait "$!"; }
 
-      # The whole run is bounded: this script runs itself again under
-      # timeout, which stops it after run_seconds. A run systemd had to time
-      # out would be left failed. Accepted: the fetch's own timeout runs in
-      # its own process group, so this TERM misses it and the fetch lives
-      # until systemd cleans the unit's cgroup; the unit still ends in
-      # success.
+      # The whole run is bounded: this script runs itself again under timeout,
+      # since a run systemd timed out would be left failed. The fetch's own
+      # timeout runs in its own process group, so this TERM misses it and systemd
+      # cleans it up with the cgroup; the unit still succeeds.
       if [ "''${1-}" != --bounded ]; then
         status=0
         interruptible timeout --kill-after=10 "$run_seconds" "$0" --bounded || status=$?
@@ -414,12 +377,10 @@ let
         git checkout --quiet --force -B "$branch" "refs/remotes/origin/$branch"
       fi
 
-      # The checkout is whole. Asked for only now, so a unit that started
-      # on its own before this (from half-updated files) is restarted too;
-      # owed until asked for, so a run cut off before this is caught up by
-      # the next. Not while an install runs (no stamp): the unit may have
-      # started on its own from a checkout that failed half way, and a
-      # restart would kill its npm ci. It stays owed until the stamp is back.
+      # The checkout is whole, so the restart is asked for only now, which also
+      # restarts a unit that started on its own from half-updated files. Not
+      # while an install runs (no stamp): a restart would kill its npm ci, so the
+      # restart stays owed until the stamp is back.
       owed=$(cat -- "$restart_owed" 2>/dev/null) || owed=
       if [ "$owed" = owed ] && [ -f "$stamp" ]; then
         request_restart "the update changes lighting-scripts outside src/"
@@ -536,11 +497,10 @@ in
     };
     users.groups.lighting-port.members = cfg.operators;
 
-    # Git to look at the checkout with, as lighting-port. Deliberately no
-    # safe.directory for it: lighting-port can write its .git/config, and a
-    # config there (core.fsmonitor, hooks) runs commands as whoever runs git
-    # in it, so no other user may trust it. The follower's root part runs no
-    # git for the same reason.
+    # Git to look at the checkout with, as lighting-port. No safe.directory for
+    # it: lighting-port can write its .git/config, and a config there
+    # (core.fsmonitor, hooks) runs commands as whoever runs git in it. The
+    # follower's root part runs no git for the same reason.
     programs.git.enable = true;
 
     systemd.services.lighting-port = {
@@ -567,14 +527,12 @@ in
         EnvironmentFile = "-${envFile}";
         Restart = "always";
         RestartSec = "10s";
-        # A deploy that changes this unit restarts it inside the deployer's
-        # 120 s switch timeout. The port's shutdown waits on Home Assistant,
-        # which may be restarting in the same switch; the default 90 s would
-        # spend most of that budget. The script kills a host still running
-        # after ${toString stopGraceSeconds} s itself, so systemd's timeout
-        # (which would leave the unit failed) is never reached. The journal is
-        # written whole and renamed into place, so a kill cannot leave it
-        # half-written.
+        # A deploy restarts this unit inside the deployer's 120 s switch timeout,
+        # and the port's shutdown waits on Home Assistant, which may be restarting in
+        # the same switch: the default 90 s would spend most of that budget. The
+        # script kills a host still running after stopGraceSeconds itself, so
+        # systemd's timeout, which would leave the unit failed, is never reached.
+        # The journal is renamed into place whole, so a kill cannot tear it.
         TimeoutStopSec = "${toString (stopGraceSeconds + 5)}s";
         # SIGTERM to the script only, which passes it to the watcher; the
         # rest of the unit is SIGKILLed once the script has exited. The
@@ -601,8 +559,7 @@ in
     };
 
     # Keeps the checkout at the branch on origin. Wanted by nothing but its
-    # timer, and never restarted by a switch, so a switch never waits on a
-    # fetch; every run exits 0, so none is ever counted as failed.
+    # timer and never restarted by a switch, so a switch never waits on a fetch.
     systemd.services.lighting-port-follow = {
       description = "Keep ${checkout} at ${cfg.branch} on origin";
       restartIfChanged = false;

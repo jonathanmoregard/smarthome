@@ -4,9 +4,8 @@ import { parseCatalog } from '../../src/adapter/codecs/catalog.ts';
 import type { JsonObject } from '../../src/adapter/ha-client.ts';
 
 /**
- * Breathe and Colour loop are gone (spec 1.1.1). The lamps run Candle and
- * their normal light; a saved profile that still names one of the removed
- * effects shows the normal light instead of failing (the codec tests).
+ * The lamps run Candle and their normal light only; a saved profile that
+ * names Breathe or Colour loop shows the normal light instead of failing.
  */
 
 const catalogDocument: JsonObject = {

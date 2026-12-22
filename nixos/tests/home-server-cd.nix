@@ -245,15 +245,9 @@ pkgsSystem.testers.runNixOSTest {
     # timer, and retain two system generations.
     v2_system_revision = git_commit("system-v2", system_state="v2")
     promote("main", "release/home-server")
-    # Deploy with a health unit already down. The baseline excuses it, so no
-    # part of the gate requires it back; what brings it back is the switch,
-    # which starts every active target and so pulls up anything inactive that
-    # multi-user.target wants. The watchdog next door leans on that -- it leaves
-    # an `inactive` unit alone because only a deliberate stop reaches that
-    # state, so a deploy that could leave an excused unit inactive would strand
-    # it. The required-units loop below is the assertion; the baseline_exempt
-    # check keeps it from passing vacuously by proving the unit was still down
-    # when the baseline was sampled.
+    # Deploy with a health unit already down: the baseline excuses it, and the
+    # switch brings it back by starting every active target. The baseline_exempt
+    # check proves the unit was still down when sampled.
     home_server.succeed("systemctl stop mosquitto.service")
     assert unit_state("mosquitto.service") == "inactive"
     home_server.succeed("systemctl start system-deploy.service", timeout=600)

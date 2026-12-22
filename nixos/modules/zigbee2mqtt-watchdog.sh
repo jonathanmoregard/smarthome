@@ -1,46 +1,17 @@
 #!/usr/bin/env bash
 # Restart Zigbee2MQTT when the bridge is not actually online.
 #
-# systemd can only see whether the process exists. Zigbee2MQTT is Type=simple,
-# so "active" means "execed", and a Zigbee2MQTT that is running but not talking
-# to the radio or the broker is indistinguishable from a working one at that
-# level. That gap is how the house ends up with no Zigbee and nothing acting on
-# it: an unplugged coordinator now recovers on its own (the service is bound to
-# its device unit and wanted by it, so an unplug stops it and a re-add starts
-# it), but any cause nobody predicted still leaves the radio down indefinitely.
+# systemd sees only that the process exists (Type=simple: "active" means
+# "execed"). The bridge's availability topic is retained and backed by an MQTT
+# will, so the broker flips it to offline when Zigbee2MQTT dies or its
+# connection drops. Deaths are Restart=always's job; this covers a Zigbee2MQTT
+# still running with its broker connection dead or wedged.
 #
-# The signal is the bridge's own availability topic, which Zigbee2MQTT
-# publishes retained and backs with an MQTT will, so the broker flips it to
-# offline by itself if Zigbee2MQTT dies or its connection drops.
-#
-# Be clear about what that proves: "online" means the process is alive and
-# talking to the broker, not that the radio is passing traffic. The deaths the
-# topic reports are mostly handled already by Restart=always, so the case this
-# adds cover for is a narrow one -- Zigbee2MQTT still running with its broker
-# connection dead or wedged, plus whatever else leaves the unit up and useless
-# that nobody has thought of yet. Narrow is the honest claim for it.
-#
-# Deliberately narrow about when it acts, because a watchdog that fights another
-# owner of the unit is worse than no watchdog:
-#
-#   - a deploy in progress owns the unit; stand down
-#   - the broker down means there is nothing to judge and nothing to fix here
-#   - the coordinator absent means there is nothing to restart into; the device
-#     unit brings the service back when it returns
-#   - the unit stopped (inactive, not failed) was somebody's decision; respect
-#     it. This leans on the unit carrying Restart=always: under upstream's
-#     Restart=on-failure, systemd.service(5) counts exit code 0 and
-#     SIGHUP/SIGINT/SIGTERM/SIGPIPE as clean and does not restart, so a
-#     Zigbee2MQTT that quietly exited 0 also sat in "inactive" and this skip
-#     made the radio stay dead. With Restart=always, systemd restarts every
-#     death it owns and leaves only deliberate stops inactive, so "inactive"
-#     really does mean somebody meant it. If that ever reverts to on-failure,
-#     this branch becomes a hole again.
-#   - the unit mid-transition gets left to settle
-#
-# and it requires the failure on two consecutive ticks before acting, then holds
-# a cooldown, so a transient blip costs nothing and a genuinely dead radio is
-# retried slowly and forever rather than being given up on.
+# It stands down when something else owns the unit: a deploy in progress, the
+# broker down, the coordinator absent (the device unit brings the service back
+# when it returns), the unit stopped (inactive, not failed: somebody's decision,
+# given Restart=always), or a transition under way. It acts only on a failure
+# seen on two consecutive ticks, then holds a cooldown.
 
 set -euo pipefail
 umask 077
@@ -84,15 +55,9 @@ skip() {
 active() { systemctl is-active --quiet -- "$1"; }
 state_of() { systemctl show --property=ActiveState --value -- "$1"; }
 
-# `is-active` cannot see a deploy in flight. system-deploy.service is
-# Type=oneshot with no RemainAfterExit, so while its ExecStart runs systemd
-# reports ActiveState=activating and is-active exits non-zero; it reads
-# "active" only for the instant a RemainAfterExit unit would hold. Keying the
-# stand-down on is-active therefore meant it never fired, and the watchdog
-# could restart Zigbee2MQTT underneath a deploy -- which the deploy's own
-# health gate then reads as the new generation flapping, and rolls back. So
-# the question is whether a job is in flight, and only a settled inactive or
-# failed says no.
+# system-deploy.service is Type=oneshot with no RemainAfterExit, so while it
+# runs it is "activating" and is-active exits non-zero. Only a settled inactive
+# or failed means no deploy is in flight.
 case "$(state_of "$deploy_unit")" in
   inactive | failed) ;;
   *) skip 'a deploy is in progress; standing down' ;;
@@ -116,10 +81,8 @@ reason=
 if [ "$unit_state" = failed ]; then
   reason='the unit is failed'
 else
-  # The retained value is what is wanted here: a healthy bridge publishes
-  # nothing for hours, so insisting on a fresh message would call a working
-  # radio broken. The broker's will message is what makes the retained value
-  # trustworthy when Zigbee2MQTT dies.
+  # The retained value is what is wanted: a healthy bridge publishes nothing for
+  # hours, and the broker's will keeps it true when Zigbee2MQTT dies.
   payload=$(timeout --signal=KILL "$((probe_seconds + 5))s" \
     mosquitto_sub -h "$broker_host" -p "$broker_port" -t "$topic" \
     -C 1 -W "$probe_seconds" 2>/dev/null || true)
@@ -151,8 +114,7 @@ if [ "$last" -gt 0 ] && [ "$((now - last))" -lt "$cooldown_seconds" ]; then
 fi
 
 say "$reason after $failures consecutive checks; restarting $unit"
-# reset-failed first: without it a unit parked by its start-limit refuses to be
-# restarted, which is precisely the "down and staying down" case this exists for.
+# reset-failed first: a unit parked by its start-limit refuses a restart.
 systemctl reset-failed -- "$unit" || true
 printf '%s' "$now" > "$stamp_file"
 printf '0' > "$counter_file"

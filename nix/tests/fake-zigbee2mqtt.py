@@ -1,11 +1,8 @@
 """Minimal stand-in for the Zigbee2MQTT 2.x bridge API.
 
 Serves the pair-zigbee and house checks. It publishes the retained bridge
-state only after its subscription is acknowledged, then a retained device
-list and each device's availability. It answers permit_join, device/rename,
-device/remove and device/options with the request's transaction, simulates
-one IKEA bulb joining whenever joining is permitted, and answers /get and
-/set for known devices. Identify and effect commands are logged.
+state only after its subscription is acknowledged, and simulates one IKEA
+bulb joining whenever joining is permitted.
 """
 
 import json
