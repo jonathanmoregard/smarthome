@@ -6,8 +6,8 @@ import type { Seconds } from './time.ts';
 export type Level = Ranged<'Level'>;
 /**
  * A light's brightness as Home Assistant states it: a whole number, 0..255.
- * Not a {@link Level}: Home Assistant's full is 255, which today's scripts send
- * as is, while a Zigbee level stops at 254.
+ * Not a {@link Level}: Home Assistant's full is 255, while a Zigbee level
+ * stops at 254.
  */
 export type Brightness = Ranged<'Brightness'>;
 /**
@@ -30,7 +30,6 @@ export type ColourChannel = Ranged<'ColourChannel'>;
 export type RGB = { readonly red: ColourChannel; readonly green: ColourChannel; readonly blue: ColourChannel };
 export type Colour = { kind: 'kelvin'; kelvin: Kelvin } | { kind: 'rgb'; rgb: RGB };
 
-/** Two colours, or two missing ones, the same: the same kelvin, or the same three channels. */
 export function sameColour(a: Colour | undefined, b: Colour | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   if (a.kind === 'kelvin') return b.kind === 'kelvin' && a.kelvin === b.kelvin;
@@ -45,8 +44,8 @@ export type Power = 'on' | 'off';
  */
 export type Transition = { kind: 'scheduled fade'; over: Seconds } | { kind: 'manual' };
 /**
- * A light as a block or a profile saves it. Brightness is HA's 0..255, as saved; M2 turns it into a Level where today's code does.
- * The effect belongs to the lit light: a block's light can run the candle. Off has no level, colour or effect.
+ * A light as a block or a profile saves it, brightness in Home Assistant's 0..255. The effect belongs to the lit
+ * light: a block's light can run the candle.
  */
 export type SceneLight = { power: 'off' } | { power: 'on'; brightness: Brightness; colour: Colour | undefined; effect: EffectName };
 /**
@@ -80,7 +79,7 @@ export interface Effect {
   readonly name: EffectName;
   /** The effect brings its own colour, the subject's warm end, unless a colour part set after it says otherwise. */
   readonly holdsWarmColour: boolean;
-  /** A remote step does nothing while the effect runs (today's catalog: the candle's `remote_adjustment` is `ignore`). */
+  /** A remote step does nothing while the effect runs. */
   readonly ignoresRemoteSteps: boolean;
   canRunOn(bulb: BulbInfo): boolean;
   appearance(light: OnLight, bulb: BulbInfo): BulbAppearance;

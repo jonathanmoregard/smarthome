@@ -1,17 +1,15 @@
 /**
  * The harness's host. The e2e harness (through `tests/parity/rpc.py`) sends
  * one script or automation run at a time, `{script, args, snapshot}`, and
- * reads back the calls made and the house after them. This process is one
- * house: it runs the live {@link Host}, kept between requests, over fakes:
- * a Home Assistant that takes every call and records it, a journal in memory,
- * the snapshot's clock, and a timer that becomes the harness's scheduled wake.
+ * reads back the calls made and the house after them. It runs the live
+ * {@link Host}, kept between requests, over fakes: a Home Assistant that takes
+ * every call and records it, a journal in memory, the snapshot's clock, and a
+ * timer that becomes the harness's scheduled wake.
  *
- * Two things are the harness's own. `effects_catalog` answers the catalog
- * document as it is (the harness reads the house's bulbs, groups and lamps
- * from it). And a turn's wake is a scheduled `ls_wake` in the snapshot, set
- * only when it falls before the next minute's tick, which wakes the loop
- * anyway: the harness runs every scheduled task before its checkpoint, so a
- * wake hours away would run at once.
+ * `effects_catalog` answers the catalog document as it is. A turn's wake becomes
+ * a scheduled `ls_wake` only when it falls before the next minute's tick, which
+ * wakes the loop anyway: the harness runs every scheduled task before its
+ * checkpoint, so a wake hours away would run at once.
  */
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -35,7 +33,6 @@ export type Snapshot = HouseMirror & {
   now: string; elapsed?: number; scheduled?: ScheduledTask[]; catalog?: JsonObject; [kept: string]: unknown;
 };
 
-/** The mirror the snapshot holds, without the harness's own fields. */
 function mirrorOf(snapshot: Snapshot): HouseMirror {
   const { state, areas, labels, devices, entitySources, timezone } = snapshot;
   return {
@@ -51,7 +48,6 @@ export type TimedCall = ServiceCall & { time: number };
 
 export type Answer = { result: JsonValue; snapshot: Snapshot; calls: TimedCall[]; events: never[]; scriptRuns: string[] };
 
-/** The scheduled script a wake runs. */
 const WAKE = 'ls_wake';
 /** The minute's tick: what wakes the loop without a scheduled wake. */
 const TICK_SECONDS = 60;

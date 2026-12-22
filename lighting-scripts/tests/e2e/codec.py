@@ -1,14 +1,8 @@
 """Tagged JSON for everything the harness carries between processes.
 
-Every dataclass encodes as `{"kind": "<ClassName>", ...fields}`. Values JSON has
-no type for are tagged too, so a round trip is exact: a tuple stays a tuple, a
-frozenset stays a frozenset, a datetime keeps its offset, and a plain dict is
-wrapped so that a payload which happens to hold a `kind` key is never taken for
-a tag. Only str, int, float, bool, None and list pass through unwrapped.
-
-Also home to the scenario `Step` variants, `Seed`, `Checkpoint` and the house
-description (`HouseInfo`), which only exist to be carried: the runner builds
-them, the backends and the comparator read them.
+A dataclass encodes as `{"kind": "<ClassName>", ...fields}`. Tuples, frozensets, datetimes (with their offset) and
+plain dicts are tagged too, so a round trip is exact and a payload with its own `kind` key is never taken for a tag.
+Only str, int, float, bool, None and list pass through unwrapped.
 """
 from __future__ import annotations
 from collections.abc import Mapping
@@ -22,7 +16,6 @@ from tests.e2e.world import BulbState, Kelvin, Off, On, Rgb
 
 @dataclass(frozen=True)
 class Advance:
-    """Move the scenario clock forward by `seconds`."""
     seconds: float
 
 
@@ -62,8 +55,6 @@ class Seed:
     attributes: Mapping[str, object]
 
 
-# --- the house, as a scenario picks its entities by role ---------------------------------------------------
-
 @dataclass(frozen=True)
 class LampInfo:
     lamp: str   # the lamp's light entity, one of the house schedule's members
@@ -81,12 +72,10 @@ class RemoteInfo:
 
 @dataclass(frozen=True)
 class HelperInfo:
-    """A schedule helper: a block's light (`input_text`), start or weekend start (`input_datetime`), fade
-    (`input_number`), or own light / own timing switch (`input_boolean`).
+    """A schedule helper. `room` and `lamp` are both None for the house's own helpers.
 
-    `room` and `lamp` are both None for the house's own helpers; a lamp's helper names its lamp and the lamp's room.
-    (`setting`, not `kind`: `kind` is the codec's tag.) `state` and `attributes` are the helper as the simulator
-    holds it before the first step, so a seed can change the state and keep the attributes (`min`, `max`, ...).
+    `setting`, not `kind`: `kind` is the codec's tag. `state` and `attributes` are the helper before the first step,
+    so a seed can change the state and keep the attributes (`min`, `max`, ...).
     """
     entity: str
     room: str | None
@@ -106,7 +95,7 @@ class HouseInfo:
     helpers: tuple[HelperInfo, ...]
     dashboard_options: Mapping[str, tuple]   # '<dashboard script>.<field>' -> the field's select options
     mode_switch: str | None   # the input_boolean a person flips to turn the house mode on and off; None: none captured
-    # The lamps the reference runs a Candle light on, found by running it (ruling 56); none: a coverage gap.
+    # The lamps the reference runs a Candle light on, found by running it; none: a coverage gap.
     candle_lamps: tuple[str, ...]
     # The overlay expiry rules (`*.ls_ovr_*`: next block, after a duration, at a time) as captured, so a scenario
     # that changes one keeps its attributes.
@@ -116,8 +105,8 @@ class HouseInfo:
 @dataclass(frozen=True)
 class Checkpoint:
     step: int  # index of the step this checkpoint belongs to; several per step while fading
-    # Nominal seconds since scenario start, from the runner's step clock. Never the
-    # sim clock: ls_commit nudges that by `env.COMMIT_NUDGE` (1 ms) and reference delays advance it inline.
+    # Nominal seconds since scenario start, from the step clock, never the sim clock: ls_commit nudges that by
+    # `env.COMMIT_NUDGE` and reference delays advance it inline.
     t: float
     bulbs: Mapping[str, BulbState]
     switches: Mapping[str, Literal['on', 'off']]

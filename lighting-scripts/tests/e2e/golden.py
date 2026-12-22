@@ -1,17 +1,9 @@
 """Golden recordings: a scenario run once on the reference, replayed on the port.
 
-`record` runs a scenario on the reference and writes a plain JSON recording to
-`.runtime/e2e/golden/<name>.json` (git-ignored: it names catalog entities). It
-holds the scenario (its steps and seeds through the codec), the reference's
-checkpoints and adjustments, and a hash of what made them: the modules the
-reference run goes through, the private captures and `tests/parity/portability.py`,
-whose `live_candidate` turns the captures into what the reference runs (rulings
-47, 56). `replay` runs
-the port on the recorded scenario and compares it with the recording. It raises
-`StaleRecording` when that hash has changed, or when the golden scenario of that
-name is no longer the recorded one; a recording no golden scenario names (a fuzz
-failure) replays as recorded. A replay is judged on the user flow (`compare_flow`,
-the gate) and, for information, by the old exact comparison.
+`record` writes `.runtime/e2e/golden/<name>.json` (git-ignored: it names catalog entities) with the scenario, the
+reference's checkpoints and adjustments, and a hash of what made them. `replay` runs the port on the recorded
+scenario and judges it on the flow and, for information, exactly. It raises `StaleRecording` when that hash or the
+golden scenario of that name changed; a recording no golden scenario names (a fuzz failure) replays as recorded.
 
     python3 -m tests.e2e.golden record [name ...]   # every golden scenario when none is named
     python3 -m tests.e2e.golden replay [name ...]
@@ -37,17 +29,16 @@ from tests.e2e.scenarios import (BLOCKS, NAMES, Proof, Scenario, Scenarios, hous
                                  subject_room)
 
 GOLDEN = ROOT / '.runtime' / 'e2e' / 'golden'
-# What a reference run goes through (ruling 47): these modules and the private captures. Not the tests,
-# compare.py (it runs at replay), this module, or the port's sources.
+# The modules a reference run goes through, hashed with the captures into each recording. Not compare.py: it runs
+# at replay.
 HASHED_MODULES = ('env', 'world', 'router', 'codec', 'backend', 'runner', 'services')
 CAPTURES = 'reference'
 CANDIDATE = 'tests/parity/portability.py'   # `live_candidate`: the captures as the reference runs them
 
 
 def adjustments_for(house: HouseInfo | None) -> tuple[Adjustment, ...]:
-    """The owner-approved divergences both comparisons explain, each counted. The candle fade is explained on the
-    bulbs of the house's lamps that can run the firmware candle; with no house (a plain mapping of scenarios), on none.
-    """
+    """The approved divergences both comparisons explain; the candle fade only on candle-capable bulbs, none without a
+    house."""
     candle_bulbs = frozenset() if house is None else frozenset(
         bulb for lamp in house.lamps if lamp.candle_capable for bulb in lamp.bulbs)
     return FadeOffToOnGradual(), FadeIntoCandleColour(candle_bulbs)
@@ -55,12 +46,10 @@ def adjustments_for(house: HouseInfo | None) -> tuple[Adjustment, ...]:
 
 @dataclass(frozen=True)
 class ExpectedDifference:
-    """A named behaviour change the reference does not have, which the flow gate expects of the port.
-
-    Added only by the owner's ruling (M1 plan, Task 1), each in the commit that makes the change.
-    """
-    name: str                 # e.g. 'plug-press-held'
-    scenario: str             # exactly one scenario
+    """A named behaviour change the reference does not have, which the flow gate expects of the port. Added only with
+    the owner's approval."""
+    name: str
+    scenario: str
     role: str                 # the bulbs or switches its `ROLES` name picks in the scenario at `after_step` (a window
                               # each), never by entity
     rule: str                 # exactly one flow rule, from `EXPECTED_RULES`
@@ -70,22 +59,14 @@ class ExpectedDifference:
 
 
 EXPECTED: tuple[ExpectedDifference, ...] = (
-    # Owner rule 2026-11-22, the reconciler always restores the target state: a lamp the world starts lit while its
-    # own light is off is switched off at HA start, so it is off from the first checkpoint after it (step 1; at
-    # step 0 the send has not landed). The reference leaves a lamp holding still alone on a tick, and switches it
-    # off only at the first press's render: off by the end of that press's gap.
+    # The reconciler restores the target at HA start, so a lamp the world starts lit while its own light is off is off
+    # from step 1 (at step 0 the send has not landed). The reference switches it off only at the first press's render.
     ExpectedDifference('reconciler-restores-at-start', 'remote_presses', 'lamp off by its own light at the start',
                        'power', after_step=1, until='first press settled', port_holds=True),
-    # Owner rule 2026-11-23 ("a"): a person's off is a hold; anything else that leaves a reachable bulb off under a lit
-    # target is switched back on, and only an unreachable bulb or a disconnected bridge is left alone. A lamp whose
-    # scheduled light is off in one block (both backends switch it off) and lit in the next: from that block's fade
-    # the port lights it and keeps it lit; today's scripts send only to bulbs HA shows on, so they leave it off.
-    # Owner rule 2026-11-23 ("A"), The schedule lights lamps again by itself: "the schedule switches lamps on as
-    # well as off".
-    # A window opens at a step, and a step's first checkpoints can come before the lamp's fade (another bulb's fade
-    # is sampled): there the port still shows the off it shares with the reference, so `port_holds` (held from the
-    # first checkpoint) cannot hold. Those entries do without it: still only power differences on the bulbs the
-    # schedule names, from that step on, and `expected-missing` if the port never lights them.
+    # The port lights a lamp whose scheduled light is off in one block and lit in the next from that block's fade on;
+    # the reference sends only to bulbs HA shows on, so it leaves it off. A step's first checkpoints can come before the
+    # lamp's fade (another bulb's fade is sampled), where the port still shows the reference's off: those entries cannot
+    # use `port_holds`.
     *(ExpectedDifference('reconciler-lights-the-next-block', scenario, 'lamp lit again by the block whose fade starts '
                          'in the step', 'power', after_step=step, until='scenario end', port_holds=holds)
       for scenario, step, holds in (('schedule_day', 19, True), ('schedule_day', 22, True),
@@ -94,13 +75,12 @@ EXPECTED: tuple[ExpectedDifference, ...] = (
                                     ('person_change_then_expiry', 2, True), ('person_change_then_expiry', 3, False),
                                     ('range_save', 3, True), ('plug_button', 6, True))),
     # The same rule: a lamp the dashboard's house block hold has off and its own block lights is lit again when the
-    # hold is cleared; today's scripts leave it off.
+    # hold is cleared; the reference leaves it off.
     ExpectedDifference('reconciler-lights-after-the-hold', 'dashboard_block_then_clear',
                        'lamp lit again when the block hold is cleared', 'power', after_step=3, until='scenario end',
                        port_holds=True),
-    # Owner 2026-11-22: a press on a plug's own button is an override. The port holds the pressed power as a switch
-    # overlay until the next-block reset releases it at the night fade's start; today's scripts take the press back at
-    # the next tick.
+    # A press on a plug's own button is an override: the port holds the pressed power as a switch overlay until the
+    # next-block reset releases it at the night fade's start; the reference takes the press back at the next tick.
     ExpectedDifference('plug-press-held', 'plug_button', 'subject plug', 'power', after_step=3, until='next fade start',
                        port_holds=True),
 )
@@ -130,10 +110,8 @@ def _next_fade_start(scenario: Scenario, house: HouseInfo, after_step: int) -> f
 def _block_starts(scenario: Scenario, house: HouseInfo, after_step: int, room: str | None = None
                   ) -> list[tuple[str, float]]:
     """The house's block starts (block, timestamp) from the day before step `after_step`'s checkpoint to two days
-    after, placed as the scenarios module describes `ls_base` placing them: a day start on its morning, cosy and
-    night on their evening (a night start before noon in the small hours after it); the `_weekend` start on Friday
-    and Saturday evenings and on Saturday and Sunday mornings. With `room`, a block the room has its own timing for
-    starts on the room's helpers."""
+    after, placed as `ls_base` places them: a night start before noon falls in the small hours after its evening.
+    With `room`, a block the room has its own timing for starts on the room's helpers."""
     seeds = {seed.entity: seed.state for seed in scenario.seeds}
     after = _checkpoint_time(scenario, after_step)
     starts = []
@@ -313,8 +291,8 @@ def windows(entries: Sequence[ExpectedDifference], name: str, scenario: Scenario
 
 @dataclass(frozen=True)
 class Replayed:
-    flow: FlowComparison   # the gate's judgement
-    exact: Comparison      # the old exact comparison, for information
+    flow: FlowComparison
+    exact: Comparison
 
 
 class StaleRecording(Exception):
@@ -342,7 +320,6 @@ def sources_hash(root: Path = ROOT) -> str:
 
 
 def record(name: str, scenario: Scenario, *, directory: Path = GOLDEN) -> Path:
-    """Run `scenario` on the reference and save it as the recording `name`."""
     run = run_backend('reference', scenario.steps, scenario.start, scenario.seeds)
     return save(name, scenario, run, directory=directory)
 
@@ -350,7 +327,6 @@ def record(name: str, scenario: Scenario, *, directory: Path = GOLDEN) -> Path:
 def replay(name: str, *, directory: Path = GOLDEN,
            current: Callable[[], Scenarios | Mapping[str, Scenario]] | None = None,
            expected: Sequence[ExpectedDifference] = EXPECTED) -> Replayed:
-    """The port on the recorded scenario, judged against the recording on the flow and exactly."""
     recording = load(name, directory=directory)
     if recording.sources != sources_hash():
         raise StaleRecording(f'{name}: the harness or the captures changed since it was recorded')

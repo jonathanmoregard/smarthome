@@ -1,11 +1,8 @@
 """Run one scenario on a backend, or on both, and bring back their checkpoints.
 
-Each backend runs in a process of its own (`python3 -m tests.e2e.backend`):
-`adapters.simulator` patches the simulator class for the port, so one process
-can never be trusted with both. The scenario goes in on stdin as tagged JSON;
-the outcome comes back in a result file, so the child's stdout stays free for
-logs. A failure inside the backend comes back as `{kind, message}` and is
-raised here as `BackendError`, or as `SettleLoop` when the world never settled.
+Each backend runs in a process of its own (`python3 -m tests.e2e.backend`): the port patches the simulator class,
+so one process can never be trusted with both. The scenario goes in on stdin as tagged JSON and the outcome comes
+back in a result file, so the child's stdout stays free for logs.
 """
 from __future__ import annotations
 from collections.abc import Mapping, Sequence

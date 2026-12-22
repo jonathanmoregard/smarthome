@@ -1,10 +1,7 @@
 /**
- * Identifiers. Each one names a thing; it is not text to read. Swapping every
- * id for a UUID would change nothing the domain does, so each gets its own
- * type, and one kind of id cannot be passed where another is expected.
- *
- * The constructors live only in `src/adapter/codecs/ids.ts`, and only the
- * codecs call them. They check nothing: an id is branded where the edge reads it.
+ * Identifiers. Each kind gets its own branded type, so one kind of id cannot
+ * be passed where another is expected. The constructors live only in
+ * `src/adapter/codecs/ids.ts`, where the edge reads an id; they check nothing.
  */
 declare const brand: unique symbol;
 export type Id<Name extends string> = string & { readonly [brand]: Name };
@@ -22,18 +19,11 @@ export type RemoteId = Id<'RemoteId'>;
 /** A dashboard control: one control whose lamp overlay it sets, one overlay per control. */
 export type DashboardControlId = Id<'DashboardControlId'>;
 
-/**
- * What one entry of the lighting state is about: a lamp, or a whole room.
- * Built by the adapter's codecs: the config's live controls and the inputs that name a lamp or a room.
- */
+/** What one entry of the lighting state is about: a lamp, or a whole room. */
 export type LampOrRoom = { kind: 'lamp'; lamp: LampId } | { kind: 'room'; room: RoomId };
 
 
-/**
- * `Object.entries` with the record's own key type. `Object.entries` widens
- * every key to `string`, so a `Record<RoomId, ...>` would hand back plain
- * text; the keys of a record typed by its id are those ids.
- */
+/** `Object.entries` keeping the record's key type, which `Object.entries` widens to `string`. */
 export function entriesOf<K extends string, V>(record: Readonly<Record<K, V>>): [K, V][] {
   // Cast: the record's keys are its key type by construction; Object.entries only forgets it.
   return Object.entries(record) as [K, V][];

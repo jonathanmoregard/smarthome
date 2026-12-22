@@ -1,12 +1,10 @@
 /**
  * A number held to a range. Each range type is built only by its constructor
- * in this file (or, for a value read off the wire, by the `to...` wrapper in
- * `src/adapter/codecs/ids.ts`, which calls it), so a value of the type is in range by
- * construction and nothing re-checks it.
- *
- * Every constructor throws a `RangeError` for a value outside its range, which
- * its name says. Where a saved value is read, the caller picks a named default
- * instead of calling one with a value that may be out of range.
+ * in this file (or by the `to...` wrapper in `src/adapter/codecs/ids.ts` that
+ * calls it), so a value of the type is in range by construction and nothing
+ * re-checks it. Every constructor throws a `RangeError` out of range; where a
+ * saved value is read, the caller picks a named default instead of calling one
+ * with a value that may be out of range.
  */
 import type { Brightness, BrightnessStep, ColourChannel, Kelvin, Level, Percent, PercentRange } from './light.ts';
 import type { Progress } from './schedule.ts';
@@ -44,10 +42,9 @@ export function blendPositionOrThrow(raw: number): BlendPosition {
 }
 
 /**
- * A bound of a remote's step range: -20..20, the captured default
- * `{'min':-20,'max':20}`, which is also the widest range the scripts accept
- * (`-20 <= min <= max <= 20`). Not necessarily whole: the check admits any
- * finite number between the ends.
+ * A bound of a remote's step range. The bounds are the widest range the old
+ * scripts accept, and their default. Not necessarily whole: the check admits
+ * any finite number between the ends.
  */
 export type Step = Ranged<'Step'>;
 
@@ -58,9 +55,9 @@ export function stepOrThrow(raw: number): Step {
 }
 
 /**
- * A remote's net presses, brighter less dimmer: -40..40, positive is brighter.
- * Like {@link Step}, not necessarily whole: the scripts' reader admits any
- * finite number in that range, and so does the input codec.
+ * A remote's net presses, brighter less dimmer; positive is brighter. Like
+ * {@link Step}, not necessarily whole: the scripts' reader and the input codec
+ * admit any finite number in range.
  */
 export type StepCount = Ranged<'StepCount'>;
 
@@ -81,7 +78,6 @@ function mustBeWithin(raw: number, low: number, high: number, what: string): voi
   if (!isWithin(raw, low, high)) throw new RangeError(`${what} must be ${low}..${high}, got ${raw}`);
 }
 
-/** Is the number finite and within the bounds, both ends included? */
 export function isWithin(raw: number, low: number, high: number): boolean {
   return Number.isFinite(raw) && raw >= low && raw <= high;
 }

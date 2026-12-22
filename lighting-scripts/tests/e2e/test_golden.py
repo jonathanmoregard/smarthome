@@ -1,11 +1,7 @@
 """Golden scenarios: recorded from the reference, replayed on the port.
 
-The unguarded cases use a synthetic house (`room_a`, `light.lamp_a1`) and a
-temporary golden directory. The guarded cases replay every scenario on the real
-port against its private recording; they read every catalog name at run time
-and never write one into this file. Differences between the backends are
-expected while M0 measures (ruling 2) and stay failing, listed in
-`.runtime/e2e/golden/<name>.differences.json`.
+The unguarded cases use a synthetic house (`room_a`, `light.lamp_a1`) and a temporary golden directory. The guarded
+cases replay every scenario on the real port against its private recording and read every catalog name at run time.
 """
 from __future__ import annotations
 from dataclasses import replace
@@ -92,8 +88,6 @@ def profiles(scenario):
     return {seed.entity: json.loads(seed.state) for seed in scenario.seeds if seed.entity.startswith('input_text.')}
 
 
-# --- seeds -----------------------------------------------------------------------------------------------
-
 class Seeds(unittest.TestCase):
     house = synthetic_house()
 
@@ -109,7 +103,7 @@ class Seeds(unittest.TestCase):
             self.assertEqual(dict(seed.attributes), dict(by_entity[seed.entity].attributes))
 
     def test_values_are_distinct_per_scope_and_block(self):
-        # Ruling 9: every room and lamp gets its own light and timing, so the comparison sees each one.
+        # Every room and lamp gets its own light and timing, so the comparison sees each one.
         seeds = {seed.entity: seed.state for seed in seeds_for(self.house, 7)}
         for setting in ('light', 'start', 'weekend', 'fade'):
             for block in BLOCKS:
@@ -150,8 +144,6 @@ class Seeds(unittest.TestCase):
                     self.assertEqual('own' in profile, info.lamp is not None)
 
 
-# --- scenarios -------------------------------------------------------------------------------------------
-
 class Scenarios(unittest.TestCase):
     house = synthetic_house()
 
@@ -178,7 +170,7 @@ class Scenarios(unittest.TestCase):
                     self.assertTrue(set(proof.bulbs) <= bulbs and set(proof.switches) <= set(self.house.plugs))
 
     def test_each_proof_looks_only_at_what_its_scenario_acts_on(self):
-        # Ruling 55: a whole-house diff cannot fail when the scenario's own input does nothing.
+        # A whole-house diff cannot fail when the scenario's own input does nothing.
         house = self.house
         every = (tuple(sorted(bulb for lamp in house.lamps for bulb in lamp.bulbs)), tuple(house.plugs))
         subject = (('bulb_b1', 'bulb_b2', 'bulb_b3'), ())   # room_b: the room of the one placed remote
@@ -246,7 +238,7 @@ class Scenarios(unittest.TestCase):
         house = self.house
         helpers = {h.entity for h in house.helpers} | {rule.entity for rule in house.overlay_rules}
         bulbs = {bulb for lamp in house.lamps for bulb in lamp.bulbs}
-        wake = {'input_datetime.ls_room_b_wake', 'input_number.ls_room_b_wake_fade'}   # ruling 72: seeded, by pattern
+        wake = {'input_datetime.ls_room_b_wake', 'input_number.ls_room_b_wake_fade'}   # seeded, by pattern
         for name, scenario in self.all.items():
             with self.subTest(name=name):
                 self.assertTrue({seed.entity for seed in scenario.seeds} <= helpers | (wake if name == 'wake_light' else set()))
@@ -277,8 +269,7 @@ class Scenarios(unittest.TestCase):
         scenario = self.all['remote_presses']
         presses = steps_of(scenario, Mqtt)
         remote = next(remote for remote in self.house.remotes if remote.room is not None)
-        # In the day block a step up from the day light barely moves it, so dimmer comes before brighter; a last
-        # dimmer leaves an overlay unlike the schedule for the expiry to end.
+        # Dimmer before brighter: in the day block a step up from the day light barely moves it.
         self.assertEqual([step.payload for _, step in presses],
                          ['on', 'off', 'brightness_step_down', 'brightness_step_up', 'brightness_step_down'])
         self.assertEqual({step.topic for _, step in presses}, {remote.topic})
@@ -330,8 +321,7 @@ class Scenarios(unittest.TestCase):
         self.assertEqual([(proof.first, proof.second) for proof in scenario.proves], [(second, second + 1)])
 
     def test_wall_power_cycle_proves_the_restored_bulb_is_put_back(self):
-        # After the restore the bulb is back at its old light; the scripts then give it the new block's. With no
-        # cut it would show the new block at both, and with no recovery its old light at both.
+        # After the restore the bulb is back at its old light; the scripts then give it the new block's.
         scenario = self.all['wall_power_cycle']
         [(restore, back)] = steps_of(scenario, PowerRestore)
         self.assertEqual([(p.first, p.second, p.bulbs) for p in scenario.proves], [(restore, restore + 1, back.bulbs)])
@@ -361,7 +351,7 @@ class Scenarios(unittest.TestCase):
                 stores = [h for h in house.helpers if h.setting == 'light' and h.block == 'cosy']
                 own = [h.entity for h in stores if h.lamp == lamp.lamp]
                 room = [h.entity for h in stores if h.room == lamp.room and h.lamp is None]
-                self.assertEqual(candled, set(own) if has_store else set(room))   # ruling 52
+                self.assertEqual(candled, set(own) if has_store else set(room))
 
     def test_wake_light_wakes_the_subject_room_inside_the_night_block(self):
         scenario = self.all['wake_light']
@@ -404,9 +394,7 @@ class Scenarios(unittest.TestCase):
         self.assertGreater(local_at(scenario, change + 3), cosy)                      # then the cosy block's light
 
     def test_plug_button_presses_in_cosy_and_looks_inside_the_hold_and_just_after_it(self):
-        # The press is an override the next-block reset ends at the night fade's start; the after-age rule is off,
-        # so it cannot end first. Cosy and night are both outside the plug's bright range: a held press differs
-        # from a released one. Checkpoints just before and just after the fade start bound when it lets go.
+        # Cosy and night are both outside the plug's bright range, so a held press differs from a released one.
         scenario = self.all['plug_button']
         seeds = {seed.entity: seed.state for seed in scenario.seeds}
         self.assertEqual((seeds[NEXT_BLOCK_RULE], seeds[AFTER_RULE]), ('on', 'off'))
@@ -425,14 +413,11 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(scenario.holds, ())
 
     def test_person_change_then_expiry_keeps_the_hold_past_the_next_block(self):
-        # The captured next-block rule would end the hold at the boundary; it is off here, so the hold lasts
-        # until the after-duration rule ends it (ruling 51).
+        # The next-block rule is off, so only the after-duration rule ends the hold.
         scenario = self.all['person_change_then_expiry']
         self.assertTrue(any(seed.entity == NEXT_BLOCK_RULE and seed.state == 'off' for seed in scenario.seeds))
         self.assertEqual(len(steps_of(scenario, PersonLightChange)), 1)
 
-
-# --- expected differences ----------------------------------------------------------------------------------
 
 PRESS = ExpectedDifference('press-held', 'plug_button', 'subject plug', 'power', after_step=3, until='next fade start',
                            port_holds=True)
@@ -589,8 +574,6 @@ class Expected(unittest.TestCase):
                                                      for entity in sorted(missing)))
 
 
-# --- recordings ------------------------------------------------------------------------------------------
-
 START = datetime(2026, 11, 18, 12, tzinfo=LOCAL)
 
 
@@ -702,7 +685,7 @@ class Recordings(unittest.TestCase):
             (modules / f'{name}.py').write_text(name)
         (root / 'reference' / 'live' / 'capture.json').write_text('{}')
         (root / 'tests' / 'parity').mkdir()
-        (root / 'tests' / 'parity' / 'portability.py').write_text('live_candidate')   # ruling 56: the whole module
+        (root / 'tests' / 'parity' / 'portability.py').write_text('live_candidate')   # the whole module
         first = sources_hash(root)
         for name in ('compare', 'golden', 'test_x'):
             (modules / f'{name}.py').write_text('changed')
@@ -714,8 +697,6 @@ class Recordings(unittest.TestCase):
                 changed.write_text('changed ' + changed.name)
                 self.assertNotEqual(sources_hash(root), before)
 
-
-# --- the real backends -----------------------------------------------------------------------------------
 
 def last_of(checkpoints, step):
     return [c for c in checkpoints if c.step == step][-1]
@@ -752,7 +733,6 @@ class Golden(unittest.TestCase):
                                  f'{name}: the reference changed the scope between steps {proof.first} and {proof.second}')
 
     def test_candle_lamp_evening_runs_the_reference_candle(self):
-        # Ruling 56: the scenario's lamp is one the reference runs its software candle on.
         self.assertGreater(load('candle_lamp_evening').reference.adjustments.get(SOFTWARE_CANDLE, 0), 0)
 
     def test_ha_restart_mid_fade_restarts_inside_a_fade(self):

@@ -1,14 +1,12 @@
 """Decide whether two runs show the same user flow, and (for information) the same exact lamp and switch state.
 
-`compare_flow` is the gate (owner, 2026-11-22: judge the user flow, not the exact levels). It judges each step's
-settled checkpoint, its last, on power, colour family, effect, a brightness band and the dashboard; a checkpoint
-inside a step only on whether a power, colour or effect difference outlasts one schedule tick; and whether the
-port reacts where the reference proves a change and holds where it holds. Level and shade differences are noted
-and never fail.
+`compare_flow` is the gate. At each step's settled checkpoint, its last, it judges power, colour family, effect, a
+brightness band and the dashboard; inside a step, only whether a power, colour or effect difference outlasts one
+schedule tick (timing); and whether the port reacts where the reference proves a change and holds where it holds.
+A settled checkpoint one side lacks fails too. Level and shade differences are noted and never fail.
 
-`compare` is the old exact comparison: checkpoints aligned by `(step, t)`, per bulb power, level, colour and
-firmware effect; per switch power; the two dashboard attributes. Never the commands that got there. The
-tolerances are named constants and are never widened to absorb a difference.
+`compare` is the exact comparison of states, never of the commands that got there. Its tolerances are never
+widened to absorb a difference.
 """
 from __future__ import annotations
 from collections import Counter
@@ -59,19 +57,18 @@ class FlowComparison:
     flow: tuple[Difference, ...]        # these fail the gate
     noted: Mapping[str, int]            # counted, reported, never fail
     not_ported: Mapping[str, int]
-    # differences an owner-approved divergence excused, by name: an `ExpectedWindow` or an `Adjustment`
+    # differences an approved divergence excused, by name: an `ExpectedWindow` or an `Adjustment`
     expected: Mapping[str, int] = dataclass_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
 class ExpectedWindow:
-    """A named behaviour change the reference does not have, resolved to one subject and one stretch of the run.
+    """A named behaviour change the reference does not have, on one subject and one stretch of the run.
 
-    Inside the window (checkpoints of step `after_step` on, before `closes_at`) a `rule` difference on `subject`,
-    at a settled checkpoint or as rule-6 timing inside a step, is counted under `name` instead of failing; with
-    `port_holds`, only where the port shows the value it showed at the window's first checkpoint. A window that
-    excuses nothing is itself a flow difference: the change it names did not happen. With `port_holds`, a checkpoint
-    in the window where the port no longer shows that value is one too, whether or not it differs there.
+    Inside the window (step `after_step` on, before `closes_at`) a `rule` difference on `subject`, settled or as timing
+    inside a step, counts under `name` instead of failing. With `port_holds`, only where the port still shows its value
+    at the window's first checkpoint, and a checkpoint where it no longer does fails. A window that excuses nothing
+    fails too: the change it names did not happen.
     """
     name: str
     subject: str
@@ -93,7 +90,6 @@ class Comparison:
 
 @dataclass(frozen=True)
 class BulbAt:
-    """One bulb at one aligned checkpoint, on both sides."""
     step: int
     t: float
     ref: BulbState
@@ -112,16 +108,9 @@ class Adjustment(Protocol):
 
 
 class FadeOffToOnGradual:
-    """The owner's approved divergence (2026-11-20, "fade should be gradual both directions").
-
-    When a scheduled fade turns an Off lamp On, today's scripts switch it straight to the end level; the port ramps
-    it up from the lowest level in the On end's colour. A level difference is this, and nothing else, when:
-    1. the port shows the bulb in a fade (its `in_fade`), and the window is that unbroken run of the port's fade;
-    2. the reference shows the bulb Off at the checkpoint just before the window, and On throughout it;
-    3. the port shows it On throughout the window, its level never falling;
-    4. here, the reference is not fading the bulb itself, the colours agree within the tolerances, and the port's
-       level is between 1 and the reference's.
-    After the window, levels must agree with no adjustment.
+    """An approved divergence: when a scheduled fade turns an Off lamp On, the reference switches it straight to the
+    end level; the port ramps it up from the lowest level in the On end's colour. It explains a level difference only
+    inside the port's unbroken fade; after it, levels must agree.
     """
     name = 'fade-off-to-on-gradual'
     fields = frozenset({'level'})
@@ -149,23 +138,10 @@ class FadeOffToOnGradual:
 
 
 class FadeIntoCandleColour:
-    """The owner's approved divergence (2026-11-24, "would like lit to candle to fade into candle color over
-    transition and then start effect").
-
-    When a scheduled fade leads a lit lamp into a block whose light is the candle, today's scripts fade towards the
-    block's own colour and the candle then shows the warm end; the port, on a bulb that can run the firmware candle,
-    fades towards the warm end itself, so the candle starts with no colour jump. A colour difference is this, and
-    nothing else, when:
-    1. the house's catalog says the bulb can run the firmware candle (`candle_bulbs`);
-    2. the port shows the bulb in a fade (its `in_fade`), and the window is that unbroken run of the port's fade;
-    3. the fade's starting colour is what both sides show, lit and the same within the tolerances, at the checkpoint
-       just before the window (at its first, where the window opens the history);
-    4. at the window's last checkpoint both sides run the candle, and the port shows the colour the reference's candle
-       shows: the warm end, as today's scripts take it from the scenario's config;
-    5. the port shows the bulb lit throughout the window, each colour between the starting colour and the warm end (in
-       CIE xy, the way from the start through it to the warm end no longer than the straight way plus `XY_DISTANCE`),
-       and never further from the warm end than it has already come, beyond `XY_DISTANCE`.
-    After the window, colours must agree with no adjustment.
+    """An approved divergence: when a scheduled fade leads a lit lamp into a candle block, the reference fades towards
+    the block's own colour and the candle then shows the warm end; the port, on a candle-capable bulb, fades towards the
+    warm end itself, so the candle starts with no colour jump. Each port colour in the fade must lie on the way from the
+    start to the warm end (CIE xy, within `XY_DISTANCE`) and never move back; after the fade, colours must agree.
     """
     name = 'fade-into-candle-colour'
     fields = frozenset({'colour'})
@@ -208,9 +184,8 @@ def compare(reference: Sequence[Checkpoint], port: Sequence[Checkpoint],
             adjustments: Sequence[Adjustment] = ()) -> Comparison:
     """Checkpoints aligned by `(step, t)`; one that only one side has is a `checkpoint` difference.
 
-    Each side samples the ticks of its own fades only, so the reference's state at a port-only tick is not known:
-    an earlier reference tick of the same step was itself mid-fade, and the previous step's final checkpoint can
-    be stale (a pressed plug is put back at the next tick, with no fade and so no sample).
+    Each side samples only its own fades' ticks, and the other side's state there is not known: its earlier checkpoint
+    may be mid-fade or stale.
     """
     ref_by_key = {(c.step, c.t): c for c in reference}
     port_by_key = {(c.step, c.t): c for c in port}
@@ -326,10 +301,7 @@ def _same_colour(ref: Kelvin | Rgb | None, port: Kelvin | Rgb | None) -> bool:
 
 
 def _xy(colour: Rgb) -> tuple[float, float]:
-    """sRGB to CIE 1931 xy: undo the sRGB transfer curve, matrix to XYZ (D65), then x=X/(X+Y+Z), y=Y/(X+Y+Z).
-
-    Source: IEC 61966-2-1 (sRGB). Pure black has no chromaticity, so it takes the D65 white point.
-    """
+    """sRGB to CIE 1931 xy (IEC 61966-2-1). Pure black has no chromaticity, so it takes the D65 white point."""
     def linear(channel: int) -> float:
         c = channel / 255
         return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
@@ -342,10 +314,7 @@ def _xy(colour: Rgb) -> tuple[float, float]:
 
 def planckian_xy(kelvin: float) -> tuple[float, float]:
     """A colour temperature's CIE 1931 xy on the Planckian locus, by the cubic spline of Kim et al., "Design of
-    advanced color temperature control system for HDTV applications", J. Korean Phys. Soc. 41 (2002) 865-871.
-
-    Raises ValueError outside the 1667 to 25000 K the spline is fitted for.
-    """
+    advanced color temperature control system for HDTV applications", J. Korean Phys. Soc. 41 (2002) 865-871."""
     if not PLANCKIAN_KELVIN[0] <= kelvin <= PLANCKIAN_KELVIN[1]:
         raise ValueError(f'{kelvin} K is outside the Planckian spline range {PLANCKIAN_KELVIN}')
     t = kelvin
@@ -370,19 +339,14 @@ def _distance(a: tuple[float, float], b: tuple[float, float]) -> float:
     return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
 
 
-# --- the flow gate ---------------------------------------------------------------------------------------
-
 FLOW = 'flow'   # a bulb or switch difference's kind when it fails the gate at a settled checkpoint
-_INSIDE_FLOW_FIELDS = frozenset({'power', 'colour', 'effect', 'bulb'})   # rules 1, 2, 3: what rule 6 times
+_INSIDE_FLOW_FIELDS = frozenset({'power', 'colour', 'effect', 'bulb'})   # the differences timing judges inside a step
 
 
 def compare_flow(reference: Sequence[Checkpoint], port: Sequence[Checkpoint], scenario: Scenario,
                  expected: Sequence[ExpectedWindow] = (), adjustments: Sequence[Adjustment] = ()) -> FlowComparison:
-    """The gate's judgement: flow differences fail, the rest is noted (the rules are in the M1 plan, Task 1).
-
-    A bulb's flow difference an adjustment explains (the owner-approved divergences the exact comparison explains
-    too) is counted under its name in `expected`, once per bulb per checkpoint, and never judged further.
-    """
+    """A flow difference an adjustment explains is counted under its name in `expected`, once per bulb per checkpoint,
+    and never judged further."""
     ref_steps, port_steps = _by_step(reference), _by_step(port)
     found: list[tuple[Difference, Checkpoint | None]] = []   # each flow difference, with the port checkpoint
     noted: Counter[str] = Counter()
@@ -397,7 +361,7 @@ def compare_flow(reference: Sequence[Checkpoint], port: Sequence[Checkpoint], sc
     settled: dict[int, tuple[Checkpoint, Checkpoint]] = {}
     for step in sorted(ref_steps.keys() | port_steps.keys()):
         ref, new = ref_steps.get(step, [None])[-1], port_steps.get(step, [None])[-1]
-        if ref is None or new is None or ref.t != new.t:   # rule 8
+        if ref is None or new is None or ref.t != new.t:   # a settled checkpoint one side lacks
             present = ref if ref is not None else new
             assert present is not None, f'step {step} has no checkpoint on either side'
             t = present.t
@@ -412,7 +376,7 @@ def compare_flow(reference: Sequence[Checkpoint], port: Sequence[Checkpoint], sc
                 noted[kind] += 1
 
     for index, (ref, new, differences) in enumerate(judged):
-        if ref is not ref_steps[ref.step][-1]:   # inside a step: rule 6, and fade sampling
+        if ref is not ref_steps[ref.step][-1]:   # inside a step: timing, and fade sampling
             for subject, name, value, other, kind in differences:
                 if name not in _INSIDE_FLOW_FIELDS or kind != FLOW:
                     if name in ('level', 'colour'):
@@ -423,7 +387,7 @@ def compare_flow(reference: Sequence[Checkpoint], port: Sequence[Checkpoint], sc
                 else:
                     noted['timing-slack'] += 1
 
-    for proof in scenario.proves:   # rule 7
+    for proof in scenario.proves:
         pair = _pair(settled, proof)
         if pair is not None and not _reacts(*pair, proof):
             found.append((_proof_difference(proof, pair, 'reaction', 'differs', 'same'), None))
@@ -447,7 +411,7 @@ def _by_step(checkpoints: Sequence[Checkpoint]) -> dict[int, list[Checkpoint]]:
 def _aligned(reference: Sequence[Checkpoint], port: Sequence[Checkpoint], ref_steps: Mapping[int, list[Checkpoint]],
              port_steps: Mapping[int, list[Checkpoint]], noted: Counter[str]) -> list[tuple[Checkpoint, Checkpoint]]:
     """Checkpoints both sides have, in order. One inside a step that one side lacks (each side samples only its own
-    fades) is noted as fade sampling; a settled one that one side lacks is rule 8, already found."""
+    fades) is noted as fade sampling; a settled one is already a `checkpoint` difference."""
     ref_by_key = {(c.step, c.t): c for c in reference}
     port_by_key = {(c.step, c.t): c for c in port}
     settled_keys = {(cs[-1].step, cs[-1].t) for cs in (*ref_steps.values(), *port_steps.values())}
@@ -500,7 +464,7 @@ def _unexplained(differences: list[tuple[str, str, object, object, str]], histor
 
 
 def _bulb_flow(ref: BulbState, port: BulbState, fading: bool) -> list[tuple[str, object, object, str]]:
-    """Rules 1 to 4 on one bulb, and what each other difference is noted as."""
+    """Power, colour family, effect and brightness band on one bulb, and what each other difference is noted as."""
     if isinstance(ref, Off) or isinstance(port, Off):
         if isinstance(ref, Off) and isinstance(port, Off):
             return []
@@ -540,7 +504,7 @@ def _rule_of(subject: str, name: str) -> str:
 
 
 def _outlasts_a_tick(judged: Sequence[tuple[Checkpoint, Checkpoint, list]], index: int, subject: str, name: str) -> bool:
-    """Rule 6: the same flow difference is still there at the next aligned checkpoint more than `TICK` later."""
+    """The same flow difference is still there at the next aligned checkpoint more than `TICK` later."""
     t = judged[index][0].t
     for ref, _, differences in judged[index + 1:]:
         if ref.t > t + TICK:
@@ -550,15 +514,15 @@ def _outlasts_a_tick(judged: Sequence[tuple[Checkpoint, Checkpoint, list]], inde
 
 def _pair(settled: Mapping[int, tuple[Checkpoint, Checkpoint]], proof: Proof
           ) -> tuple[tuple[Checkpoint, Checkpoint], tuple[Checkpoint, Checkpoint]] | None:
-    """The two steps' settled checkpoints, (reference, port) each; None when one is missing (rule 8 has it)."""
+    """Both steps' settled checkpoints, (reference, port) each; None when one is missing (a `checkpoint` difference)."""
     if proof.first not in settled or proof.second not in settled:
         return None
     return settled[proof.first], settled[proof.second]
 
 
 def _changes(first: Checkpoint, second: Checkpoint, scope: Proof) -> bool:
-    """One side's two checkpoints differ in scope by rule 1, 2, 3 or 4. A bulb or switch one of them lacks is
-    left out: the settled checkpoints' own comparison already fails on it."""
+    """One side's two checkpoints differ in scope by a flow rule. A bulb or switch one of them lacks is left out: the
+    settled checkpoints' own comparison already fails on it."""
     for name in scope.bulbs:
         if name not in first.bulbs or name not in second.bulbs:
             continue
@@ -570,7 +534,7 @@ def _changes(first: Checkpoint, second: Checkpoint, scope: Proof) -> bool:
 
 
 def _reacts(first: tuple[Checkpoint, Checkpoint], second: tuple[Checkpoint, Checkpoint], scope: Proof) -> bool:
-    """Rule 7: the port changes in scope by a flow rule, or moves a level `REACTION_STEPS` the reference's way."""
+    """The port changes in scope by a flow rule, or moves a level `REACTION_STEPS` the reference's way."""
     (ref_a, port_a), (ref_b, port_b) = first, second
     if _changes(port_a, port_b, scope):
         return True
@@ -597,10 +561,7 @@ def _apply_expected(found: Sequence[tuple[Difference, Checkpoint | None]], port:
                     windows: Sequence[ExpectedWindow]) -> tuple[list[Difference], Counter[str]]:
     """Flow differences an expected window excuses are counted under its name; a window that excuses none is one.
 
-    With `port_holds`, every port checkpoint in the window is checked, not only the ones that differ: one where the
-    port no longer shows the held value is `expected-not-held`, even where it agrees with the reference. A window
-    that excuses nothing is only `expected-missing`.
-    """
+    With `port_holds`, every port checkpoint in the window is checked, not only the ones that differ."""
     flow: list[Difference] = []
     excused: Counter[str] = Counter()
     held = {window: _held_value(port, window) for window in windows}

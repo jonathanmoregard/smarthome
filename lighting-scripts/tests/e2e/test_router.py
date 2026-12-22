@@ -172,7 +172,7 @@ class TimeTests(unittest.TestCase):
 
     def test_literal_across_fall_back_fires_in_both_folds(self):
         # HA fires an ambiguous local time in both folds: homeassistant/util/dt.py
-        # find_next_time_expression_time (lines 524-552), reached via async_track_time_change.
+        # find_next_time_expression_time, reached via async_track_time_change.
         h = house({'trigger': 'time', 'at': '02:30:00'})
         utc = timezone.utc
         # 2026-10-25: 03:00 CEST falls back to 02:00 CET; 02:30 is 00:30 UTC (CEST) and 01:30 UTC (CET).

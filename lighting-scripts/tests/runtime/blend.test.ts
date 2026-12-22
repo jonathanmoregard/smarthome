@@ -7,12 +7,8 @@ import { blendPositionOrThrow } from '../../src/domain/types/range.ts';
 import { toBrightness, toColourChannel, toKelvin, toProgress } from '../../src/adapter/codecs/ids.ts';
 
 /**
- * The cosy-day blend on the new types: 0 at cosy, 1 at day, beyond both
- * within -2..2. Moved from `src/legacy/domain/scale.ts` (`blend`,
- * `scaleValue`) with `compileGradient` and `sampleGradient` folded in, which
- * computed the same curve. The flow cases of `off-lamp-blend.test.ts` are
- * carried here; the level is now whole, rounded half to even as the sent
- * level always was.
+ * The cosy-day blend: 0 at cosy, 1 at day, beyond both within -2..2. The
+ * level is whole, rounded half to even as the sent level is.
  */
 
 const kelvin = (value: number): Colour => ({ kind: 'kelvin', kelvin: toKelvin(value) });
@@ -27,7 +23,7 @@ const at = (position: number) => blendPositionOrThrow(position);
 const DAY = lit(200, kelvin(4000)), COSY = lit(80, kelvin(2200));
 
 test('a blend with an off end takes its colour from the lit end', () => {
-  // Carried from off-lamp-blend.test.ts (2026-11-20): off at the off end and past it, up from 1 in the lit end's colour.
+  // Off at the off end and past it, up from 1 in the lit end's colour.
   assert.deepEqual(blend(DAY, OFF, at(0), WARM_END), OFF);
   assert.deepEqual(blend(DAY, OFF, at(-0.5), WARM_END), OFF);
   assert.deepEqual(blend(DAY, OFF, at(0.125), WARM_END), lit(26, kelvin(4000)));
@@ -35,7 +31,6 @@ test('a blend with an off end takes its colour from the lit end', () => {
   assert.deepEqual(blend(DAY, OFF, at(1), WARM_END), DAY);
   // Past the lit day end the above-day rule applies unchanged.
   assert.deepEqual(blend(DAY, OFF, at(1.5), WARM_END), lit(228, kelvin(5250)));
-  // The mirror image: off at the day end and past it.
   assert.deepEqual(blend(OFF, COSY, at(1), WARM_END), OFF);
   assert.deepEqual(blend(OFF, COSY, at(1.5), WARM_END), OFF);
   assert.deepEqual(blend(OFF, COSY, at(0.875), WARM_END), lit(11, kelvin(2200)));
@@ -51,7 +46,7 @@ test('a blend of two off ends is nothing', () => {
 });
 
 test('a lit end with no colour gives no blend', () => {
-  // Carried from off-lamp-blend.test.ts: a colourless end is no anchor, never a white one.
+  // A colourless end is no anchor, never a white one.
   assert.equal(blend(lit(200, undefined), COSY, at(0.5), WARM_END), undefined);
   assert.equal(blend(lit(200, undefined), OFF, at(0.5), WARM_END), undefined);
   assert.equal(blend(OFF, lit(80, undefined), at(0.5), WARM_END), undefined);
@@ -83,7 +78,6 @@ test('the blend runs the effect of the end it is nearer', () => {
 });
 
 test('two colour temperatures mix in kelvin, anything else in RGB', () => {
-  // Break: a kelvin and an RGB end are mixed as numbers of different kinds.
   assert.deepEqual(mixColour(kelvin(2000), kelvin(3000), toProgress(0.25)), kelvin(2250));
   assert.deepEqual(mixColour(kelvin(6600), { kind: 'rgb', rgb: rgb(255, 255, 255) }, toProgress(0)), kelvin(6600));
   assert.deepEqual(mixColour(kelvin(6600), { kind: 'rgb', rgb: rgb(255, 255, 255) }, toProgress(0.5)), { kind: 'rgb', rgb: rgb(255, 255, 255) });

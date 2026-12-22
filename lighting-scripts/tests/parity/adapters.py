@@ -103,11 +103,9 @@ def pure_templates(module, rpc, compare=False):
 
 
 def simulator(stage, rpc, module_path=None):
-    """Reuse state fixture builders, but never their sequence interpreter.
+    """Patch `DrySim` so every run crosses the TypeScript RPC; its fixture builders stay, its interpreter never runs.
 
-    Sim.__init__ invokes effects_catalog once to seed its fixture. Its original
-    export is a literal object, read directly here, not evaluated with Jinja.
-    Every run after construction crosses the TypeScript RPC boundary.
+    `Sim.__init__` runs `effects_catalog` once to seed its fixture: that export is a literal, read here without Jinja.
     """
     dry = importlib.import_module('dry_harness')
     original_init = dry.DrySim.__init__
@@ -117,11 +115,9 @@ def simulator(stage, rpc, module_path=None):
     value = json.loads(catalog_path.read_text())
     catalog = value.get('config', value)['sequence'][0]['variables']['result']
     assert isinstance(catalog, dict), 'Fixture catalog must be literal, never executable'
-    # The wake suite explicitly compares new results with this old independent
-    # oracle. Permit only that exact preserved oracle, never a script fallback.
+    # The wake suite compares new results with this independent oracle; only it is permitted, never a script fallback.
     legacy_apply = json.loads((stage / 'lighting-algebra/before/ls_apply.json').read_text())
     wake_oracle = legacy_apply['config']['sequence'][0]['variables']['plan']
-    # Every room whose remote has a captured gesture script, each bound from that script.
     remote_catalog = {}
     candidate = Path(os.environ['LIGHTING_CANDIDATE'])
     for path in sorted(candidate.glob(GESTURE_SCRIPT.removeprefix('script.') + '*.json')):
@@ -166,8 +162,7 @@ def simulator(stage, rpc, module_path=None):
         self._parity_catalog['remotes'] = {
             **copy.deepcopy(self._parity_catalog.get('remotes', {})), **copy.deepcopy(remote_catalog),
         }
-        # The migrated runtime represents the legacy planner's one aggregate
-        # group as data. Membership comes from this same preserved fixture.
+        # The runtime holds the legacy planner's one aggregate group as data, its membership from this same fixture.
         self._parity_catalog['baseline_groups'] = {
             'light.kitchen_all': copy.deepcopy(catalog['groups']['light.kitchen_all'])}
         self._parity_extra = {'labels': {'private_room': ['jonathan_bedroom']}}
@@ -256,9 +251,8 @@ def simulator(stage, rpc, module_path=None):
             for call in response.get('calls', [])[observed_calls:]:
                 adapted = {'time': call.get('time', self.elapsed), 'action': call['service'],
                            'data': call['data'], 'target': call.get('target', {})}
-                # These preserved Replay subclasses deliberately own their
-                # service recorder. Feeding the same typed call to both that
-                # observer and DrySim's generic recorder would count it twice.
+                # These Replay subclasses own their service recorder; feeding the call to DrySim's recorder too
+                # would count it twice.
                 if not has_class_service:
                     self.calls.append(adapted)
                 if call['service'] == 'script.turn_on' and adapted['target'].get('entity_id') == 'script.ls_render':
@@ -270,8 +264,7 @@ def simulator(stage, rpc, module_path=None):
             observed_events = len(response.get('events', []))
             for incoming in incoming_events:
                 if incoming['event'] == 'ls_override':
-                    # Original DrySim's event sink invokes the override-writer
-                    # synchronously. The same sink now invokes its typed commit.
+                    # As DrySim's own event sink runs the override writer inline, this runs the typed commit inline.
                     self.run('ls_commit', data=incoming['data'])
             if hasattr(self, 'script_runs'):
                 self.script_runs.extend(response.get('scriptRuns', [])[observed_scripts:])
@@ -367,8 +360,7 @@ def simulator(stage, rpc, module_path=None):
         return self.run('ls_commit', data=data)
 
     def run_automation(self, name, trigger):
-        # Resolve the captured id/slug exactly, never infer a different trigger
-        # handler merely because a historical automation had a similar purpose.
+        # Resolve the captured id/slug exactly; never infer a handler from a similarly named automation.
         self.automations[name]
         if name in legacy_routes:
             route = legacy_routes[name]
@@ -400,8 +392,7 @@ def simulator(stage, rpc, module_path=None):
 
     dry.DrySim.__init__ = initialize
     dry.DrySim.run = run
-    # No test-created Jinja wrapper or direct sequence execution may silently
-    # count as a TypeScript result. Fixture .put/.store/.advance remain reusable.
+    # No Jinja wrapper or direct sequence run may count as a TypeScript result; .put/.store/.advance stay usable.
     dry.DrySim.seq = no_reference_execution
     dry.DrySim.render = render_oracle
     dry.DrySim.run_automation = run_automation
@@ -468,11 +459,9 @@ def module_seams(module, module_path):
                 elif directions:
                     sim.run('automation.remote_directions', room='bedroom', device_id=binding['device_id'],
                             source=binding['source'], trigger=directions)
-                # The preserved configs drive dispatch so the suite keeps its original
-                # identity, but the current captured automations must route every event
-                # the same way, or binding to current source would prove nothing. A bare
-                # `current_center or current_directions` would pass even if an event
-                # moved between the two automations.
+                # The preserved configs drive dispatch, but the current captured automations must route every event
+                # the same way, or binding to the current source would prove nothing. A bare
+                # `current_center or current_directions` would pass even if an event moved between the two.
                 assert bool(current_center) == bool(center) and bool(current_directions) == bool(directions), \
                     ('Current captured remote automations route an event differently than the preserved '
                      f'configs: preserved(center={bool(center)}, directions={bool(directions)}) vs '
@@ -506,9 +495,8 @@ def module_seams(module, module_path):
             'Typed quiet continuation must schedule one gesture completion'
         task = added[0]
         tasks.remove(task)
-        # Replay.drive already advanced through the preserved delay before it
-        # delegates the post-delay tail here; execute the typed scheduled task
-        # without charging that same wait a second time.
+        # Replay.drive has already waited out the preserved delay before this tail, so the task runs without charging
+        # that wait again.
         return self.run(task['script'], **task['args'])
 
     getattr(module, quiet_classes[module_path]).seq = quiet_continuation
@@ -554,10 +542,8 @@ def gestures(module, rpc, compare=False):
                   'bedroom': '0e973e9202acb5ace9a8e6a8b336891d',
                   'living_room': '0752f2b4e9a0992ac8efc2af1f53c62a'}[room]
         snapshot['areas'][remote] = room
-        # Production binds each remote to its device through the catalog's
-        # `remotes`; the TypeScript gesture resolves its area from that device
-        # and, with no device, sends nothing (no fallback room). Bind it the
-        # same way here, from the captured script itself.
+        # As in production, the TypeScript gesture finds its area from the remote's device in the catalog's
+        # `remotes` and sends nothing without one; bind it from the captured script itself.
         snapshot['catalog'] = {'remotes': {room: {'device_id': remote, 'source': remote_binding(config)[1]}}}
         prefix = 'ls_' + room + '_remote_'
         for entity, value in {'input_number.' + prefix + 'preset': initial_cursor,

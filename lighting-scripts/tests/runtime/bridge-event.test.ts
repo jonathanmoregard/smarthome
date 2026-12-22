@@ -10,8 +10,7 @@ import { CATALOG } from './fixtures/house-view.ts';
 
 /**
  * A bulb's own power-up, as Zigbee2MQTT announces it on its bridge's event topic and Home Assistant's `mqtt/subscribe`
- * forwards it (closeout r2 A3): the payload is read leniently, as anything that is no announce of a bulb the catalog
- * names is no input.
+ * forwards it: the payload is read leniently, as anything that is no announce of a bulb the catalog names is no input.
  */
 
 const catalog = parseCatalog(CATALOG);
@@ -27,13 +26,11 @@ test("a bulb's announce names the bulb whose topic carries its friendly name, wi
 });
 
 test('an announce of a device the catalog gives no bulb topic names no bulb', () => {
-  // Break: an unknown device (a remote, a plug, a bulb of no lamp) becomes an input for a bulb that is not ours.
   assert.equal(announcedBulb(announce({ friendly_name: 'remote-a', ieee_address: '0x00000000000000ff' }), catalog), undefined);
   assert.equal(announcedBulb(announce({ friendly_name: 'desk one/set' }), commandTopics), undefined);
 });
 
 test("the bridge's other events name no bulb", () => {
-  // Break: a join, a leave or an interview of a bulb reads as its power-up.
   for (const type of ['device_joined', 'device_interview', 'device_leave', 'device_renamed']) {
     assert.equal(announcedBulb(JSON.stringify({ type, data: { friendly_name: 'bulb-a3' } }), catalog), undefined, type);
   }
@@ -71,8 +68,6 @@ class SocketPort extends EventTarget {
 }
 
 test("an MQTT topic is subscribed through Home Assistant's mqtt/subscribe, each message's payload handed on, released on close", async () => {
-  // Break: the frame is not Home Assistant's (`mqtt/subscribe` with the topic), the payload is not handed on as sent,
-  // or the subscription outlives the client.
   const socket = new SocketPort();
   const connection = await createConnection({ createSocket: async () => socket as unknown as HaWebSocket });
   const client = new HomeAssistantClient(connection);

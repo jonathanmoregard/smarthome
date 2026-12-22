@@ -1,24 +1,12 @@
 """The golden scenarios, built from the house description at run time.
 
-Every entity a scenario uses is picked by role from `HouseInfo` (the first room
-with a placed remote, the reference's candle lamp, that room's plug, the mode
-switch), never by name, so no household name is written here. A role the house
-does not have raises `MissingRole` in the scenarios that need it, and only there.
+Entities are picked by role from `HouseInfo`, never by name, so no household name is written here. `proves` names
+pairs of steps whose reference checkpoints must differ on what the scenario's input acts on, so that the scripts,
+not the world moving by itself, make the change; `holds` names pairs that must not differ there.
 
-Each scenario starts from `seeds_for`: every schedule helper the house has gets
-a generated value of its own (ruling 9). A scenario then pins what its proof
-needs: the house's block times and lights, and its subject room following the
-house. `proves` names pairs of steps whose reference checkpoints must differ on
-what the scenario's own input acts on (ruling 55): the subject room's bulbs, the
-plug, the candle lamp; the whole house only for the schedule and DST. The pairs
-are chosen so the scripts, not the world moving by itself, make the change.
-`holds` names pairs that must not differ there.
-
-Blocks, as the captured `ls_base` places them: a day start belongs to the
-morning after its evening; cosy and night belong to their evening, a night
-start before noon to the small hours after it. Friday and Saturday evenings,
-and Saturday and Sunday mornings, use the `_weekend` starts. A fade ends at its
-block's start.
+Blocks, as the captured `ls_base` places them: a day start belongs to the morning after its evening; cosy and night
+belong to their evening, a night start before noon to the small hours after it. Friday and Saturday evenings, and
+Saturday and Sunday mornings, use the `_weekend` starts. A fade ends at its block's start.
 """
 from __future__ import annotations
 from collections.abc import Mapping
@@ -92,8 +80,8 @@ class Scenario:
     start: datetime
     seeds: tuple[Seed, ...]
     steps: tuple[Step, ...]
-    proves: tuple[Proof, ...]    # their reference checkpoints differ in scope
-    holds: tuple[Proof, ...]     # their reference checkpoints agree in scope
+    proves: tuple[Proof, ...]
+    holds: tuple[Proof, ...]
 
 
 class Scenarios:
@@ -120,15 +108,9 @@ def scenarios(house: HouseInfo) -> Scenarios:
     return Scenarios(house)
 
 
-# --- seeds -----------------------------------------------------------------------------------------------
-
 def seeds_for(house: HouseInfo, rng_seed: int) -> tuple[Seed, ...]:
-    """A generated value for every schedule helper the house has, distinct per scope and block (ruling 9).
-
-    Only the state changes; each helper keeps its captured attributes. Weekday and weekend starts differ. A
-    room's own light and own timing are on, so the room shows its own values; a lamp draws whether it uses
-    its own light. Helpers the house does not have are not invented (ruling 43).
-    """
+    """A generated value for every schedule helper the house has, distinct per scope and block, its captured attributes
+    kept. A room's own light and own timing are on, so the room shows its own values."""
     rng = random.Random(rng_seed)
     used: dict[tuple[str, str], set[str]] = {}
     seeds = []
@@ -191,11 +173,8 @@ class _Seeds:
         self.seeds = {seed.entity: seed for seed in seeds_for(house, zlib.crc32(name.encode()))}
 
     def set(self, entity: str | None, state: str) -> None:
-        """Pin `entity` (None: the house has no such helper, so nothing is pinned), keeping its captured attributes.
-
-        A schedule helper's come from its seed, an overlay rule's from the house; an entity that is neither is a
-        role the house does not have.
-        """
+        """Pin `entity` (None: nothing to pin), keeping its captured attributes: a schedule helper's from its seed, an
+        overlay rule's from the house. Any other entity is a role the house does not have."""
         if entity is None:
             return
         rules = {rule.entity: rule for rule in self.house.overlay_rules}
@@ -208,14 +187,13 @@ class _Seeds:
         self.seeds[entity] = Seed(entity, state, attributes)
 
     def overlay_after(self, minutes: int = OVERLAY_MINUTES) -> None:
-        """Overlays end `minutes` after they begin."""
         self.set(AFTER_RULE, 'on')
         self.set(AFTER_MINUTES, _number(minutes))
 
     def wake(self, room: str, when: datetime, minutes: int) -> None:
         """The room's wake light: its ramp starts at `when` and lasts `minutes`. Seeded under the scripts' naming
-        for the room (ruling 72: the captured house's wake helper is named for an older area id), with the
-        attributes HA gives a dated `input_datetime` and an `input_number`."""
+        for the room (the captured house's own wake helper is named for an older area id), with the attributes HA
+        gives a dated `input_datetime` and an `input_number`."""
         local = when.astimezone(LOCAL)
         self.seeds[WAKE_TIME.format(room=room)] = Seed(WAKE_TIME.format(room=room), local.strftime('%Y-%m-%d %H:%M:%S'), {
             'has_date': True, 'has_time': True, 'editable': True, 'year': local.year, 'month': local.month,
@@ -250,10 +228,8 @@ class _Seeds:
         return tuple(self.seeds[entity] for entity in sorted(self.seeds))
 
 
-# --- roles -----------------------------------------------------------------------------------------------
-
 def placed_remote(house: HouseInfo) -> RemoteInfo:
-    """The first remote whose device has a room: one with none does nothing on either backend (ruling 42)."""
+    """The first remote whose device has a room: one with none does nothing on either backend."""
     for remote in house.remotes:
         if remote.room is not None:
             return remote
@@ -281,7 +257,7 @@ def lamp_in(house: HouseInfo, room: str) -> LampInfo:
 
 
 def candle_lamp(house: HouseInfo) -> LampInfo:
-    """The first lamp the reference ran a Candle on that can run the firmware candle (ruling 56)."""
+    """The first lamp the reference ran a Candle on that can run the firmware candle."""
     lamps = {lamp.lamp: lamp for lamp in house.lamps}
     for name in house.candle_lamps:
         if lamps[name].candle_capable:
@@ -328,8 +304,6 @@ def _pinned(house: HouseInfo, name: str, times: Mapping[str, tuple[str, str, int
     return seeds
 
 
-# --- the scenarios ---------------------------------------------------------------------------------------
-
 def _schedule_day(house: HouseInfo, name: str) -> Scenario:
     # From 00:30, step k ends at k:30: night at 06:30, day at 08:30, day at 17:30, cosy at 19:30 and 22:30,
     # night again at 00:30.
@@ -339,10 +313,9 @@ def _schedule_day(house: HouseInfo, name: str) -> Scenario:
 
 
 def _remote_presses(house: HouseInfo, name: str) -> Scenario:
-    # Midday, inside the day block: each press kind once, then on past the after-duration rule; the run ends
-    # about 16:10, before the cosy fade at 17:30. The day light is the bright end, so a step up from it barely
-    # moves the lamps: dimmer comes before brighter, and a last dimmer leaves an overlay that is not the
-    # schedule's own light for the expiry to end.
+    # Midday, in the day block: each press kind once, then on past the after-duration rule, ending about 16:10, before
+    # the cosy fade at 17:30. Dimmer comes before brighter, since a step up from the bright day light barely moves the
+    # lamps, and a last dimmer leaves an overlay for the expiry to end.
     remote = placed_remote(house)
     if DIMMER not in remote.presses or BRIGHTER not in remote.presses:
         raise MissingRole('the placed remote has no dimmer and brighter press')
@@ -359,7 +332,6 @@ def _remote_presses(house: HouseInfo, name: str) -> Scenario:
 
 
 def _dashboard_block_then_clear(house: HouseInfo, name: str) -> Scenario:
-    # The house's night light at midday, then cleared back to the day light.
     steps = (HaStart(), ScriptCall('ls_override_block', {'scope': 'house', 'block': 'night'}, person()), Advance(SETTLE),
              ScriptCall('ls_clear_overrides', {}, person()), Advance(SETTLE))
     return Scenario(name, at(WEEKDAY, '12:00'), _pinned(house, name).tuple(), steps,
@@ -378,7 +350,7 @@ def _range_save(house: HouseInfo, name: str) -> Scenario:
 
 def _person_change_then_expiry(house: HouseInfo, name: str) -> Scenario:
     # A person's change at 15:00 holds across the cosy start at 16:00 and ends at 18:00, when the after-duration
-    # rule clears it. The next-block rule is off, or it would end the hold at 16:00 (ruling 51).
+    # rule clears it. The next-block rule is off, or it would end the hold at 16:00.
     seeds = _pinned(house, name, {**HOUSE_TIMES, 'cosy': ('16:00', '16:00', 10)})
     seeds.set(NEXT_BLOCK_RULE, 'off')
     seeds.overlay_after()
@@ -402,11 +374,9 @@ def _mode_toggle(house: HouseInfo, name: str) -> Scenario:
 
 
 def _plug_button(house: HouseInfo, name: str) -> Scenario:
-    # The plug follows its bright range: off in cosy, and off again in the night, so a press that is held differs
-    # from one that was let go. Its own button is pressed at 22:02 in cosy. The press is an override (the owner,
-    # 2026-11-22) that the next-block reset ends at the night fade's start, 22:45; the after-age rule is off, so
-    # it cannot end first. Steps end 22:00, 22:02, 22:04, 22:43 (inside the hold, just before the fade start)
-    # and 22:47 (just after it). Today's scripts take the press back within two minutes.
+    # The plug follows its bright range: off in cosy and again in the night, so a held press differs from a released
+    # one. Its button is pressed at 22:02; the next-block reset ends the override at the night fade's start, 22:45, and
+    # the after rule is off, so it cannot end first. Steps end 22:00, 22:02, 22:04, 22:43 and 22:47.
     seeds = _pinned(house, name)
     seeds.set(NEXT_BLOCK_RULE, 'on')
     seeds.set(AFTER_RULE, 'off')
@@ -467,9 +437,8 @@ def _dst_autumn(house: HouseInfo, name: str) -> Scenario:
 
 
 def _candle_lamp_evening(house: HouseInfo, name: str) -> Scenario:
-    # The candle lamp's cosy light is the candle from 18:00. Its own store carries it; a lamp with none takes
-    # it from its room's store, or the house's when the room has none either (ruling 52). The lamp is one the
-    # reference runs its candle on (ruling 56), so its software candle meets the port's firmware one.
+    # The candle lamp's cosy light is the candle from 18:00. It is a lamp the reference runs its candle on, so its
+    # software candle meets the port's firmware one.
     lamp = candle_lamp(house)
     seeds = _pinned(house, name)
     seeds.follow_house(lamp.room)
@@ -504,10 +473,9 @@ def _next_block_reset(house: HouseInfo, name: str) -> Scenario:
 
 
 def _wake_light(house: HouseInfo, name: str) -> Scenario:
-    # The house's night runs from 23:00 and its day fade from 06:40. The subject room's wake ramp starts at 05:30
-    # and lasts 30 minutes, so its lamps leave the night light at 05:30, show the day light by 06:00 and keep it,
-    # all before the day block starts. From 04:30 (HA start, which the world's first light makes a fade), the
-    # steps end 05:00, 05:30, 05:45, 06:15 and 06:35.
+    # The house's night runs from 23:00 and its day fade from 06:40; the subject room's wake ramp runs 05:30 to 06:00,
+    # so its lamps show the day light before the day block. From 04:30 (HA start, which the world's first light makes a
+    # fade), the steps end 05:00, 05:30, 05:45, 06:15 and 06:35.
     room = subject_room(house)
     seeds = _pinned(house, name)
     seeds.wake(room, at(WEEKDAY, WAKE_AT), WAKE_MINUTES)

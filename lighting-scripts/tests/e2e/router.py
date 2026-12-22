@@ -1,14 +1,8 @@
 """Route Home Assistant inputs to the automations they fire.
 
-Given one input (a start, a clock tick, a state change, an event, an MQTT
-message or a dashboard script call) and the captured automations, `route`
-answers what Home Assistant would run and with which `trigger` variable. It is
-backend-blind: it never looks at what either backend can execute, and it does
-not touch the World. Conditions are not evaluated here; the run does that.
-
-Each automation fires at most once per instant, with its first matching
-trigger. A `Tick` can span several instants (`time_pattern`, `time`), and each
-instant is its own firing.
+`route` answers what Home Assistant would run for one input, and with which `trigger` variable. It never looks at
+what either backend can execute and does not touch the World; conditions are left to the run. Each automation
+fires at most once per instant, with its first matching trigger; a `Tick` can span several instants.
 """
 from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
@@ -107,11 +101,10 @@ class House:
 
 
 def load_automations(sim, captured: Iterable[str] | None = None) -> dict[str, dict]:
-    """One entry per capture, keyed `automation_<file stem>`.
+    """One entry per capture, keyed `automation_<file stem>`; every trigger is parsed, so an unsupported one fails here.
 
-    `DrySim` also holds each capture under its id and the legacy gesture
-    aliases, and the preserved reference's own automations; only the captures
-    are returned. Every trigger is parsed so an unsupported one fails here.
+    `DrySim` also holds each capture under its id and the legacy gesture aliases, and the reference's own automations;
+    only the captures are returned.
     """
     if captured is None:
         from tests.e2e.env import LIVE
@@ -139,8 +132,6 @@ def route(house: House, inp: Input, previous_tick: datetime | None) -> list[Run]
     firings.sort(key=lambda firing: (firing[0] is not None, firing[0], firing[1]))
     return [run for _, _, run in firings]
 
-
-# --- trigger parsing -------------------------------------------------------
 
 @dataclass(frozen=True)
 class AtTime:
@@ -251,8 +242,6 @@ KINDS: dict[str, frozenset[str]] = {
     'light.turned_on': frozenset({'target'}),
 }
 
-
-# --- matching --------------------------------------------------------------
 
 def _first_matches(house: House, name: str, config: Mapping, inp: Input,
                    previous_tick: datetime | None) -> dict[datetime | None, dict]:
@@ -371,13 +360,9 @@ def _topic_matches(pattern: str, topic: str) -> bool:
     return len(wanted) == len(actual) and all(w in ('+', a) for w, a in zip(wanted, actual))
 
 
-# --- time ------------------------------------------------------------------
-# Instants are compared and stepped in UTC. Wall-clock arithmetic on aware
-# datetimes ignores DST. For a literal time and for time_pattern, Home Assistant
-# fires on every existing local instant that matches: an ambiguous time (clocks
-# back) fires in both folds, a skipped time (clocks forward) does not fire that
-# day (homeassistant/util/dt.py find_next_time_expression_time, used through
-# helpers/event.py async_track_time_change).
+# Instants are compared and stepped in UTC: wall-clock arithmetic on aware datetimes ignores DST. For a literal
+# time and time_pattern, HA fires on every existing local instant that matches: both folds of an ambiguous time,
+# none on a skipped one (homeassistant/util/dt.py find_next_time_expression_time).
 
 def _utc(moment: datetime) -> datetime:
     return (moment.replace(tzinfo=LOCAL) if moment.tzinfo is None else moment).astimezone(timezone.utc)

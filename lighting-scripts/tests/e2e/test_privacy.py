@@ -1,9 +1,7 @@
-"""No household identifier in the committed e2e harness or the M0 design documents (ruling 3: the repo is public).
+"""No household identifier in the committed e2e harness or its design documents: the repo is public.
 
-Every area id, entity id, friendly name and device address the private captures hold is read as the reference
-backend loads them, in a child process, and no committed file in scope may name one. Generic system helpers that
-src/ already makes public are allowed by name. A failure gives file:line and the identifier's kind, never the
-identifier itself.
+Every identifier the private captures hold is read as the reference backend loads them, in a child process, and no
+committed file in scope may name one. A failure gives file:line and the identifier's kind, never the identifier.
 """
 from __future__ import annotations
 from collections.abc import Mapping

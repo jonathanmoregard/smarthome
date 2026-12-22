@@ -1,23 +1,9 @@
 """Helper services on the reference simulator, written as the port's simulator writes them.
 
-The preserved reference simulator blocks most helper services (`input_number.set_value`
-among them), so a remote press stops in its gesture script. The port's simulator
-(`src/runtime/engine.ts`, `Context.emit`) handles them by writing the helper's state
-text and keeping its attributes. `install` gives the reference sim the same
-services, with the same text: JavaScript's `String(value)`, so `2.0` is `"2"` and
-`1e21` is `"1e+21"`, as the port writes them.
-
-1. `input_number.set_value`, `input_text.set_value`: the value as text.
-2. `input_select.select_option`: the option as text.
-3. `input_boolean.turn_on` / `turn_off`: `on` / `off`.
-4. `timer.start` / `timer.cancel`: `active` / `idle`. Not helpers, but the gesture
-   scripts call them between the helper writes, so without them a press still stops.
-5. `input_datetime.set_datetime`: recorded, state left as it is. The port's simulator
-   writes no state for it either; no captured script calls it.
-
-A saved profile (an `input_text` set to a JSON object) still goes through the
-reference's own template-light shim, which mirrors it into its `light.ls_*`, and
-then gets the port's text. Every other service is left to the reference sim.
+The preserved reference simulator blocks most helper services, so a remote press stops in its gesture script.
+`install` gives it the port's versions: the helper's state becomes JavaScript's `String(value)` (`2.0` is `"2"`,
+`1e21` is `"1e+21"`) and its attributes stay. `timer.start` and `timer.cancel` are not helpers, but the gesture
+scripts call them between the helper writes. A saved profile still goes through the reference's template-light shim.
 """
 from __future__ import annotations
 from collections.abc import Callable, Mapping
@@ -99,7 +85,7 @@ def _js_number(value: float) -> str:
 
 
 def _field(action: str, data: Mapping, key: str) -> object:
-    if key not in data:   # deliberate (ruling 40): the port's sim writes "undefined" here; no captured call omits it
+    if key not in data:   # the port's sim writes "undefined" here; no captured call omits it
         raise KeyError(f'{action} without {key!r}: {data!r}')
     return data[key]
 

@@ -67,14 +67,12 @@ function readMessage(): unknown {
   return 'nonfinite' in value ? decode(value as Envelope) : value;
 }
 function send(value: unknown): void { writeSync(1, JSON.stringify(encode(value)) + '\n'); }
-/** The one lamp the preserved fixtures let run Candle (the port's former hard-coded `CANDLE_LAMP`). */
+/** The one lamp the preserved fixtures let run Candle. */
 const FIXTURE_CANDLE_LAMPS: ReadonlySet<string> = new Set(['light.living_room_yellow_retro_lamp']);
-/** The mode the preserved fixtures name (the port's former hard-coded mode). */
 const FIXTURE_MODE = parseCatalog({ mode: 'sara' }).mode;
 /**
- * The preserved fixtures predate the catalog's `mode`: the mode's name was built in. It is named in each run's parsed
- * catalog, never in the document, since `effects_catalog` output is compared byte for byte. Production reads the
- * catalog's mode instead.
+ * The preserved fixtures predate the catalog's `mode`, so it is set on each run's parsed catalog, never in the
+ * document: `effects_catalog` output is compared byte for byte.
  */
 function withFixtureNames(catalog: Catalog): void {
   catalog.mode = FIXTURE_MODE;
@@ -82,9 +80,8 @@ function withFixtureNames(catalog: Catalog): void {
 /** Our candle build's OTA file version, as Zigbee2MQTT reports it for a flashed bulb (`0x1940CA4F`). */
 const CANDLE_BUILD = 0x1940CA4F;
 /**
- * The preserved fixtures predate reading each bulb's firmware: in them, one lamp ran Candle by name. Before each run,
- * that lamp's bulbs report our candle build on their state topics, as Zigbee2MQTT publishes it live; the rest report
- * nothing, so they are stock.
+ * The preserved fixtures predate reading bulb firmware: one lamp ran Candle by name. Its bulbs report our candle
+ * build on their state topics, as Zigbee2MQTT publishes it live; the rest report nothing, so they are stock.
  */
 function fixtureFirmware(catalog: Catalog): Heard[] {
   const payload = JSON.stringify({ state: 'ON', update: { installed_version: CANDLE_BUILD, state: 'idle' } });

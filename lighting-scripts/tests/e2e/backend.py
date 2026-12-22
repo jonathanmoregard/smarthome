@@ -6,16 +6,10 @@ simulator and writes exactly one encoded outcome to the result file:
 `last_inputs` for a settle loop). Stdout stays free for logs.
 `python3 -m tests.e2e.backend describe <result file>` writes `{'house': HouseInfo}` instead.
 
-The seeds are written before the first step, silently. Each captured remote's
-device is placed in the area its gesture script is named for, when that is one
-of the house's areas, identically on both backends; otherwise it has no area.
-Only the automations enabled live are routed. Each step is applied, routed to
-the automations Home Assistant would run, run, and then settled: the calls the
-backend recorded move the `World`, the scripts they started (`script.turn_on`)
-run, queued renders and due continuations run, the world's light and switch
-states are written back into the simulator, and every state that changed is
-routed again, until nothing moves. A checkpoint is taken after each step, and at each clock
-tick while a bulb is mid-transition.
+Seeds are written silently before the first step. Each step is routed to the
+automations Home Assistant would run and settled until nothing moves; a
+checkpoint is taken after each step, and at each tick while a bulb is
+mid-transition.
 """
 from __future__ import annotations
 from collections import Counter, deque
@@ -73,7 +67,7 @@ PLUG_DEVICE = 'e2e_plug_device_{}'   # a synthetic plug's device id
 UNAVAILABLE = 'unavailable'
 STRUCTURAL_ATTRIBUTES = ('entity_id',)   # what an unavailable light keeps: a group's members
 DESCRIBE_START = datetime(2026, 10, 23, 12, tzinfo=LOCAL)   # any instant: the description does not depend on it
-# The candle probe (ruling 56): every candle-capable lamp gets a Candle cosy light, and the reference runs into
+# The candle probe: every candle-capable lamp gets a Candle cosy light, and the reference runs into
 # cosy; the lamps it then runs a Candle on are the house's candle lamps. The house's starts, weekday and weekend
 # alike, put the probe's Friday evening in cosy.
 PROBE_START = DESCRIBE_START.replace(hour=20)
@@ -82,9 +76,9 @@ PROBE_CANDLE = {'on': True, 'b': 120, 'm': 'ct', 'k': 2200, 'effect': CANDLE}
 PROBE_STEPS = (HaStart(), Advance(120))
 OVERLAY_RULE = 'ls_ovr_'   # the object id prefix of the overlay expiry rules
 # `adapters.simulator` refuses these before any RPC: the harness routed something the
-# adapter cannot map, a setup fault rather than port behaviour (ruling 25).
+# adapter cannot map, a setup fault rather than port behaviour.
 ROUTING_ERRORS = ('Unsupported historical automation', 'Historical center automation')
-NOT_PORTED = 'TypeScript automation.{0}: Unsupported script: automation.{0}'   # tests/parity/rpc.py:108
+NOT_PORTED = 'TypeScript automation.{0}: Unsupported script: automation.{0}'   # as tests/parity/rpc.py raises it
 
 
 class Session:
@@ -105,7 +99,7 @@ class Session:
         for seed in seeds:   # silent, like the world's first light: the captured state the scenario starts in
             if seed.entity.startswith(WORLD_DOMAINS):
                 # The world, built before the seeds, writes its lights and switches back over a seed, and one it
-                # does not know would be half seeded (ruling 41).
+                # does not know would be half seeded.
                 raise BackendError(backend, 'MalformedRequest', f'seed {seed.entity}: lights and switches are the world\'s')
             sim.put(seed.entity, seed.state, copy.deepcopy(dict(seed.attributes)))
             profile = _profile(sim, seed.entity, seed.state)
@@ -118,7 +112,6 @@ class Session:
 
     @staticmethod
     def open(sim, backend: str, start: datetime, seeds: Sequence[Seed] = ()) -> 'Session':
-        """Seed the synthetic plugs and the remotes' areas, then build the house's automations and world."""
         from tests.e2e.env import LIVE
         plugs = seed_plugs(sim, backend)
         seed_remote_areas(sim, backend)
@@ -138,8 +131,6 @@ class Session:
                 sampled.pop()
             checkpoints.extend([*sampled, final])
         return checkpoints
-
-    # --- steps ---------------------------------------------------------------
 
     def _step(self, step: Step) -> list[Checkpoint]:
         if isinstance(step, StateChanged):
@@ -195,8 +186,6 @@ class Session:
             self._set_clock(end)
         return sampled
 
-    # --- routing and runs ----------------------------------------------------
-
     def _dispatch(self, inp: Input) -> None:
         self.recent.append(inp)
         house = House(self.automations, self.sim.state,
@@ -208,7 +197,7 @@ class Session:
             self._run(run)
 
     def _once_per_tick(self, runs: list[Run]) -> list[Run]:
-        """Sub-minute `time_pattern`s fire once per tick, at the tick's last matching instant (ruling 17)."""
+        """Sub-minute `time_pattern`s fire once per tick, at the tick's last matching instant."""
         last = {}
         for position, run in enumerate(runs):
             if isinstance(run, AutomationRun) and self._sub_minute(run):
@@ -236,8 +225,6 @@ class Session:
                 return
             kind = 'AdapterRouting' if message.startswith(ROUTING_ERRORS) else 'RunFailed'
             raise BackendError(self.backend, kind, f'{run.name}: {type(error).__name__}: {message}') from error
-
-    # --- settling ------------------------------------------------------------
 
     def _settle(self) -> None:
         for _ in range(SETTLE_LIMIT + 1):
@@ -349,7 +336,7 @@ class Session:
         return changes
 
     def _write(self, entity: str, new: Mapping, context: Context) -> None:
-        """A step's write. A block light's store takes its template light with it, as a seed does (ruling 63);
+        """A step's write. A block light's store takes its template light with it, as a seed does;
         the store keeps the text and attributes the step wrote."""
         profile = _profile(self.sim, entity, new['state'])
         if profile is not None:
@@ -372,8 +359,6 @@ class Session:
     def _context(self, user_id: str | None) -> Context:
         self.contexts += 1
         return Context(id=f'e2e-{self.contexts}', user_id=user_id)
-
-    # --- clock and checkpoints -------------------------------------------------
 
     def _instant(self, seconds: float) -> datetime:
         return self.start + timedelta(seconds=seconds)
@@ -527,7 +512,7 @@ def house_info(session: Session) -> HouseInfo:
 
 
 def candle_probe_seeds(helpers: Sequence[HelperInfo], lamps: Sequence[LampInfo]) -> list[Seed]:
-    """A Candle cosy light for every candle-capable lamp, where the scripts read it (ruling 52): the lamp's own
+    """A Candle cosy light for every candle-capable lamp, where the scripts read it: the lamp's own
     store, else its room's with the room's own light on, else the house's. The house's starts as `PROBE_STARTS`.
     Each helper keeps its captured attributes; one the house lacks raises, nothing is invented.
     """
