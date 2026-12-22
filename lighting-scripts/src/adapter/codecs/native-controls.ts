@@ -13,7 +13,6 @@ export function lampKelvinRange(ctx: HouseView, lamp: string): { max: number; mi
   };
 }
 
-/** A group or zone's children, `String`ed, when the attribute is a list. */
 export function groupChildren(ctx: HouseView, entity: string, zone: boolean): string[] | undefined {
   const children = ctx.attr(entity, zone ? 'persons' : 'entity_id');
   return Array.isArray(children) ? children.map(String) : undefined;

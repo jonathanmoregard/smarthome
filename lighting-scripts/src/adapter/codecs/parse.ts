@@ -1,19 +1,12 @@
 /**
- * Boundary parsers that mirror Home Assistant's Jinja semantics exactly.
+ * Boundary parsers that mirror Home Assistant's Jinja semantics exactly. Each
+ * names the Jinja expression it reproduces; `docs/jinja-coercion-table.md` and
+ * `tests/runtime/parse.test.ts` hold the measured behaviour.
  *
- * Every function here names the Jinja expression it reproduces. The semantics
- * were measured against this repository's own Home Assistant 2026.7.4 /
- * Jinja 3.1.6 closure, not inferred; see `docs/jinja-coercion-table.md` for the
- * generated table and `tests/runtime/parse.test.ts` for the measured rows
- * encoded as assertions.
- *
- * The reason this module exists: **JavaScript's implicit coercion is not
- * equivalent to Jinja's, and where they differ Jinja is usually stricter.**
- * `"80" + 120` is a TypeError in Jinja and the string `"80120"` in JavaScript;
- * `missing + 1` raises `UndefinedError` in Jinja and yields `NaN` in
- * JavaScript. Casting an untrusted value to `number` and letting arithmetic
- * coerce therefore produces results the oracle would never produce. Parse at
- * the boundary with these functions instead of asserting a type.
+ * JavaScript's implicit coercion is not Jinja's, and Jinja is usually stricter:
+ * `"80" + 120` is a TypeError in Jinja and `"80120"` in JavaScript, and
+ * `missing + 1` raises in Jinja but is `NaN` in JavaScript. Parse at the
+ * boundary with these functions instead of asserting a type.
  */
 import type { JsonObject, JsonValue } from '../ha-client.ts';
 
@@ -26,14 +19,9 @@ export class ParseError extends Error {
 }
 
 /**
- * The lenient mapping read: a non-mapping becomes `{}` rather than raising.
- *
- * This is deliberately *not* a parser — it discards the distinction between
- * "absent" and "present but wrong", which is why its presence in domain logic
- * is the signal that the data was never parsed. Prefer {@link requireObject},
- * which names the context and raises as the oracle does. `object` exists for
- * the captured sites that genuinely spell `.get(key, {})`, and the `json-edges`
- * guard counts every remaining call so they cannot multiply.
+ * The lenient mapping read: a non-mapping becomes `{}`. Not a parser: it loses
+ * absent versus present-but-wrong, so prefer {@link requireObject}. It is for
+ * the captured sites that spell `.get(key, {})`.
  */
 export function object(value: unknown): JsonObject { return isObject(value) ? value : {}; }
 
@@ -43,15 +31,7 @@ const PYTHON_FLOAT = new RegExp(String.raw`^[+-]?(?:(?:\d(?:_?\d)*)?\.?(?:\d(?:_
 /** Python `int(str, 10)` grammar: digits only, so `"1e3"` and `"0x10"` fail here. */
 const PYTHON_INT = /^[+-]?\d(?:_?\d)*$/;
 
-/**
- * Is this value a JSON mapping? Arrays and `null` are not, which is the
- * distinction Jinja draws too.
- *
- * Lives here rather than in `domain/scale.ts`, where it used to: its signature
- * names `JsonObject`, so it is a parse-layer tool by the definition this
- * mission works to. The domain reads parsed types and has no business asking
- * whether something is a mapping.
- */
+/** Is this value a JSON mapping? Arrays and `null` are not, as in Jinja. */
 export function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -60,7 +40,7 @@ export function isObject(value: unknown): value is JsonObject {
  * `{{ value | int(fallback) }}`
  *
  * Jinja tries `int(value)` and then `int(float(value))`, falling back when both
- * raise. Consequences worth knowing, all measured:
+ * raise. So:
  * - never returns `NaN` or `±Infinity` — `"inf" | int` is the fallback
  * - `"1e3" | int` is `1000` (via the float path), so `parseInt` is wrong here
  * - `"0x10" | int` is the fallback, while JavaScript's `Number("0x10")` is `16`
@@ -89,11 +69,9 @@ function pythonFloat(text: string): number | undefined {
 /**
  * `{{ value | float(fallback) }}`
  *
- * Jinja calls `float(value)` and falls back only on `TypeError`/`ValueError`.
- * Unlike {@link jinjaInt} this **can** return `±Infinity` or `NaN`, because
- * `float("inf")` and `float("nan")` succeed in Python. That difference is the
- * reason `frames.ts` and `native-controls.ts` historically disagreed about
- * `number("Infinity")`: each matched a different Jinja filter.
+ * Python's `float(value)`, falling back only on `TypeError`/`ValueError`.
+ * Unlike {@link jinjaInt} it can return `±Infinity` or `NaN`, because
+ * `float("inf")` and `float("nan")` succeed in Python.
  */
 export function jinjaFloat(value: JsonValue | undefined, fallback = 0): number {
   if (typeof value === 'number') return value;
@@ -104,16 +82,10 @@ export function jinjaFloat(value: JsonValue | undefined, fallback = 0): number {
 }
 
 /**
- * `{{ value | string }}`
- *
- * Python's `str()`, so `none` renders as `"None"` and booleans as
- * `"True"`/`"False"` — not JavaScript's `"null"`/`"true"`/`"false"`.
- *
- * Two limits, deliberately not faked: Python's float repr keeps the decimal
- * point (`str(5.0)` is `"5.0"`, JavaScript's `String(5.0)` is `"5"`), and
- * Python container repr uses single quotes. This function is for scalars whose
- * integer-ness is not in question; render containers through a `tojson`
- * equivalent rather than relying on it.
+ * `{{ value | string }}`: Python's `str()`, so `none` is `"None"` and booleans
+ * `"True"`/`"False"`. For scalars only: Python's float repr keeps the decimal
+ * point (`str(5.0)` is `"5.0"`) and its containers use single quotes, and
+ * neither is reproduced.
  */
 export function jinjaString(value: JsonValue | undefined): string {
   if (value === null || value === undefined) return 'None';
@@ -133,15 +105,9 @@ export function jinjaOr(value: JsonValue | undefined, fallback: JsonValue): Json
 }
 
 /**
- * `{{ true if value else false }}` — Python truthiness.
- *
- * Diverges from JavaScript in three ways that matter:
- * - `[]` and `{}` are **falsy** in Python, truthy in JavaScript
- * - `NaN` is **truthy** in Python (`bool(float("nan"))` is `True`), falsy in JS
- * - `" "` is truthy in both, but `""` is falsy in both
- *
- * So `if (someArray)` and `if (someObject)` in TypeScript do not reproduce a
- * Jinja `{% if %}` on the same value. Use this instead.
+ * `{{ true if value else false }}`: Python truthiness. Unlike JavaScript, `[]`
+ * and `{}` are falsy and `NaN` is truthy, so `if (someArray)` does not
+ * reproduce a Jinja `{% if %}`.
  */
 export function jinjaTruthy(value: JsonValue | undefined): boolean {
   if (value === null || value === undefined) return false;
@@ -175,18 +141,8 @@ export function describe(value: JsonValue | undefined): string {
 }
 
 /**
- * {@link parseFinite}, but additionally treating a boolean as `1`/`0`.
- *
- * In Python `bool` is a subclass of `int`, so `float(True)` is `1.0` and a
- * boolean is genuinely a number there. This is deliberately **not** folded
- * into `parseFinite`: a brightness of `true` is nonsense, and the default
- * should be to reject it.
- *
- * It exists because one oracle-backed behaviour depends on it — `effects_set`
- * with `value: true` is accepted as brightness `1` — and that case is covered
- * by a parity test. Keeping the quirk in a separately named function confines
- * it to the one site that needs it instead of weakening every numeric parse,
- * and makes it searchable when that behaviour is reconsidered.
+ * {@link parseFinite}, but a boolean is `1`/`0`, as Python's `float(True)` is.
+ * Kept apart so that every other numeric parse still rejects a boolean.
  */
 export function parsePythonNumeric(value: JsonValue | undefined): number | undefined {
   if (typeof value === 'boolean') return value ? 1 : 0;
@@ -194,13 +150,9 @@ export function parsePythonNumeric(value: JsonValue | undefined): number | undef
 }
 
 /**
- * The non-throwing half of {@link requireFinite}, for validations that collect
- * error messages rather than raising.
- *
- * Numeric strings go through Python's float grammar, not JavaScript's: this
- * matters because `Number('0x10')` is `16` while `float('0x10')` raises, and
- * `'inf'`/`'nan'` parse in Python but are not finite. Keeping one grammar in
- * one place is the reason this is exported rather than reimplemented per site.
+ * The non-throwing half of {@link requireFinite}. Numeric strings follow
+ * Python's float grammar, not JavaScript's: `Number('0x10')` is `16` while
+ * `float('0x10')` raises, and `'inf'`/`'nan'` parse in Python but are not finite.
  */
 export function parseFinite(value: JsonValue | undefined): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -209,35 +161,20 @@ export function parseFinite(value: JsonValue | undefined): number | undefined {
   return parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined;
 }
 
-/**
- * Explicit optional number. Absent **or** `null` yields `undefined`, because
- * `null` is how Home Assistant spells "this attribute has no value"; a present
- * value must parse. Stating that here is the point — it replaces a `??` or a
- * `-1`/`0` sentinel whose meaning lived only in the reader's head.
- */
+/** Absent or `null`, Home Assistant's "no value", is `undefined`; a present value must parse. */
 export function optionalFinite(value: JsonValue | undefined, context = 'value'): number | undefined {
   return value === undefined || value === null ? undefined : requireFinite(value, context);
 }
 
 /**
- * `{{ container.key }}` used in an arithmetic or comparison position.
- *
- * Jinja raises `UndefinedError: 'dict object' has no attribute 'key'` as soon
- * as a missing key is used; JavaScript yields `undefined` and then silently
- * produces `NaN`. These `require*` helpers fail loudly so a malformed snapshot
- * surfaces as an error instead of a wrong brightness. Use the `jinja*`
- * coercions above wherever the original template applied an explicit filter or
- * `| default(...)`, and these where it did not.
- */
-/**
  * A finite number, accepting the numeric strings Home Assistant sends for
- * values that originate in a template or an `input_text`.
+ * values from a template or an `input_text`. No fallback, unlike
+ * {@link jinjaFloat}: anything else raises, so a malformed snapshot is an error
+ * instead of a wrong brightness. Non-finite raises too, though `float("inf")`
+ * succeeds in Python: no lighting quantity is infinite.
  *
- * Unlike {@link jinjaFloat} there is no fallback: an un-parseable string, a
- * non-finite value, a container, `null` or `undefined` all raise. The parity
- * probe measured zero gate dependence on any of those lenient paths, so the
- * fallback only ever hid a malformed value. Non-finite is rejected even though
- * `float("inf")` succeeds in Python, because no lighting quantity is infinite.
+ * Use the `jinja*` coercions where the original template applied a filter or
+ * `| default(...)`, and the `require*` helpers where it did not.
  */
 export function requireFinite(value: JsonValue | undefined, context = 'value'): number {
   const parsed = parseFinite(value);
@@ -245,7 +182,6 @@ export function requireFinite(value: JsonValue | undefined, context = 'value'): 
   return parsed;
 }
 
-/** Explicit optional boolean; absent or `null` yields `undefined`. */
 export function optionalBoolean(value: JsonValue | undefined, context = 'value'): boolean | undefined {
   return value === undefined || value === null ? undefined : requireBoolean(value, context);
 }
@@ -280,7 +216,6 @@ export function requireArray(container: JsonObject, key: string, context = 'valu
   return value;
 }
 
-/** A bounded, non-throwing number in the inclusive range, else a ParseError. */
 export function requireRange(container: JsonObject, key: string, low: number, high: number, context = 'value'): number {
   const value = requireNumber(container, key, context);
   if (value < low || value > high) {
@@ -297,14 +232,7 @@ export function requireNumber(container: JsonObject, key: string, context = 'val
   return value;
 }
 
-/**
- * A parse deferred to its first read, then remembered.
- *
- * This is how a handler parses its whole argument document up front without
- * moving a raise: a field the captured source reads only on some path, or only
- * after an observable call, is a thunk here and the domain calls it exactly
- * where the inline read sat. The first call's raise (or value) is the read.
- */
+/** A parse deferred to its first read, then remembered, raise included. */
 export function lazy<T>(parse: () => T): () => T {
   let parsed = false;
   let value: T;
@@ -325,9 +253,9 @@ export function haBoolean(value: JsonValue | undefined, context: string): boolea
 }
 
 /**
- * Home Assistant's custom `| bool` filter, measured from the pinned oracle,
- * as a lenient read: what the filter accepts is its boolean, and what it
- * rejects (where the filter raises) is none. Never raises.
+ * Home Assistant's custom `| bool` filter as a lenient read: what the filter
+ * accepts is its boolean, and what it rejects (where the filter raises) is
+ * none. Never raises.
  */
 export function haBooleanOf(value: JsonValue | undefined): boolean | undefined {
   if (typeof value === 'boolean') return value;

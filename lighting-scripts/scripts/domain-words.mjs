@@ -1,48 +1,10 @@
-// Guard: the words spec v3 wants gone from the domain, counted over src/domain.
-//
-// Spec v3 rule 0.1: the domain holds state types, pure updates and derivations;
-// no plans, generators, effects, Home Assistant names or carried documents.
-// Rule 0.3: ids and closed sets are built once in the adapter's codecs, ranges once in
-// src/domain/types/range.ts, so the domain never re-checks, defaults or casts. Each column below counts one sign
-// that a file is not there yet. Ceilings live in `domain-words.ceilings.json`
-// and ratchet DOWN only. Each count must equal its ceiling: a rise fails, and
-// so does a fall until the ceiling is lowered to the new count. A ceiling is a
-// house-wide total, so slack left by a fall would absorb a later rise in
-// another file. Raising a ceiling is the regression this guard exists to
-// catch; argue any raise in the commit message.
-//
-// Columns are read with the TypeScript compiler API (comments are never code),
-// except `haNames`, which is a text match over each string or template literal.
-// - generators: `function*`.
-// - yields: `yield` and `yield*`.
-// - planTypes: a `Plan<...>` type reference.
-// - effectKinds: an object literal's `kind:` set to an effect kind
-//   ('service', 'event', 'script', 'state', 'schedule'), except a `kind:
-//   'schedule'` literal typed by a domain type that declares that `kind` (a
-//   part handed back to the schedule).
-// - haNames: a literal holding a Home Assistant name: `<ha domain>.<object>`
-//   (or the bare `<ha domain>.` a template builds on), a helper domain on its
-//   own (`input_number`), or a script or event name (`ls_...`, `effects_...`).
-//   Import paths are not literals here.
-// - viewReads: a property read on a `HouseView`, whatever the variable is called:
-//   `view.x`, `view['x']`, and each name destructured from one (`const { x } = view`,
-//   or a destructured HouseView parameter).
-// - carriedTypes: a type reference to a carried document type
-//   (`Verbatim`, `OpaqueMap`, `StoredFact`, `StoredValue`, `Assembled`, `AssembledMap`),
-//   directly or through a project type alias that renames or contains one.
-// - casts: `x as T` or `<T>x`; `as const` is not a cast. The minting sites are not counted: the `...OrThrow`
-//   constructors in src/domain/types/range.ts and `entriesOf` in src/domain/types/ids.ts, the one place each type
-//   is made (`tests/runtime/domain-type-casts.test.ts` holds every cast to a domain type to those files).
-// - nonNull: postfix `!`.
-// - nullish: `??` and `??=`.
-// - typeofs: a runtime `typeof x` test; `typeof x` in a type is not one.
-// - literalIncludes: `.includes(` on an array literal, or on a const bound to one.
-// - brandConstructors: a call to a function declared in src/adapter/codecs/ids.ts (the id
-//   constructors and the codecs' range wrappers), or a cast to a type that
-//   holds one declared under src/domain/types (a brand or a range), as the
-//   checker resolves it, so a local alias is seen through. A minting site's
-//   cast is not counted (see casts), and a call to an `...OrThrow` constructor
-//   is not either, since the domain may build a range value that way.
+// Guard: counts, over src/domain, signs that a file still holds plans,
+// generators, effects, Home Assistant names or carried documents, or re-checks,
+// defaults or casts what the codecs and src/domain/types/range.ts already built.
+// Each total must equal its ceiling in `domain-words.ceilings.json`: ceilings
+// are house-wide, so slack from a fall in one file would absorb a rise in another.
+// Columns are read with the TypeScript compiler API, except `haNames`, a text
+// match over string and template literals (import paths excluded).
 //
 // Usage: node scripts/domain-words.mjs [--root <dir>] [--ceilings <file>] [--files] [--json]
 // `--files` adds the per-file table; `--json` prints `{ totals, files }` instead of tables.
@@ -146,12 +108,9 @@ const unwrap = node => {
 const isAsConst = node => ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName) && node.type.typeName.text === 'const';
 
 /**
- * Does this type reference name a carried document type? Directly, or through
- * a type alias the checker resolves it to, followed through the syntax that
- * only renames or contains (another reference and its type arguments, a
- * union, an intersection, an array, a tuple, parentheses, `readonly`). A
- * named object type is not carried, though a field of it may be: that field
- * is counted where it is written.
+ * Does this type reference name a carried document type, directly or through an
+ * alias that only renames or contains one? A field of a named object type is
+ * counted where it is written, not here.
  */
 function namesCarriedType(reference, seen = new Set()) {
   const typeName = ts.isIdentifier(reference.typeName) ? reference.typeName.text : reference.typeName.right.text;
@@ -175,16 +134,12 @@ function carriedWithin(node, seen) {
   return false;
 }
 
-/** A symbol's declarations; none for no symbol. */
 const declarationsOf = symbol => symbol === undefined || symbol.declarations === undefined ? [] : symbol.declarations;
 const declaredInDomainTypes = symbol => declarationsOf(symbol).some(declaration => inDomainTypes(declaration.getSourceFile().fileName));
 
 /**
- * Is this `kind:` the kind of a domain value? It is when the object literal's
- * contextual type gives `kind` a declaration and every declaration is in
- * src/domain. Asked only of `kind: 'schedule'`: a brightness part handed back
- * to the schedule is not an effect. An untyped literal, or one typed by an
- * effect declared outside the domain, still counts.
+ * Is this `kind:` a domain value's kind: does its contextual type declare
+ * `kind` only in src/domain? An untyped literal still counts as an effect.
  */
 function kindOfDomainType(kind) {
   const contextual = checker.getContextualType(kind.parent);
@@ -206,7 +161,6 @@ function boundToArrayLiteral(identifier) {
     && (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0
     && declaration.initializer !== undefined && ts.isArrayLiteralExpression(unwrap(declaration.initializer));
 }
-/** Is the node inside a minting function? */
 function minting(node) {
   const mints = MINTING[resolve(node.getSourceFile().fileName)];
   if (mints === undefined) return false;
@@ -223,8 +177,7 @@ function literalText(node) {
 
 /**
  * Does the type, as the checker resolves it, hold a type declared under
- * src/domain/types? Resolved, not read off the written name, so a local alias
- * (`type R = RoomId; x as R`) is seen through. The same walk as
+ * src/domain/types? Resolved, so a local alias is seen through. Same walk as
  * `tests/runtime/domain-type-casts.test.ts`.
  */
 function holdsDomainType(type, seen) {

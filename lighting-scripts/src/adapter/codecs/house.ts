@@ -19,7 +19,6 @@ export type HouseView = {
   rooms: Rooms;
   labels?: Record<string, string[]>;
   devices?: Record<string, string[]>;
-  /** Each floor's areas, as the area registry places them. */
   floors?: Record<string, string[]>;
   entitySources?: Record<string, string>;
   /** The house's timezone; none when Home Assistant gave none, which the config codec reads as its default. */
@@ -28,8 +27,8 @@ export type HouseView = {
   now: string;
   catalog: Catalog;
   /**
-   * When each bulb's own Zigbee2MQTT topic last carried a message, by our clock: the answer to a send, which its
-   * report, maybe a cache, cannot be (`unheard`, reconcile.ts). A bulb not heard this run has none.
+   * When each bulb's Zigbee2MQTT topic last carried a message, by our clock: proof the bulb answered a send, which its
+   * reported state, maybe a cache, is not. A bulb not heard this run has none.
    */
   heard?: Readonly<Record<BulbId, Instant>>;
   /** An entity's state text; `unknown` for an entity Home Assistant does not have. */
@@ -37,7 +36,6 @@ export type HouseView = {
   attr(entity: string, key: string): JsonValue | undefined;
 };
 
-/** The house with `state` for its states. */
 export function withStates(house: HouseView, state: Record<string, EntityState>): HouseView {
   return { ...house, state, get: entity => state[entity]?.state ?? 'unknown', attr: (entity, key) => state[entity]?.attributes[key] };
 }
@@ -48,7 +46,6 @@ export type HouseMirror = {
   areas: Record<string, string>;
   labels?: Record<string, string[]>;
   devices?: Record<string, string[]>;
-  /** Each floor's areas, as the area registry places them. */
   floors?: Record<string, string[]>;
   entitySources?: Record<string, string>;
   timezone?: string;
@@ -74,7 +71,6 @@ export function mergedRead(current: HouseMirror, read: HouseMirror, startedAt: I
   return { ...read, state };
 }
 
-/** The mirror of a whole read: the states, each entity's room, its labels, each device's entities, each floor's areas and the timezone. */
 export function houseMirrorOf(read: HouseRead): HouseMirror {
   const areaOf: Record<string, string> = {}, deviceEntities: Record<string, string[]> = {}, labelled: Record<string, string[]> = {};
   const floors: Record<string, string[]> = {};
@@ -99,7 +95,6 @@ export function houseMirrorOf(read: HouseRead): HouseMirror {
   };
 }
 
-/** The house a turn reads: the mirror, its rooms parsed, the catalog and the turn's clock as ISO text. */
 export function houseView(mirror: HouseMirror, now: Instant, catalog: Catalog, heard: Readonly<Record<BulbId, Instant>> = {}): HouseView {
   const state = mirror.state;
   return {
@@ -110,7 +105,6 @@ export function houseView(mirror: HouseMirror, now: Instant, catalog: Catalog, h
   };
 }
 
-/** An instant as Home Assistant's ISO time text, to the millisecond. */
 function isoText(at: Instant): string {
   return new Date(at * 1000).toISOString();
 }
@@ -145,7 +139,6 @@ export function afterOutput(states: Readonly<Record<string, EntityState>>, outpu
     last_changed: previous?.state === left.state ? previous.last_changed ?? now : now } };
 }
 
-/** Home Assistant's events the host subscribes to, by the names Home Assistant gives them. */
 export const HA_EVENTS = {
   /** Home Assistant itself started again: the house is read afresh and reconciled. */
   started: 'homeassistant_started',
@@ -156,7 +149,6 @@ export const HA_EVENTS = {
   registries: ['entity_registry_updated', 'device_registry_updated', 'area_registry_updated', 'label_registry_updated'],
 } as const;
 
-/** The states with `entity` set to `state`, or removed when it has none. */
 export function withState(states: Readonly<Record<string, EntityState>>, entity: string, state: EntityState | undefined): Record<string, EntityState> {
   const next = { ...states };
   if (state === undefined) delete next[entity]; else next[entity] = state;

@@ -1,5 +1,5 @@
-// Shared by the compiler-API guards (`domain-types.mjs`, `domain-words.mjs`):
-// command-line options and one TypeScript program over a project root.
+// Shared by the compiler-API guards: command-line options and one TypeScript
+// program over a project root.
 import { existsSync, readdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';

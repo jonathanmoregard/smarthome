@@ -1,22 +1,16 @@
 /**
- * The overrides sensor codec: `sensor.ls_overrides`'s attributes read into
- * the overlays, the mode overlay and the saved switch ranges, and the Model's
- * state written back into them.
- *
- * Reading follows today's readers (`ls_base`, `effects_resolve`,
- * `ls_remote_plan`, `ls_switch_plan`). Everything stored here is set by
- * people at run time, so garbage recovers to a named default and never raises
- * (2026-11-21).
+ * `sensor.ls_overrides`'s attributes read into the overlays, the mode overlay
+ * and the saved switch ranges, and the Model's state written back into them.
+ * Reading follows the scripts' readers (`ls_base`, `effects_resolve`,
+ * `ls_remote_plan`, `ls_switch_plan`). People set everything stored here at run
+ * time, so garbage recovers to a named default and never raises.
  *
  * Writing must keep the old scripts working in the rooms they still drive
- * (`docs/sensor-fields.md` is the checklist). So it changes only what the
- * Model changed: an entry or attribute whose stored form reads back as what
- * the Model holds keeps its stored bytes; a changed one keeps every stored
- * field the Model does not own (`who`, `via`, `created`, an effect's
- * `instance`, the remote's schedule cache, old fields) and sets the ones it
- * does; a new one is written as today's writer of its kind writes it. Entries
- * of rooms that are not live, entries of no known shape and attributes the
- * Model does not own are copied as found.
+ * (`docs/sensor-fields.md` is the checklist), so it changes only what the Model
+ * changed: an unchanged entry keeps its bytes, a changed one keeps every stored
+ * field the Model does not own, and a new one is written as the scripts write
+ * its kind. Entries of rooms not live, entries of no known shape and attributes
+ * the Model does not own are copied as found.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Config } from '../../domain/config.ts';
@@ -51,35 +45,32 @@ import type { AllOff } from '../../domain/plant-lights.ts';
 import type { ModeOverlay } from '../../domain/mode.ts';
 import type { Overlays } from '../../domain/overlay-resets.ts';
 
-/** What the overrides sensor holds of the Model. */
 export type OverridesState = Pick<Model, 'overlays' | 'modeOverlay' | 'switchRanges' | 'rangeDefaults' | 'plantOverrides'>;
 
-/** A `when` that is not a date, today's `as_timestamp(when, 0)`: the next overlay reset ends the overlay. */
+/** A `when` that is not a date (`as_timestamp(when, 0)`): the next overlay reset ends the overlay. */
 export const EPOCH: Instant = toInstant(0);
 
 
-/** The range defaults when none are saved, or a saved one is out of order: today's built-in `{bright: [90, 100], cosy: [30, 60]}`. */
+/** The range defaults when none are saved, or a saved one is out of order: the scripts' built-in. */
 export const BUILT_IN_RANGE_DEFAULTS: RangeDefaults = { bright: toPercentRange(90, 100), cosy: toPercentRange(30, 60) };
 
-/** An adjustment's anchor when the saved one is none of the three: today's reader treats any other as `current`. */
+/** An adjustment's anchor when the saved one is none of the three, as the scripts' reader treats it. */
 const DEFAULT_ANCHOR: RemoteAdjustment['from'] = 'current';
 
-/** The effect names a stored effect claim carries. A schedule part has no stored name today; this one reads back as it. */
+/** The effect names a stored effect claim carries. A schedule part has no stored name in the scripts; this one reads back as it. */
 const EFFECT_NAMES: Record<EffectOverlay['kind'], string> = { candle: 'Candle', normal: 'Normal light', schedule: 'schedule' };
 
-/** How far a stored effect claim's `underlying` is followed through other effects: today's resolver's eight links. */
+/** How far a stored effect claim's `underlying` is followed through other effects, as the scripts' resolver follows it. */
 const UNDERLYING_DEPTH = 8;
 
 /** The fields a remote value keeps its current preset in; a changed preset clears them before writing its own. */
 const PRESET_FIELDS = ['selection', 'period', 'period_updated', 'selection_updated', 'selection_input', 'selection_instance', 'legacy_channels'];
 
-/** The preset choices a remote remembers a context for, each under its selection's name. */
 const PRESET_CHOICES: readonly PresetChoice[] = ['day', 'cosy', 'candle'];
 
 /**
- * The overlays, the mode overlay and the saved ranges the sensor holds. A
- * remote's overlay saved under a source no remote of the catalog has takes no
- * part, and stays in the sensor as found.
+ * A remote's overlay saved under a source no remote of the catalog has takes
+ * no part, and stays in the sensor as found.
  */
 export function decodeOverrides(attributes: JsonObject | undefined, keys: StoreKeys): OverridesState {
   const stored = attributes === undefined ? {} : attributes;
@@ -104,13 +95,11 @@ export function decodeOverrides(attributes: JsonObject | undefined, keys: StoreK
 }
 
 /**
- * The sensor's attributes with this state written in. Stored overlays of rooms
- * the share does not drive, those of no known shape and every attribute the
- * Model does not own come from `found` unchanged; the config says which room
- * each lamp and switch is in. A house-wide overlay (a block over the house,
- * the mode overlay, a lamp in no room) is the Model's to write only with the
- * whole house: while some room is the old scripts', they commit those (the
- * rollout's one writer per part).
+ * The sensor's attributes with this state written in; the config says which
+ * room each lamp and switch is in. A house-wide overlay (a block over the
+ * house, the mode overlay, a lamp in no room) is the Model's to write only with
+ * the whole house: while some room is the old scripts', they commit those, so
+ * each part has one writer.
  */
 export function encodeOverrides(state: OverridesState, found: JsonObject, share: Share, config: Config,
   keys: StoreKeys): JsonObject {
@@ -133,7 +122,6 @@ export function encodeOverrides(state: OverridesState, found: JsonObject, share:
   return written;
 }
 
-/** A mapping attribute read entry by entry; a non-mapping has none, an entry its decoder refuses is dropped. */
 function decodeKeyed<K extends string, V>(raw: JsonValue | undefined, key: (text: string) => K,
   decode: (entry: JsonValue) => V | undefined): [K, V][] {
   return isObject(raw) ? Object.entries(raw).flatMap(([text, entry]) => {
@@ -158,11 +146,7 @@ function decodeSwitchOverlay(raw: JsonValue): SwitchOverlay | undefined {
   return (power === 'on' || power === 'off') && stamp !== undefined ? { power, since: toInstant(stamp) } : undefined;
 }
 
-/**
- * A switch's saved range rule: `bright` or `cosy`, or `custom` with bounds that
- * pass today's check (`is number`, which admits booleans as 0 and 1, then an
- * ordered pair inside 0..100). Any other rule gives the switch none.
- */
+/** A switch's saved range rule: `bright`, `cosy`, or `custom` with bounds that pass the scripts' check; else none. */
 function decodeRangeRule(raw: JsonValue): RangeRule | undefined {
   if (!isObject(raw)) return undefined;
   const profile = raw['profile'];
@@ -172,13 +156,13 @@ function decodeRangeRule(raw: JsonValue): RangeRule | undefined {
   return range === undefined ? undefined : { kind: 'custom', range };
 }
 
-/** Today's `is number`, which admits booleans as 0 and 1; anything else is not a number. */
+/** Jinja's `is number`, which admits booleans as 0 and 1; anything else is not a number. */
 function jinjaNumber(value: JsonValue | undefined): number | undefined {
   if (typeof value === 'boolean') return value ? 1 : 0;
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** The house's range defaults (today's `range_defaults or built-in`); each one out of order is its built-in. */
+/** The house's range defaults (`range_defaults or built-in`); each one out of order is its built-in. */
 function decodeRangeDefaults(raw: JsonValue | undefined): RangeDefaults {
   const saved = raw !== undefined && jinjaTruthy(raw) && isObject(raw) ? raw : {};
   const pair = (profile: 'bright' | 'cosy'): PercentRange => {
@@ -189,7 +173,7 @@ function decodeRangeDefaults(raw: JsonValue | undefined): RangeDefaults {
   return { bright: pair('bright'), cosy: pair('cosy') };
 }
 
-/** The all-off hold of `plant_all_off`, written by this port only; no `held` key, or one without a date `when`, is none. */
+/** The all-off hold of `plant_all_off`, written by this port only. */
 function decodeAllOff(raw: JsonValue | undefined): AllOff | undefined {
   return isObject(raw) && raw[ALL_OFF_KEY] !== undefined ? decodeHeld(raw[ALL_OFF_KEY]) : undefined;
 }
@@ -288,7 +272,6 @@ function storedRangeDefaults(defaults: RangeDefaults): JsonObject {
   return { bright: [defaults.bright.low, defaults.bright.high], cosy: [defaults.cosy.low, defaults.cosy.high] };
 }
 
-/** How a channel's stored values read as its part. */
 type ClaimReader<P> = {
   /** A stored value as the fixed part; a value the channel cannot hold hands it back to the schedule. */
   fixed(value: JsonValue | undefined, at: Instant): P;
@@ -304,12 +287,10 @@ function underlyingPart<P>(underlying: JsonValue | undefined, reader: ClaimReade
   return reader.fixed(carried['value'], toInstant(carried['updated']));
 }
 
-/** A stored overlay entry of a known shape, read into the overlay it is. */
 type StoredOverlay =
   | { kind: 'block'; scope: RoomOrHouse; overlay: BlockOverlay }
   /** `name`: the catalog's mode, which the key and the record's target name. */
   | { kind: 'mode'; name: ModeName; overlay: Extract<ModeOverlay, { active: true }> }
-  /** `source`: what the overlay's key names. */
   | { kind: 'remote'; overlay: RemoteOverlay; source: RemoteSource }
   | { kind: 'lamp'; overlay: LampOverlay };
 
@@ -333,7 +314,6 @@ const COLOUR: ClaimReader<ColourOverlay> = {
   intensity: () => undefined,
 };
 
-/** The stored entries of a known shape, in stored order; an `overrides` that is not a mapping holds none. */
 function decodeEntries(overrides: JsonValue | undefined, keys: StoreKeys): StoredOverlay[] {
   return isObject(overrides) ? Object.entries(overrides).flatMap(([key, raw]) => {
     const entry = decodeEntry(key, raw, keys);
@@ -373,13 +353,12 @@ function decodeBlock(scope: string, raw: JsonObject): StoredOverlay | undefined 
   return { kind: 'block', scope: scope === 'house' ? 'house' : toRoomId(scope), overlay: { block, since: savedWhen(raw['when']) } };
 }
 
-/** A remote's input for its room: kind `input`, scope `room`, its room as `target`. */
 function decodeRemote(remote: RemoteId, source: RemoteSource, raw: JsonObject): StoredOverlay | undefined {
   const value = raw['value'], target = raw['target'];
   if (raw['kind'] !== 'input' || raw['scope'] !== 'room' || typeof target !== 'string' || target === '' || !isObject(value)) return undefined;
   const since = savedWhen(raw['when']);
   const range = value['step_range'], stored = value['adjustment'], chosen = value['selection'];
-  // An effect chosen over an old channels record (`legacy_channels`) claims nothing in today's resolver: not the
+  // An effect chosen over an old channels record (`legacy_channels`) claims nothing in the scripts' resolver: not the
   // effect, not its input, and not an adjustment equal to that input.
   const overOldRecord = isObject(value['legacy_channels']) && chosen !== undefined && chosen !== null && chosen !== 'day' && chosen !== 'cosy';
   return {
@@ -400,9 +379,8 @@ function decodeRemote(remote: RemoteId, source: RemoteSource, raw: JsonObject): 
 }
 
 /**
- * A person's or a dashboard control's light on a lamp or a room: kind
- * `channels`, scope `lamp` or `room` with its target, each channel a part.
- * A native key must name the scope and target its entry holds.
+ * A person's or a dashboard control's light on a lamp or a room. A native key
+ * must name the scope and target its entry holds.
  */
 function decodeLamp(keyed: LampOverlay['over'] | undefined, from: LampOverlay['from'], raw: JsonObject): StoredOverlay | undefined {
   const value = raw['value'], target = raw['target'], scope = raw['scope'];
@@ -413,7 +391,7 @@ function decodeLamp(keyed: LampOverlay['over'] | undefined, from: LampOverlay['f
   const since = savedWhen(raw['when']);
   const channels = value['channels'];
   // A person's or a control's off claims no channel. A stored `power` that is anything else is garbage, and so is
-  // an off whose record claims channels again (today's ls_commit merges a light over it, keeping `power`): either
+  // an off whose record claims channels again (`ls_commit` merges a light over it, keeping `power`): either
   // record reads as its channels.
   if (value['power'] === 'off' && Object.keys(channels).length === 0) return { kind: 'lamp', overlay: { kind: 'off', over, from, since } };
   const brightness = channelPart('brightness', channels, since, BRIGHTNESS), colour = channelPart('color', channels, since, COLOUR);
@@ -451,8 +429,8 @@ function entryIsLive(entry: StoredOverlay, liveRoom: (room: RoomId | undefined) 
 
 /**
  * One entry written: over the stored entry when there was one of the same
- * kind, setting only the fields that changed; otherwise as today's writer of
- * its kind writes it, through `ls_commit` (`when`, `created`, `who` none, its `via`).
+ * kind, setting only the fields that changed; otherwise as the scripts write
+ * its kind, through `ls_commit` (`when`, `created`, `who` none, its `via`).
  */
 function encodeEntry(entry: StoredOverlay, before: StoredOverlay | undefined, raw: JsonValue | undefined): JsonObject {
   const found = isObject(raw) ? raw : undefined;
@@ -489,7 +467,6 @@ function encodeEntry(entry: StoredOverlay, before: StoredOverlay | undefined, ra
   }
 }
 
-/** The key an overlay is stored under. */
 function entryKey(entry: StoredOverlay): OverlayKey {
   switch (entry.kind) {
     case 'mode': return { kind: 'mode', name: entry.name };
@@ -502,21 +479,20 @@ function entryKey(entry: StoredOverlay): OverlayKey {
   }
 }
 
-/** Today's `as_timestamp(when, 0)`: date text is its instant; anything else, numbers included, is the epoch. */
+/** Jinja's `as_timestamp(when, 0)`: date text is its instant; anything else, numbers included, is the epoch. */
 function savedWhen(value: JsonValue | undefined): Instant {
   const seconds = typeof value === 'string' ? dateSeconds(value) : undefined;
   return seconds === undefined ? EPOCH : toInstant(seconds);
 }
 
-/** A native control's key names a lamp, or `room:<room>`. */
 function nativeOver(base: string): LampOverlay['over'] {
   return base.startsWith('room:') ? { kind: 'room', room: toRoomId(base.slice('room:'.length)) } : { kind: 'lamp', lamp: toLampId(base) };
 }
 
 /**
- * A remote's brighter and dimmer presses: steps -40..40 and both bounds an
- * ordered pair inside -20..20, as the resolver accepts them; none otherwise.
- * An `updated` the adjustment does not hold is the entry's `when`, as today.
+ * A remote's brighter and dimmer presses, within the bounds the resolver
+ * accepts; none otherwise. An `updated` the adjustment does not hold is the
+ * entry's `when`.
  */
 function decodeAdjustment(stored: JsonObject, when: Instant, period: JsonValue | undefined): RemoteAdjustment | undefined {
   const count = (key: string) => {
@@ -538,7 +514,7 @@ function decodeAdjustment(stored: JsonObject, when: Instant, period: JsonValue |
   };
 }
 
-/** A stored stamp in seconds: absent is the entry's `when`, as today's readers default it; one that is not a number is the epoch. */
+/** A stored stamp in seconds: absent is the entry's `when`, as the scripts' readers default it; one that is not a number is the epoch. */
 function savedStamp(value: JsonValue | undefined, when: Instant): Instant {
   if (value === undefined) return when;
   return typeof value === 'number' && Number.isFinite(value) ? toInstant(value) : EPOCH;
@@ -574,25 +550,22 @@ function decodeRemembered(contexts: JsonValue | undefined, when: Instant): Remot
   return remembered;
 }
 
-/** The name a preset's context is saved under: the selection's own text. */
 function contextName(choice: PresetChoice): string {
   return choice === 'candle' ? 'Candle' : choice;
 }
 
-/** A channel the entry claims; one it does not claim sets nothing. */
 function channelPart<P>(channel: Channel, channels: JsonObject, when: Instant, reader: ClaimReader<P>): ChannelPart<P> {
   return Object.hasOwn(channels, channel) ? decodeClaim(channels[channel]!, when, reader) : { part: undefined, effect: undefined };
 }
 
 /**
  * One stored channel claim, as the resolver reads it. A constant with a value
- * is that fixed part, one without a usable value hands the channel back to the
+ * is that fixed part; one without a usable value hands the channel back to the
  * schedule. An effect runs (`Candle` the candle, `Normal light` the normal
  * light, any other name the schedule's effect) and holds underneath it the
  * part its `intensity`, else its `underlying`, keeps. A `scale` or `input`
- * claim is an old shape and takes no part; anything else is invalid, which the
- * resolver reads as the schedule. A claim's `updated` that is not a number is
- * the entry's `when`, as the resolver reads it.
+ * claim is an old shape and takes no part; anything else reads as the
+ * schedule. An `updated` that is not a number is the entry's `when`.
  */
 function decodeClaim<P>(claim: JsonValue, when: Instant, reader: ClaimReader<P>): ChannelPart<P> {
   if (!isObject(claim)) return { part: reader.fixed(undefined, when), effect: undefined };
@@ -690,18 +663,16 @@ function storedContexts(overlay: RemoteOverlay, source: RemoteSource, before: Re
  * A lamp overlay's stored value: its two channel claims, each written only
  * when what it says changed.
  *
- * The normal light is written as today's reset writes it: both channels held
- * as constants, a part older than the reset held from the reset's time and a
- * channel with no part claimed with no value (the schedule's), and the pick's
- * name, which reads it back as the normal light. Today's resolver reads a
- * `Normal light` effect claim as no source, so it is never written.
+ * The normal light is written as the scripts' reset writes it: both channels
+ * held as constants (a part older than the reset held from the reset's time, a
+ * channel with no part claimed with no value) and the pick's name. The
+ * resolver reads a `Normal light` effect claim as no source, so none is written.
  *
- * Another effect runs on a channel when it is newer than (or as new as) the
- * channel's own part, which it keeps underneath, as `ls_commit` keeps an older
- * constant under a newer effect; otherwise the channel holds its part. An
- * effect older than both parts runs on the brightness channel from that part's
- * time at its level (`intensity`), as today's resolver drops a constant kept
- * under an effect that is newer than the effect.
+ * Another effect runs on a channel when it is at least as new as the channel's
+ * own part, which it keeps underneath, as `ls_commit` does. An effect older
+ * than both parts runs on the brightness channel from that part's time at its
+ * level (`intensity`), since the resolver drops a constant kept under an effect
+ * that is newer than the effect.
  */
 function lampValue(overlay: LampOverlay, found: JsonObject, foundWhen: Instant | undefined): JsonObject {
   if (overlay.kind === 'off') {
@@ -769,7 +740,6 @@ function storedClaim(channel: Channel, wanted: ChannelPart<BrightnessOverlay | C
   };
 }
 
-/** A part as a constant claim: its value, or none for the schedule's. */
 function constantClaim(part: BrightnessOverlay | ColourOverlay): JsonObject {
   if (part.kind === 'schedule') return { kind: 'constant', updated: part.at };
   const value = 'brightness' in part ? part.brightness : part.colour.kind === 'kelvin' ? { kelvin: part.colour.kelvin }
@@ -784,10 +754,8 @@ function nativeBase(over: LampOverlay['over']): string {
 /** The two channels a stored lamp entry claims, by their stored names. */
 type Channel = 'brightness' | 'color';
 
-/** A lamp overlay that sets parts, which the channels hold; an off claims none. */
 type PartsOverlay = Extract<LampOverlay, { kind: 'parts' }>;
 
-/** What one stored channel claim says: the part it sets, and the effect it runs, if any. */
 type ChannelPart<P> = { part: P | undefined; effect: EffectOverlay | undefined };
 
 /**

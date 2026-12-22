@@ -1,46 +1,13 @@
 /**
- * The runtime catalog, parsed once at the edge.
+ * The runtime catalog, parsed once at the edge: each logical lamp's physical
+ * members, the effects, each member's MQTT topic and the remotes. `Catalog`
+ * holds only the fields the lighting logic reads (the per-bulb `candle` flag is
+ * not one: candle support comes from the reported firmware, `firmware.ts`). The
+ * unparsed document is served byte for byte by the `effects_catalog` shim.
  *
- * The catalog is the lighting system's registry document: it maps each logical
- * lamp to its physical members, names the effects, carries the MQTT topic per
- * member, and records the remotes. It enters the system as JSON from
- * three edges -- the catalog file read by `main.ts`, the HA snapshot, and the
- * parity harness RPC -- and that is the only place JSON belongs.
- *
- * Before this module, ten domain files traversed the raw document and four
- * separate partial validators re-checked overlapping subsets of it
- * (`main.ts`'s three `record()` calls, `native-controls`'s `parseCatalog`,
- * `transport`'s `parseFrameCatalog`).
- * Each one checked a shape and then threw the knowledge away by handing on a
- * `JsonObject`, so every consumer re-derived it with a lenient accessor. One
- * parse, one type.
- *
- * ## Two views over one document
- *
- * `Catalog` is a **projection**: it carries the fields the lighting logic
- * reads, with concrete types. It is deliberately not a mirror of the file --
- * unknown and unread fields (`budget`, anything added later) are absent from
- * it. So is `bulbs`, the hand-set per-bulb `candle` flag older catalogs carry:
- * whether a bulb can run the candle comes from the firmware version it reports
- * (`firmware.ts`), and the flag, if present, is no longer read. The unparsed document survives alongside it and is what the name-keyed
- * `effects_catalog` shim serves, so the HA and parity edges keep seeing the
- * document byte-for-byte and the oracle stays valid.
- *
- * ## Why some fields stay unvalidated
- *
- * `multicast`, `ui_rows` and `ui_discovery` are heterogeneous candidate lists
- * whose readers filter them with `continue`: `effects_group_plan` skips an
- * unverified group, a group with a non-string topic, and a group with one
- * member. That leniency is load-bearing behaviour -- a catalog mid-pairing
- * legitimately contains pending groups -- so parsing their elements strictly
- * here would turn a silent skip into a raise and break grouping. They are
- * typed as the lists they are; their elements are parsed by the consumer that
- * knows which records it may ignore, except the discovery rows, parsed here
- * once into {@link DiscoveryRow}s with the same skip.
- *
- * Everywhere else the rule is the opposite: parse to a concrete type and raise
- * at load time. A catalog whose `topics` hold a number is an authoring error,
- * and failing on the file beats publishing to the topic `7`.
+ * `multicast`, `ui_rows` and `ui_discovery` stay lenient: a catalog mid-pairing
+ * holds pending groups and rows, which their readers skip. Everything else raises
+ * at load: a number in `topics` is better caught than published to topic `7`.
  */
 import { ParseError, describe, isObject, object, requireArray, requireObject, requireString } from './parse.ts';
 import type { JsonObject, JsonValue } from '../ha-client.ts';
@@ -49,22 +16,10 @@ import type { CatalogEffectName, ModeName, RemoteSource } from './ids.ts';
 import { toBulbId, toLampId, toModeName, toRemoteId, toRemoteSource } from './ids.ts';
 
 /**
- * The channels an effect drives.
- *
- * `renderer` is deliberately absent. The document still names one per effect,
- * but the bulbs run Candle themselves, so nothing renders a frame and
- * nothing reads it. An earlier revision required it here
- * and `ls_apply` started failing on a document whose `effects.Breathe` carries
- * no renderer; the parity gate caught it in
- * `lighting-algebra/tests/test_integration.py` — 8 failures, every one
- * `catalog.effects.Breathe.renderer must be a string, got undefined`, against
- * 20 clean reference tests.
- *
- * Parsing a field no reader consumes only invents a way to fail. Same reason
- * {@link CatalogProcessor} omits `animated` and `channels`.
+ * The channels an effect drives. The document's `renderer` is not parsed: the
+ * bulbs run their effects themselves.
  */
 export interface CatalogEffect {
-  /** Absent in the document means "drives no channel explicitly", not an error. */
   channels: string[];
 }
 
@@ -74,13 +29,7 @@ function parseEffect(effect: JsonObject, context: string): CatalogEffect {
   };
 }
 
-/**
- * Only the remote-adjustment strategy is read. The document's processor records
- * also carry `animated` and `channels`, and they are deliberately absent here:
- * no lighting logic reads either, captured fixtures omit `animated` entirely,
- * and parsing a field nobody consumes only invents a way to fail. They remain
- * in the raw document for the shim.
- */
+/** Only the remote-adjustment strategy is read. */
 export interface CatalogProcessor {
   /** Absent is legal: `resolution` defaults the strategy per processor name. */
   remote_adjustment: string | undefined;
@@ -106,7 +55,6 @@ function parseRemote(remote: JsonObject, context: string): CatalogRemote {
   };
 }
 
-/** A catalog remote's source, with the catalog context on the refusal. */
 function remoteSourceOf(raw: string, context: string): RemoteSource {
   try {
     return toRemoteSource(raw);
@@ -117,10 +65,9 @@ function remoteSourceOf(raw: string, context: string): RemoteSource {
 }
 
 /**
- * The house's mode: the overlay a person turns on for the whole house, from the dashboard or a remote. The catalog
- * names it (`"mode": "<name>"`, lower-case letters, digits and `_`), and Home Assistant's names of it are spelled from
- * that name, once, here: its overlay's key and record target (`mode:<name>`), its dashboard script, the automation
- * that reads its switch, and the switch it mirrors to.
+ * The house's mode: the overlay a person turns on for the whole house. The catalog names it (`"mode": "<name>"`),
+ * and every Home Assistant name for it is spelled from that name, here: its overlay's key and record target
+ * (`mode:<name>`), its dashboard script, the automation that reads its switch, and the switch it mirrors to.
  */
 export type HouseMode = { name: ModeName; script: string; switched: string; mirror: string };
 
@@ -135,11 +82,10 @@ function parseMode(raw: JsonValue, context: string): HouseMode {
 }
 
 export interface Catalog {
-  /** The effect names the registry knows, each with the channels it drives. */
   effects: Record<CatalogEffectName, CatalogEffect>;
-  /** Logical lamp to its physical member entities. Required. */
+  /** Logical lamp to its physical member entities. */
   members: Record<LampId, BulbId[]>;
-  /** Group name to its member entities. Required. */
+  /** Group name to its member entities. */
   groups: Record<string, string[]>;
   /** Group entity to the members it stands in for, when packing commands. */
   baseline_groups: Record<string, string[]>;
@@ -150,33 +96,17 @@ export interface Catalog {
   remotes: Record<string, CatalogRemote>;
   /** Absent means "publish the built-in two choices", which is not the same as none. */
   ui_choices: string[] | undefined;
-  /** Candidate multicast groups, filtered by `effects_group_plan`. */
+  /** Candidate multicast groups, filtered by `bulbGroups`. */
   multicast: JsonValue[];
-  /**
-   * Proxy light rows, parsed per consumer.
-   *
-   * Optional, unlike the other collections, because absence is not emptiness
-   * here: `effects_ui_sync` raises `Missing runtime catalog.ui_rows` when the
-   * document names no rows, while `ls_native_controls` reads the same field
-   * leniently and treats absence as no rows. Defaulting to `[]` would erase the
-   * first behaviour, so the parser keeps absence visible and each consumer
-   * states what it means.
-   */
+  /** Proxy light rows, read leniently by {@link uiRowsOf}. */
   ui_rows: JsonValue[] | undefined;
-  /** The discovered lights whose effect list is republished; optional for the same reason as {@link Catalog.ui_rows}. */
+  /** The discovered lights whose effect list is republished. */
   ui_discovery: DiscoveryRow[] | undefined;
   /** The house's mode; none in a catalog that names none (a test's), which a deployed catalog may not be. */
   mode: HouseMode | undefined;
 }
 
-/**
- * The catalog a context holds when no catalog was supplied.
- *
- * Most scripts never read it, and the unit suite drives them with snapshots
- * that omit it. Naming the empty state lets `ScriptContext.catalog` be a real
- * `Catalog` instead of an optional one, which is what removes the `object(...)`
- * and `?.` from every domain read site.
- */
+/** The catalog a snapshot without one gets, so `Catalog` need not be optional. */
 export function emptyCatalog(): Catalog {
   return {
     effects: {}, members: {}, groups: {}, baseline_groups: {}, topics: {},
@@ -199,22 +129,14 @@ export function parseDeployedCatalog(document: JsonValue | undefined): Catalog {
   return catalog;
 }
 
-/**
- * Parse a catalog document. Raises on anything the lighting logic would later
- * mis-read; see the module comment for which fields are deliberately lenient.
- */
+/** Raises on anything the lighting logic would mis-read; the lenient fields are named in the module comment. */
 export function parseCatalog(document: JsonValue | undefined): Catalog {
   if (document === null || typeof document !== 'object' || Array.isArray(document)) {
     throw new ParseError(`catalog must be an object, got ${describe(document)}`);
   }
   const at = 'catalog';
-  // Nothing is required here. Whether a *deployed* catalog must name members,
-  // groups and effects is a question for the edge that loads one
-  // (`parseDeployedCatalog`, which `main.ts` reads the runtime catalog with).
-  // Requiring it here would only reject the partial
-  // catalogs that tests and single-script snapshots legitimately carry, and no
-  // consumer of this parsed view raises on an absent collection -- they all
-  // iterate or look up, so absent and empty are the same to them.
+  // Nothing is required here: tests and single-script snapshots carry partial
+  // catalogs, and every consumer treats absent as empty.
   return {
     effects: withoutRemovedEffects(recordMap(document, 'effects', at, parseEffect)),
     members: lampMembers(document, at),
@@ -246,10 +168,8 @@ function recordMap<T>(document: JsonObject, key: string, context: string,
 }
 
 /**
- * Effects a catalog may still list that the lamps no longer run (the owner,
- * 2026-11-22: Breathe and Colour loop are removed). They are dropped here,
- * once, so no menu built from the parsed catalog offers one; a saved profile
- * that still names one shows the lamp's normal light.
+ * Effects a catalog may list that the lamps do not run. Dropped here, once, so no
+ * menu offers one; a saved profile that names one shows the lamp's normal light.
  */
 const REMOVED_EFFECTS: ReadonlySet<string> = new Set(['Breathe', 'Colour loop']);
 
@@ -286,7 +206,6 @@ function stringMap(document: JsonObject, key: string, context: string): Record<s
     [name, requireString(mapping, name, `${context}.${key}`)]));
 }
 
-/** An absent list is an empty one; a present non-list is an error. */
 function valueList(document: JsonObject, key: string, context: string): JsonValue[] {
   return document[key] === undefined ? [] : requireArray(document, key, context);
 }
@@ -307,7 +226,6 @@ export type UiRow = {
   source: string; proxy: string | undefined; store: string | undefined; members: string[]; topics: Partial<Record<string, string>>;
 };
 
-/** The catalog's UI rows; a row without a source is left out. */
 export function uiRowsOf(catalog: Catalog): UiRow[] {
   return (catalog.ui_rows === undefined ? [] : catalog.ui_rows).flatMap(raw => {
     const row = object(raw);

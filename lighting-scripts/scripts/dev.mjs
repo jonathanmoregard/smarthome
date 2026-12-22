@@ -17,9 +17,8 @@ export async function develop(root = fileURLToPath(new URL('../', import.meta.ur
         const output = join(builds, String(++sequence));
         if (!await compileCandidate(root, output)) { console.error('Compile failed; last working program remains active.'); continue; }
         if (stopped) break;
-        // A good build restarts the host: the journal it keeps makes a restart send nothing the bulbs already show.
-        // The old host leaves `child` before it is stopped, so a stop meanwhile does not signal it a second time, and
-        // no new host is started once a stop came.
+        // A good build restarts the host; its journal keeps the restart from resending what the bulbs already show.
+        // `child` is cleared before the stop, so a stop arriving meanwhile does not signal the old host twice.
         if (child) {
           const old = child; child = undefined;
           old.removeAllListeners('exit'); const exited = new Promise(done => old.once('exit', done)); old.kill('SIGTERM'); await exited;

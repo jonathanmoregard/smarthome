@@ -1,8 +1,7 @@
 /**
  * A guarded call as Home Assistant runs it, and its answer read. Home Assistant answers `execute_script` with success
- * whether the script made the write or stopped first (2026.7.4: a stopped script returns normally, helpers/script.py
- * 474-487, and components/websocket_api/commands.py 1216-1222 sends it as a result), so the script says which in its
- * response: it ends in a `stop` with `response_variable`, the written answer or the refused one.
+ * whether the script made the write or stopped first, so the script says which in its response: it ends in a `stop`
+ * with `response_variable`, the written answer or the refused one.
  */
 import type { Guard, JsonObject, JsonValue, ServiceCall } from '../ha-client.ts';
 import { isObject } from './parse.ts';

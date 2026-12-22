@@ -1,9 +1,7 @@
 /**
- * The whole Model read from Home Assistant: the config from the helpers and
- * the catalog, the overlays and saved ranges from the overrides sensor, each
- * remote's gesture state from its room's helpers, and each lamp's saved
- * profile for each block from its store, and each plug's own on/off for
- * each block from the same kind of store.
+ * The whole Model read from Home Assistant: the config, the overlays and saved
+ * ranges from the overrides sensor, each remote's gesture state, and each
+ * lamp's and plug's saved profile for each block.
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { Config } from '../../domain/config.ts';
@@ -36,15 +34,14 @@ export type ConfigRead = Pick<Model, 'config' | 'lampProfiles' | 'switchProfiles
 /**
  * What the config and the profiles were last read from: each entity their decoders looked up, as Home Assistant
  * showed it (none for one it does not have), the registry's rooms, the labels, the timezone and the bulbs' firmware.
- * This is the one owner of which entities the config is read from: the set is the decoders' own lookups, recorded as
- * they read, so no list of them is kept by hand. A change to any of it is a change of the config: a bulb heard on
- * another firmware reads the config again, and the lighting follows.
+ * The entity set is recorded from the decoders' own lookups, so no list is kept by hand. Any change to it is a config
+ * change: a bulb heard on another firmware reads the config again.
  */
 export type ConfigFrom = Pick<ConfigSource, 'rooms' | 'labels' | 'timezone' | 'firmware'> & { states: Readonly<Record<string, Shown | undefined>> };
 
 /**
- * The whole Model, and what its config and profiles were read from (see {@link ConfigFrom}). While the overrides sensor
- * is unread the Model holds no overlays or ranges, so the house lights from the schedule.
+ * The whole Model, and what its config and profiles were read from. While the overrides sensor is unread the Model
+ * holds no overlays or ranges, so the house lights from the schedule.
  */
 export function decodeModelFrom(source: ConfigSource, catalog: Catalog): { model: Model; from: ConfigFrom } {
   const { read, from } = readConfig(source, catalog), config = read.config, sensor = overridesRead(source.states, catalog);
@@ -65,12 +62,10 @@ function configFromOf(source: ConfigSource, entities: Iterable<string>): ConfigF
     states: Object.fromEntries([...entities].map(entity => [entity, shown(source.states[entity])])) };
 }
 
-/** Whether the config, as last read `from`, is read from `entity`. */
 export function readsConfig(from: ConfigFrom, entity: string): boolean {
   return Object.hasOwn(from.states, entity);
 }
 
-/** The config and the profiles read from `source`, and what they were read from. */
 export function readConfig(source: ConfigSource, catalog: Catalog): { read: ConfigRead; from: ConfigFrom } {
   const looked = new Set<string>();
   const states = new Proxy(source.states, {
@@ -87,12 +82,7 @@ export function readConfig(source: ConfigSource, catalog: Catalog): { read: Conf
   return { read: { config, lampProfiles, switchProfiles }, from: configFromOf(source, looked) };
 }
 
-/**
- * A lamp's saved profile for each block, from `input_text.ls_lamp_<object>_<block>`,
- * the object being the lamp's entity id after its domain (`ls_base`'s
- * `L.split('.')[1]`). A store that is missing or holds no state reads as its
- * default, as garbage does.
- */
+/** A lamp's saved profile for each block; a store that is missing or holds no state reads as its default, as garbage does. */
 function lampProfilesOf(source: ConfigSource, lamp: LampId): Record<Block, LampProfile> {
   const profile = (block: Block) => {
     const store = source.states[profileStore(lamp, block)];
@@ -120,8 +110,8 @@ function switchProfilesOf(source: ConfigSource, plug: SwitchId): Record<Block, S
 
 /**
  * Whether anything the room's power toggle switches reports on: its lamps,
- * and its switches with a range rule (today's toggle `targets`). A power
- * burst read from the helpers keeps it, as a press keeps what it reported.
+ * and its switches with a range rule. A power burst read from the helpers
+ * keeps it, as a press keeps what it reported.
  */
 export function reportsOn(source: Pick<ConfigSource, 'states'>, config: Config, switchRanges: Model['switchRanges'], room: RoomId): boolean {
   const on = (entity: LampId | SwitchId) => source.states[entity]?.state === 'on';
@@ -136,7 +126,6 @@ export function reportsOn(source: Pick<ConfigSource, 'states'>, config: Config, 
  */
 export type OverridesRead = { kind: 'unread' } | { kind: 'read'; overrides: OverridesState };
 
-/** The overrides sensor in `states`, read. */
 export function overridesRead(states: ConfigSource['states'], catalog: Catalog): OverridesRead {
   const sensor = states[OVERRIDES_SENSOR];
   if (sensor === undefined || sensor.state === 'unavailable' || sensor.state === 'unknown') return { kind: 'unread' };
@@ -156,7 +145,6 @@ export function followingSensor(model: Model, overrides: OverridesRead, share: S
 /** What a decoder reads of an entity: its state and attributes; Home Assistant's stamps and context are not the config. */
 type Shown = Pick<EntityState, 'state' | 'attributes'>;
 
-/** The house as the config is read from it: the states, the rooms, the labels and the timezone; and the bulbs' `firmware`. */
 export function configSource(house: Pick<HouseView, 'state' | 'rooms' | 'labels' | 'timezone'>, firmware: KnownFirmware): ConfigSource {
   return { states: house.state, rooms: house.rooms, labels: house.labels === undefined ? {} : house.labels, timezone: house.timezone, firmware };
 }

@@ -1,12 +1,6 @@
-// Guard: the layers import downward only.
-//
-// 1. A file under `src/domain/` imports only from `src/domain/`.
-// 2. A file under `src/adapter/` never imports the host: `src/host.ts`,
-//    `src/main.ts` or `src/rpc.ts`.
-//
-// Every relative specifier is read: imports and re-exports, `import()` calls,
-// and `import('…')` type references. A package or `node:` import is outside
-// the project and passes.
+// Guard: the layers import downward only. A file under `src/domain/` imports
+// only from `src/domain/`; a file under `src/adapter/` never imports the host.
+// Package and `node:` imports pass.
 //
 // Usage: node scripts/domain-imports.mjs [--root <dir>]
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -16,7 +10,6 @@ import { fail, option, ts } from './ts-project.mjs';
 
 const root = resolve(option('--root') ?? fileURLToPath(new URL('../', import.meta.url)));
 
-/** The host: what runs the adapter. */
 const HOST = new Set(['src/host.ts', 'src/main.ts', 'src/rpc.ts']);
 
 const rel = file => relative(root, file).split(sep).join('/');

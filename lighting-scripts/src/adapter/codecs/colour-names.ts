@@ -1,7 +1,6 @@
 /**
- * The CSS colour names Home Assistant's `light.turn_on` takes as
- * `color_name`, as the deployed native adapter listed them: the name in lower
- * case with its spaces taken out, to its RGB.
+ * The CSS colour names Home Assistant's `light.turn_on` takes as `color_name`,
+ * keyed by the name in lower case without spaces, to its RGB.
  */
 export const COLOUR_NAMES: Readonly<Record<string, readonly [number, number, number]>> = {
   "aliceblue": [240, 248, 255],
