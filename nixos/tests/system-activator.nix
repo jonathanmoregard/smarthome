@@ -46,11 +46,8 @@ case "$1" in
       exit 64
     }
     rm -f "$START_LIMIT"
-    # A real `systemctl reset-failed <unit>` clears that unit's failed state,
-    # and with it the manager degradation the unit was causing. Modelling that
-    # is what separates a failed unit the gate resets before it looks (a listed
-    # health unit) from one it never touches (anything else), which the stub
-    # previously could not express at all.
+    # Like the real reset-failed, this clears the unit's failed state and so the
+    # manager degradation: a listed health unit is reset, others never are.
     [ "''${FAILED_HEALTH_UNIT:-}" != "$3" ] || rm -f "$FAILED_HEALTH_UNIT_MARKER"
     ;;
   is-failed)
@@ -58,9 +55,8 @@ case "$1" in
     [ "''${NEVER_LOADED_UNIT:-}" != "$4" ]
     ;;
   is-system-running)
-    # Any failed unit anywhere degrades the manager, so both markers answer
-    # here -- the difference between them is only whether reset-failed above
-    # clears them first.
+    # Any failed unit degrades the manager; the two markers differ only in
+    # whether reset-failed above clears them first.
     [ ! -e "$UNRELATED_FAILED" ] || exit 1
     [ ! -e "$FAILED_HEALTH_UNIT_MARKER" ] || exit 1
     ;;
@@ -89,10 +85,8 @@ case "$1" in
           *) exit 64 ;;
         esac
         ;;
-      # Reverse dependencies answer whether the running system was trying to
-      # start this unit at all. NixOS units are wanted by a target rather than
-      # required by one, so RequiredBy is normally empty; a unit nothing pulls
-      # in reports neither.
+      # Whether the running system was starting this unit at all. NixOS units are
+      # wanted by a target, not required, so RequiredBy is normally empty.
       --property=WantedBy|--property=RequiredBy)
         case "$5" in
           sshd.service|tailscaled.service|mosquitto.service|zigbee2mqtt.service) ;;
@@ -102,10 +96,8 @@ case "$1" in
         if [ "''${UNWANTED_UNIT:-}" = "$5" ] || [ "$2" = --property=RequiredBy ]; then
           printf '\n'
         elif [ "''${INACTIVE_WANTER:-}" = "$5" ]; then
-          # WantedBy lists the wants links of whichever wanting units are
-          # currently *loaded*, which says nothing about their being active. A
-          # target that stays loaded while inactive therefore leaves a
-          # non-empty WantedBy behind without the unit getting a start job.
+          # WantedBy lists loaded wanters, active or not: an inactive target leaves it
+          # non-empty without the unit getting a start job.
           printf 'sleep.target\n'
         else
           printf 'multi-user.target\n'
@@ -140,10 +132,8 @@ case "$1" in
     fi
     case "$4" in
       sshd.service|tailscaled.service|mosquitto.service|zigbee2mqtt.service) ;;
-      # Targets answer here because the baseline rule asks whether anything
-      # wanting a unit is actually running, not merely loaded. multi-user.target
-      # is up on any normal boot; sleep.target stands in for the loaded but
-      # inactive wanter, which is the case the rule has to reject.
+      # For the baseline rule: multi-user.target is up on any boot; sleep.target
+      # is the loaded but inactive wanter the rule must reject.
       multi-user.target) ;;
       sleep.target) exit 3 ;;
       system-deploy.timer)
@@ -266,9 +256,7 @@ EOF
   for group in "''${recovery_health_unit_groups[@]}"; do
     recovery_health_args+=(--recovery-any-unit-group "$group")
   done
-  # The probe window is an input to the activator, so the test states the window
-  # it is asserting against instead of restating the script's default. Every
-  # probe count below is derived from these two numbers.
+  # Every probe count below is derived from this window.
   health_samples=6 health_stable=3
   recovery_health_args+=(--health-samples "$health_samples" --health-stable "$health_stable")
   health_args=("''${candidate_health_args[@]}" "''${recovery_health_args[@]}")
@@ -403,10 +391,9 @@ EOF
   # mosquitto is active before the switch and inactive after, so it must keep
   # failing the candidate. A baseline that exempted it would be vacuous.
 
-  # A unit that answers is-active at every probe can still be crash-looping,
-  # because systemd reports a Type=simple unit active the instant it execs --
-  # before it has read a line of its configuration. Sampling is-active cannot
-  # tell "stayed up" from "kept respawning"; the activation timestamp can.
+  # Systemd reports a Type=simple unit active the instant it execs, so one
+  # active at every probe can still be crash-looping; the activation timestamp
+  # tells "stayed up" from "kept respawning".
   seed_v1
   export FLAPPING_UNIT=zigbee2mqtt.service FLAPPING_PATH=${v2}
   if run ${v2} 2222222222222222222222222222222222222222; then
@@ -419,10 +406,8 @@ EOF
   [ "$(readlink -f "$CURRENT_SYSTEM")" = ${v1} ]
   unset FLAPPING_UNIT FLAPPING_PATH
 
-  # A unit that was already down before the switch is not this deploy's doing.
-  # Failing the candidate for it means any unrelated outage blocks every later
-  # deploy until a human clears it -- and zigbee2mqtt is BindsTo= its USB
-  # coordinator, so "unrelated outage" includes an unplugged dongle.
+  # A unit already down before the switch (an unplugged dongle stops
+  # zigbee2mqtt) is not this deploy's doing and does not fail the candidate.
   seed_v1
   export DOWN_UNIT=zigbee2mqtt.service
   run ${v2} 2222222222222222222222222222222222222222 || {
@@ -433,22 +418,9 @@ EOF
   grep -qxF 'rev=2222222222222222222222222222222222222222' "$state/last-success"
   unset DOWN_UNIT
 
-  # The exemption above is about a unit that is *inactive*. One that is already
-  # *failed* is a different shape and the gate meets it somewhere else entirely:
-  # `systemctl is-system-running` reports degraded while any unit on the box is
-  # failed, so a failed unit fails the candidate through manager health
-  # regardless of what the per-unit baseline says about it.
-  #
-  # For a listed health unit that is survivable, and only because of ordering:
-  # reset_health_units clears its failed state before the gate looks. That is
-  # what makes the 2026-11-07 shape deployable -- a Zigbee2MQTT parked in failed
-  # by its start limit is reset, and then exempted for staying down. Pinned
-  # here because nothing else pins it: run the reset after the health check
-  # instead of before and this is what fails.
-  #
-  # A failed unit that is *not* a listed health unit is deliberately not
-  # survivable; see the unrelated-failure case above, which predates the
-  # baseline rule and asserts the deploy fails shut. That gate is untouched.
+  # A listed health unit failed before the switch is reset before the gate
+  # looks (resetting after the check fails this), then exempted for staying
+  # down. An unlisted failed unit still fails the deploy (case above).
   seed_v1
   export FAILED_HEALTH_UNIT=zigbee2mqtt.service DOWN_UNIT=zigbee2mqtt.service
   touch "$FAILED_HEALTH_UNIT_MARKER"
@@ -457,19 +429,12 @@ EOF
     exit 1
   }
   [ "$(readlink -f "$profile")" = ${v2} ]
-  # The reset is the mechanism, so assert it happened rather than inferring it
-  # from the deploy having landed.
+  # The reset is the mechanism, so assert it rather than infer it.
   [ ! -e "$FAILED_HEALTH_UNIT_MARKER" ]
   unset FAILED_HEALTH_UNIT DOWN_UNIT
 
-  # Being inactive beforehand is only an exemption if the running system was
-  # trying to start the unit. A unit nothing wants or requires was not meant to
-  # be up, and the candidate may be the very generation that enables it, so it
-  # must still prove it starts. This is the legacy deploy-timer topology in
-  # miniature: the unit file is installed, nothing pulls it in, and a candidate
-  # that cannot bring it up has to fail. Neither LoadState nor UnitFileState
-  # can draw that line -- the file exists either way, and a unit with no
-  # [Install] section reads as static even when a target wants it.
+  # Inactive beforehand is exempt only if the running system wanted the unit:
+  # one nothing pulls in may be newly enabled, so it must prove it starts.
   seed_v1
   export DOWN_UNIT=zigbee2mqtt.service UNWANTED_UNIT=zigbee2mqtt.service
   if run ${v2} 2222222222222222222222222222222222222222; then
@@ -480,15 +445,8 @@ EOF
   [ "$(readlink -f "$profile")" = ${v1} ]
   unset DOWN_UNIT UNWANTED_UNIT
 
-  # Being wanted is only an exemption if something that wants it is running.
-  # The exemption is sound because the switch starts every active target and
-  # that start pulls up the target's inactive Wants=, so a non-empty WantedBy
-  # is what earns the unit its start job. A wanter that is loaded but inactive
-  # breaks that pairing: WantedBy reports it, so the unit looks exempt, while
-  # no start job ever arrives and the unit stays down past the gate -- and the
-  # watchdog next door leaves an inactive unit alone as a deliberate stop, so
-  # nothing picks it up afterwards. Asking whether a wanter is active holds by
-  # construction instead of resting on when systemd happens to unload a target.
+  # Wanted is exempt only if a wanter is running: a loaded but inactive wanter
+  # still shows in WantedBy, yet no start job arrives.
   seed_v1
   export DOWN_UNIT=zigbee2mqtt.service INACTIVE_WANTER=zigbee2mqtt.service
   if run ${v2} 2222222222222222222222222222222222222222; then

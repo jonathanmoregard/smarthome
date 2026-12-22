@@ -1,62 +1,18 @@
 # lighting-port: the unit's runtime contract, against a stand-in checkout.
 #
-# The sandbox has no network, so the origin is a local bare repository and the
-# checkout is a stand-in: a lighting-scripts/ with a package-lock.json whose
-# only dependency is a local link (so `npm ci` runs offline), and a
-# scripts/dev.mjs that records what the unit handed it instead of talking to
-# Home Assistant.
+# The sandbox has no network: the origin is a local bare repository, and the
+# checkout a stand-in whose package-lock.json links one local dependency (so
+# npm ci runs offline) and whose scripts/dev.mjs records what the unit gave it.
 #
-# What is pinned, and why each matters:
-#   - no failure leaves the unit `failed` or auto-restarting on a non-zero
-#     status, because switch-to-configuration counts exactly those two as a
-#     failed deploy and the deployer rolls back. Covered: an unreachable
-#     origin, an interrupted clone, a failing `npm ci`, an unforeseen setup
-#     failure (an unreadable package-lock.json), a crashing watcher, a
-#     watcher that ignores SIGTERM at stop, and a stop that lands between
-#     the watcher's start and the script's stop handling;
-#   - a stop, or a restart, is prompt in every phase (a backoff, a stalled
-#     clone), and a clone from an origin that stalls gives up and is retried;
-#     a checkout moved back during a clone is never cloned into;
-#   - repeated setup failures back off, so a dead origin is not hammered,
-#     including a step that fails after the install; so does a watcher that
-#     exits again right after each start (the port refusing its rooms,
-#     catalog or token); that count starts over once the watcher has run a
-#     while, while it still runs, so a power cut keeps no old count;
-#   - a refusal (env file or LIVE_ROOMS missing, token unreadable, catalog
-#     missing or unreadable, node_modules not writable by the service) stops
-#     the unit cleanly with status 78 and runs nothing; .runtime exists,
-#     writable by the port, from the first refusal on, so the operator can
-#     drop the catalog in;
-#   - the watcher gets the agreed command line and environment;
-#   - with the port's real watcher (fixtures/lighting-port-dev.mjs), a stop
-#     reaches the host once, and the host finishes its own shutdown; so does
-#     a host whose watcher dies alone, before the unit backs off;
-#   - starting over from a fresh clone as the docs say carries the catalog
-#     and the journal into it, still the service's;
-#   - the checkout follows its branch (lighting-port-follow): a pushed
-#     commit arrives, a tracked local edit and a local branch are discarded,
-#     and .runtime (catalog, journal), node_modules and untracked files
-#     stay. The unit is restarted when the update changes what the watcher
-#     does not watch (lighting-scripts outside src/), or package-lock.json
-#     differs from what is installed; not for src/ or anything outside
-#     lighting-scripts, never while an install runs, and once per
-#     package-lock.json. A run cut off before its restart restarts on the
-#     next run; a checkout that keeps failing restarts nothing until it gets
-#     through. Git's upkeep after a fetch runs to its end instead of being
-#     killed with the run. Nothing before the clone, an unreachable origin
-#     or a stop in the middle of a fetch fails it;
-#   - `npm ci` reruns only when package-lock.json changes, and never runs
-#     lifecycle scripts;
-#   - the operator, as a member of the group, writes the env file and the
-#     catalog without sudo; git trusts the checkout only as lighting-port,
-#     which can write its .git/config.
+# Above all, no failure may leave the unit `failed` or auto-restarting on a
+# non-zero status: switch-to-configuration counts exactly those two as a
+# failed deploy, and the deployer rolls back.
 #
 #   nix build --no-link -L .#checks.x86_64-linux.lighting-port
 {
   pkgsSystem,
   agenix,
-  # The module under test; only ever overridden to run this test against
-  # another revision of it.
+  # Overridden only to run this test against another revision of the module.
   module ? ../modules/lighting-port.nix,
 }:
 
@@ -111,10 +67,9 @@ let
     setInterval(() => { if (crashing()) process.exit(3); }, 200);
   '';
 
-  # The port's own dev watcher, copied verbatim from
-  # feature/typescript-lighting-scripts (lighting-scripts/scripts/dev.mjs at
-  # b0ff823). It forwards its SIGTERM to the host it runs, so it decides how
-  # often the host is signalled at a stop.
+  # A copy of the port's own dev watcher (lighting-scripts/scripts/dev.mjs).
+  # It forwards its SIGTERM to the host it runs, so it decides how often the
+  # host is signalled at a stop.
   realWatcher = "${./fixtures/lighting-port-dev.mjs}";
   # The compiler the real watcher runs before each start: every build passes.
   standInCompiler = pkgsSystem.writeText "tsc" "process.exit(0);\n";
@@ -250,8 +205,6 @@ pkgsSystem.testers.runNixOSTest {
         return machine.succeed(f"runuser -u jonathan -- sh -c {shlex.quote(command)}")
 
     def never_counted_as_failed():
-        # switch-to-configuration fails a deploy on `failed`, and on
-        # auto-restart with a non-zero main status. Neither may ever show.
         state, sub, status = show("ActiveState"), show("SubState"), show("ExecMainStatus")
         assert state != "failed", (state, sub, status)
         assert not (sub == "auto-restart" and status != "0"), (state, sub, status)
@@ -292,9 +245,8 @@ pkgsSystem.testers.runNixOSTest {
             "test \"$(systemctl show lighting-port.service -P SubState)\" = running", timeout=60
         )
 
-    # SubState=running holds from the moment the script starts, setup
-    # included; the stand-in writing its record is what shows the watcher,
-    # and so the whole of setup, has run.
+    # SubState=running holds from the script's start, setup included; the
+    # stand-in's record shows the watcher, and so all of setup, has run.
     def restart_watcher():
         machine.succeed(": > ${scripts}/.runtime/record.json")
         restart()
@@ -329,8 +281,7 @@ pkgsSystem.testers.runNixOSTest {
     # returns once the run and its restart decision are over.
     def follow():
         machine.succeed("systemctl start lighting-port-follow.service", timeout=240)
-        # The start returns once the run is over; anything the run left
-        # behind is stopped after that.
+        # Then wait out whatever the run left behind.
         machine.wait_until_succeeds(
             "systemctl show lighting-port-follow.service -P ActiveState | grep -vx deactivating",
             timeout=120,
@@ -351,16 +302,14 @@ pkgsSystem.testers.runNixOSTest {
     machine.wait_for_unit("multi-user.target")
     # The follower runs from its timer, which runs from boot.
     stop_follow_timer()
-    # Before the first clone there is nothing to follow, and that is no
-    # failure.
+    # Before the first clone there is nothing to follow, and that is no failure.
     follow()
     follow_logged("lighting-port-follow: no checkout at ${src} yet")
     machine.succeed("test \"$(stat -c '%U:%G %a' /var/lib/lighting-port)\" = 'lighting-port:lighting-port 2770'")
     machine.succeed("test \"$(stat -c '%U:%G %a' /run/agenix/lighting-port-ha-token)\" = 'lighting-port:lighting-port 400'")
 
     # The origin does not exist yet: the clone fails and is retried, waiting
-    # longer each time, and the unit stays out of the states a switch would
-    # count against a deploy.
+    # longer each time, never counted against a deploy.
     logged("lighting-port: clone failed; retrying in 10s (setup failure 1 in a row)")
     logged("lighting-port: clone failed; retrying in 20s (setup failure 2 in a row)", timeout=90)
     stays_uncounted(3)
@@ -409,10 +358,9 @@ pkgsSystem.testers.runNixOSTest {
         "\"$(sha256sum ${scripts}/package-lock.json | cut -d' ' -f1)\""
     )
     machine.succeed("test ! -e ${scripts}/.runtime/record.json")
-    # The first start's refusal already left .runtime, made by the unit, so
-    # the operator can drop the catalog in (the docs' "First start" puts the
-    # catalog before the env file), and the port can write its journal there
-    # whatever the operator's umask.
+    # The first refusal already made .runtime, so the operator can drop the
+    # catalog in before the env file (the docs' "First start"), and the port can
+    # write its journal there whatever the operator's umask.
     machine.succeed(
         "test \"$(stat -c '%U:%G %a' ${scripts}/.runtime)\" = 'lighting-port:lighting-port 2770'"
     )
@@ -426,11 +374,9 @@ pkgsSystem.testers.runNixOSTest {
     restart()
     refused("${scripts}/.runtime/catalog.json does not exist")
 
-    # The unit made .runtime itself, so the port can write its journal there
-    # whatever the operator's umask; the operator drops the catalog in. One
-    # the service cannot read (copied in with mode 600) is the operator's to
-    # fix, and says so, instead of a port that fails to read it on every
-    # start.
+    # A catalog the service cannot read (copied in with mode 600) is the
+    # operator's to fix, and says so, instead of a port that fails to read it
+    # on every start.
     as_operator("umask 077; printf '{}\\n' > ${scripts}/.runtime/catalog.json")
     restart()
     refused("${scripts}/.runtime/catalog.json is not readable by lighting-port")
@@ -471,11 +417,9 @@ pkgsSystem.testers.runNixOSTest {
     assert record["argv"][-2:] == ["--live-rooms", ""], record
     as_operator("printf 'LIVE_ROOMS=bedroom\\n' > /var/lib/lighting-port/env")
 
-    # A crashing watcher is restarted, and its status never reaches systemd.
-    # One that exits again right after each start (the port refusing an
-    # unknown room, a catalog or a revoked token, which the unit cannot tell
-    # from a crash) backs off like a failing setup, instead of restarting,
-    # and recompiling, every 10 s for good.
+    # A crashing watcher is restarted, and its status never reaches systemd. One
+    # that exits right after each start (a refused room, catalog or token looks
+    # like a crash) backs off like a failing setup, not every 10 s for good.
     restarts = int(show("NRestarts"))
     marker = machine.succeed("date +%s").strip()
     machine.sleep(1)
@@ -510,10 +454,9 @@ pkgsSystem.testers.runNixOSTest {
     assert show("ActiveState") == "inactive", show("ActiveState")
     assert show("Result") == "success", show("Result")
 
-    # So is a stop that lands after the watcher started but before the
-    # script handles a stop by waiting on it. That window is a few shell
-    # statements wide; a copy of the unit's script with a pause right after
-    # the start widens it, so the stop lands in it.
+    # So is a stop that lands after the watcher started but before the script
+    # waits on it: a copy of the script that pauses right after the start
+    # widens that window of a few statements.
     exec_start = machine.succeed(
         "systemctl cat lighting-port.service | sed -n 's/^ExecStart=//p'"
     ).strip()
@@ -593,10 +536,8 @@ pkgsSystem.testers.runNixOSTest {
     as_operator("printf 'no\\n' > ${scripts}/.runtime/crash")
     machine.wait_until_succeeds("test -s ${scripts}/.runtime/record.json", timeout=90)
 
-    # The checkout follows its branch on origin, and is forced to it. This
-    # inverts what was pinned here before (an existing checkout was never
-    # pulled or reset): the server's checkout is no longer edited in place.
-    # Git trusts the checkout only as lighting-port: anyone who can write
+    # The checkout follows its branch on origin, and is forced to it. Git
+    # trusts the checkout only as lighting-port: anyone who can write
     # .git/config could otherwise run commands as whoever runs git there.
     machine.fail("git config --system --get-all safe.directory")
 
@@ -605,9 +546,8 @@ pkgsSystem.testers.runNixOSTest {
             f"cd /tmp/work && {change} && "
             "git -c user.name=t -c user.email=t@example.invalid add -A && "
             f"git -c user.name=t -c user.email=t@example.invalid commit -q -m {shlex.quote(message)} && "
-            # The origin belongs to lighting-port, and git will not push into
-            # a repository another user owns, so root takes it back for the
-            # push.
+            # git will not push into a repository another user owns, so root takes
+            # the origin back for the push.
             "chown -R root:root ${origin} && "
             "git push -q ${origin} ${branch} && "
             "chown -R lighting-port:lighting-port ${origin}"
@@ -624,11 +564,9 @@ pkgsSystem.testers.runNixOSTest {
             timeout=120,
         )
 
-    # One follower run, and whether it restarted the unit. The root part
-    # logs its restart before it asks for it, within the run, so that run's
-    # journal says whether it did, however slow the stop. The stand-in
-    # watcher writes its record once, at its start: one that fills again
-    # shows the restart happened.
+    # One follower run, and whether it restarted the unit. The root part logs
+    # its restart before asking for it, so the run's journal says, however slow
+    # the stop; a refilled stand-in record shows the restart happened.
     def follow_restarted():
         started = show("ExecMainStartTimestampMonotonic")
         machine.succeed(
@@ -827,11 +765,9 @@ pkgsSystem.testers.runNixOSTest {
     as_service("git -C ${origin} branch -m gone ${branch}")
     follow()
 
-    # A checkout that keeps failing (here a directory under lighting-scripts
-    # outside src/ that it cannot write; a git lock not yet stale or a full
-    # disk do the same) never restarts the unit: a restart would land it on
-    # a half-updated tree, every minute. Once the checkout gets through, the
-    # unit restarts once.
+    # A checkout that keeps failing (here an unwritable directory outside src/;
+    # a fresh git lock or a full disk do the same) never restarts the unit onto
+    # a half-updated tree. Once the checkout gets through, it restarts once.
     target_before = target
     target = push("printf 'export const two = 2;\\n' > lighting-scripts/scripts/helper.mjs", "helper 2")
     mode = machine.succeed("stat -c %a ${scripts}/scripts").strip()
@@ -867,12 +803,10 @@ pkgsSystem.testers.runNixOSTest {
     follow_restarts(True)
     follow_restarts(False)
 
-    # Git's own upkeep after a fetch (packing loose objects once there are
-    # more than gc.auto, 6700) gets done: started in the background, it
-    # would be killed with the rest of the run the moment the oneshot ends,
-    # leave the objects loose, and start over on every run. One push brings
-    # 20000 loose objects here (as many small fetches do over time); trace2
-    # records how each git process ended.
+    # Git's upkeep after a fetch (packing past gc.auto, 6700 loose objects) gets
+    # done: in the background it would die when the oneshot ends and start over
+    # every run. One push brings 20000 loose objects; trace2 records how each git
+    # process ended.
     as_service(
         "mkdir -p /var/lib/lighting-port/trace2 && "
         "printf '%s\\n' '[trace2]' 'eventTarget = /var/lib/lighting-port/trace2' "
@@ -1022,10 +956,8 @@ pkgsSystem.testers.runNixOSTest {
     machine.succeed("grep -Fx clean ${scripts}/.runtime/clean")
     machine.succeed("test ! -e ${scripts}/.runtime/journal.json.lock")
 
-    # Starting over from a fresh clone, step by step as the docs say: the
-    # catalog and the journal live in the checkout's .runtime and are carried
-    # into the new one, still the service's, instead of a clone that refuses
-    # for a missing catalog and a port that starts without its journal.
+    # Starting over from a fresh clone as the docs say: the catalog and journal
+    # in .runtime are carried into the new checkout, still the service's.
     as_service("printf 'kept\\n' > ${scripts}/.runtime/journal.json")
     marker = machine.succeed("date +%s").strip()
     machine.sleep(1)
